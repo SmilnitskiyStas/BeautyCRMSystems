@@ -418,6 +418,17 @@ public interface IPaymentService {
   - DST: доступні хвилини рахуються в настінному часі (09:00–18:00 = 540 і в добу переходу), зайняті — за `duration_minutes`. Розбіжність до 60 хв лише в добу переходу (перехід о 03:00/04:00, поза типовими годинами роботи) прийнятна.
 - **Реалізація:** `avail` рахується в Application у пам'яті з графіків, годин закладу, вихідних, закриттів і відсутностей, що перетинають `D` (≤ 366 днів × майстри — дешево). Перетин інтервалів і перевірка «день закритий» — спільний помічник зі `SlotCalculator`/overview, правила не дублювати. `busy` — один SQL-агрегат.
 
+### 19.7 Розріз мережі: `GET /analytics/network/breakdown?from&to&compare=0|1`
+Для сторінки «Аналітика». Лише датний режим (значення з часом -> `422 invalid_range`); діапазон, ліміт 366 днів, часова зона (локальний день закладу запису, еталонна зона для `newClients`), доступ (`revenue.view = all`, модуль `beauty_analytics`, `no-store`) — як у `network`. `compare` приймає `0|1` (також `true|false`). Поля собівартості відсутні, `CostFieldRedaction` не застосовується.
+- Відповідь 200: `{fromDate, toDate, timezone, discountTotal, newClients, returningClients, categories[], specialists[], sources[], payments[], previous}`.
+  - `discountTotal` = Σ(`price_original − price_final`) записів `completed`. `newClients` — як `totals.newClients` у `network`. `returningClients` = клієнти з ≥1 `completed` у періоді, що мали `completed` з локальною датою (зона закладу) до `from`.
+  - `categories`: `completed` записи за `beauty_services.category` (trim; null/порожнє -> `null`): `{category, completed, revenue}`, `revenue` desc.
+  - `specialists` (уся мережа; майстри з записами в періоді або з `availableMinutes > 0`), `revenue` desc, далі `name`: `{specialistId, name, isActive, topCategory, appointments, completed, cancelled, noShow, revenue, rebookRate, load}`. `appointments` — усі статуси (як `network`); `revenue` = Σ `price_final` `completed`; `topCategory` — непорожня категорія з найбільшою виручкою майстра (`null`, якщо немає); `rebookRate` = (клієнти з ≥2 `completed` у цього майстра) / (клієнти з ≥1), 0..1, `null` без клієнтів; `load` — формула §19.4 по всіх закладах майстра (`null`, якщо немає доступних хвилин).
+  - `sources`: `{source: admin|online|telegram|instagram, appointments, revenue}` — усі статуси для `appointments`, `revenue` лише `completed`; лише з `appointments > 0`; порядок як у переліку.
+  - `payments`: `{method: card|cash, completed, revenue}` — лише `completed` зі способом оплати; лише ненульові; порядок `card`, `cash`.
+  - `previous` (лише при `compare=1`, період як у §19.3): `{discountTotal, newClients, returningClients}`; без `compare` — `null`.
+- Помилки: `422 invalid_range`; 401/403 як у решти `/analytics/*`. Міграцій немає.
+
 ### 19.5 Експорт CSV (лише клієнт)
 - Серверного ендпоінта й додаткових запитів немає: файл формується з даних, уже показаних на поточній вкладці за поточний діапазон. Кнопка «Експорт CSV» неактивна, поки дані вантажаться або сталася помилка. Порожні дані -> файл лише з рядком заголовків.
 - Ім'я файлу: `beauty-analytics-{network|locations|promotions}-{fromDate}_{toDate}.csv`.
@@ -6654,3 +6665,25 @@ EF: `ProductImage : TenantEntity` (`ProductId`, `StorageKey`, `Mime`, `SizeBytes
 **Застосунок:** `paymentUrl` -> системний браузер (`Linking.openURL`), опитування P3 за §33.10 D, перезапит P3 при поверненні на передній план; повторний P4 сторінку вдруге не відкриває.
 
 **Логи:** `monobank_invoice_created payment={id} test={bool}`, `payment_webhook provider=monobank payment={id} status={s} outcome={o}`, `payment_webhook_rejected reason=bad_signature|invalid_body`, `payment_webhook_ignored reason=…`, `product_order_payment_orphan`. Токен, тіло вебхука й підпис не логуються.
+
+## §34. Кольори категорій послуг (v0.43, 2026-11-24, `API-CONTRACT-SERVICE-CATEGORIES-V1`)
+
+Категорії послуг лишаються вільним текстом у `beauty_services.category`. Таблиця `beauty_service_categories` лише зіставляє **назву категорії** з **ключем кольору палітри** (без FK; категорія без запису = колір не задано, клієнт показує нейтральний). Адитивно: наявні ендпоінти й DTO не змінюються. Права — як у послуг (§30.6.7): модуль `beauty_catalog`, `[Authorize(Staff)]`.
+
+**Палітра (ключі):** `hair`, `nails`, `face`, `brows`, `spa`, `blue`, `rose`, `olive`, `slate`. Набір зафіксований у CHECK `ck_beauty_service_categories_color` і в `CatalogService.CategoryColors`; розширення = міграція + код.
+
+### §34.1. `GET /api/beauty/service-categories`
+Право `services.catalog >= view` (як `GET /services`). `200 [{ "name": string, "color": string }]` — лише категорії із заданим кольором поточного tenant (RLS), сортування за `name`.
+
+### §34.2. `PUT /api/beauty/service-categories`
+Право `services.catalog = edit` (як `POST/PUT /services`); без права — `403`. Тіло: `{ "name": string, "color": string | null }`.
+- `name`: trim, 1..100 символів; зіставлення **без урахування регістру** (upsert за `lower(name)`). При оновленні назва **перезаписується останньою заданою** написанням (`HAIR` після `Hair` -> зберігається `HAIR`).
+- `color`: ключ палітри -> створити/оновити запис; `null` -> видалити запис (скинути колір; ідемпотентно, відсутній запис - теж `200`).
+- Відповідь `200 { "name", "color" }`; для скидання `{ "name", "color": null }` (`name` - у trim-вигляді із запиту).
+- Помилки (формат проєкту `{ code, message }`, `Error.Validation` -> **`422`**, не `400`): `invalid_name` (порожня/пробільна/>100/відсутня), `invalid_color` (поза палітрою; порожній рядок теж). `401` без токена.
+
+### §34.3. Схема
+`beauty_service_categories(id, tenant_id, name varchar(100), color varchar(16), created_at, updated_at)`; CHECK name (`btrim` 1..100) і color (палітра); унікальний індекс `ux_beauty_service_categories_name` на `(tenant_id, lower(name))`; RLS ENABLE+FORCE `tenant_isolation`. Міграція `20261124195020_beauty_service_categories` (Down = DROP). Воркер таблицю не читає. Перейменування/видалення категорії послуги колір не чіпає: запис лишається, поки його не скинуть `PUT ... null`.
+
+### §34.4. Тести
+`ServiceCategoriesApiTests` (upsert/регістр/null/422/ізоляція tenant/права), `ServiceCategoriesMigrationTests` (RLS, CHECK, унікальність, Up->Down->Up).

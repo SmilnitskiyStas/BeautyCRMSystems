@@ -1080,3 +1080,8 @@ psql -U postgres < beautycrm.sql
 - `beauty_product_categories`: `id`, `tenant_id`, `parent_id NULL` (композитний FK `(tenant_id, parent_id)` на ту ж таблицю, `RESTRICT`), `name varchar(100)` (CHECK `btrim` 1..100), `sort_order int DEFAULT 0`, `is_archived bool DEFAULT false`, `created_at`/`updated_at`; CHECK `parent_id <> id`; унікальний `ux_beauty_product_categories_name (tenant_id, COALESCE(parent_id, nil-uuid), lower(name))`; `ix_beauty_product_categories_parent (tenant_id, parent_id)`. RLS ENABLE+FORCE+`tenant_isolation` (як решта таблиць складу). Глибина (≤ 3), цикли й ліміт 500 — у сервісі під advisory-блокуванням tenant.
 - `beauty_products.category_id uuid NULL` + композитний FK `(tenant_id, category_id)` → категорії (`RESTRICT`) + частковий індекс `ix_beauty_products_category`. Стара `category` (текст) лишається, дерево стартує порожнім.
 - Міграція `20261120085617_beauty_inventory_product_categories`: ADD TABLE + ADD COLUMN NULL; Down = DROP (дані дерева втрачаються), але відмовляє `RAISE EXCEPTION 'product categories exist'`, якщо є рядки. GRANT: app-роль — `ALL TABLES`; воркеру доступ не потрібен.
+
+### Послуги: кольори категорій (контракт §34)
+
+- `beauty_service_categories`: `id`, `tenant_id`, `name varchar(100)` (CHECK `btrim` 1..100), `color varchar(16)` (CHECK на палітру `hair|nails|face|brows|spa|blue|rose|olive|slate`), `created_at`/`updated_at`. Унікальний індекс `ux_beauty_service_categories_name` на `(tenant_id, lower(name))` (лише в SQL міграції). Без FK: `beauty_services.category` лишається вільним текстом, таблиця зіставляє назву з кольором. RLS ENABLE+FORCE `tenant_isolation`.
+- Міграція `20261124195020_beauty_service_categories`: CREATE TABLE + RLS; Down = DROP. GRANT: app-роль — `ALL TABLES`; воркеру не потрібна.

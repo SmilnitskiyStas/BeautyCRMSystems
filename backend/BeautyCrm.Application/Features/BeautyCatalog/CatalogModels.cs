@@ -5,6 +5,9 @@ namespace BeautyCrm.Application.Features.BeautyCatalog;
 // ---- послуги й ціни ----
 public sealed record ServiceDto(Guid Id, string Name, string? Description, string? Category, int DurationMinutes, bool IsActive, decimal? NetworkPrice);
 public sealed record UpsertServiceRequest(string Name, string? Description, string? Category, int DurationMinutes, bool IsActive = true);
+// ---- кольори категорій послуг (§34) ----
+public sealed record ServiceCategoryDto(string Name, string? Color);
+public sealed record SetServiceCategoryColorRequest(string? Name, string? Color);
 /// <summary>LocationId == null: мережева ціна; інакше override закладу.</summary>
 public sealed record ServicePriceDto(Guid ServiceId, Guid? LocationId, decimal Price);
 public sealed record SetPriceRequest(Guid? LocationId, decimal Price);
@@ -28,6 +31,9 @@ public interface ICatalogStore
     Task<ServiceDto?> GetServiceAsync(Guid id, CancellationToken ct);
     Task<ServiceDto> CreateServiceAsync(UpsertServiceRequest req, CancellationToken ct);
     Task<ServiceDto?> UpdateServiceAsync(Guid id, UpsertServiceRequest req, CancellationToken ct);
+    Task<IReadOnlyList<ServiceCategoryDto>> ListServiceCategoriesAsync(CancellationToken ct);
+    /// <summary>Upsert за lower(name); color == null видаляє запис. Назва оновлюється до останньої заданої.</summary>
+    Task<ServiceCategoryDto> SetServiceCategoryColorAsync(string name, string? color, CancellationToken ct);
     Task<IReadOnlyList<ServicePriceDto>> ListPricesAsync(Guid serviceId, CancellationToken ct);
     Task<bool> LocationExistsAsync(Guid locationId, CancellationToken ct);
     Task<ServicePriceDto> UpsertPriceAsync(Guid serviceId, Guid? locationId, decimal price, CancellationToken ct);

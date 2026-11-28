@@ -79,6 +79,14 @@ public sealed class AnalyticsController(AnalyticsService analytics, AnalyticsDet
     public async Task<IActionResult> Series([FromQuery] string? from, [FromQuery] string? to, CancellationToken ct = default) =>
         User.ToActor() is { } actor ? this.ToResult(await analytics.SeriesAsync(from, to, ct), v => this.Redacted(v, actor)) : Unauthorized();
 
+    /// <summary>Розріз мережі (§19.7): категорії, майстри, джерела, способи оплати, знижки, нові/повторні клієнти. Без полів собівартості.</summary>
+    [HttpGet("network/breakdown")]
+    [ProducesResponseType<NetworkBreakdownReport>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status422UnprocessableEntity)]
+    public async Task<IActionResult> NetworkBreakdown([FromQuery] string? from, [FromQuery] string? to, [FromQuery] string? compare = null, CancellationToken ct = default) =>
+        // compare=0|1 (також true|false); інші значення = 0
+        this.ToResult(await analytics.NetworkBreakdownAsync(from, to, compare is "1" || string.Equals(compare, "true", StringComparison.OrdinalIgnoreCase), ct));
+
     [HttpGet("locations")]
     public async Task<IActionResult> Locations([FromQuery] string? from, [FromQuery] string? to, [FromQuery] bool compare = false, CancellationToken ct = default) =>
         User.ToActor() is { } actor ? this.ToResult(await analytics.LocationsAsync(from, to, compare, ct), v => this.Redacted(v, actor)) : Unauthorized();

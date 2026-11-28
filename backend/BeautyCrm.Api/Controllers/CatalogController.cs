@@ -19,6 +19,15 @@ public sealed class CatalogController(CatalogService catalog, PromotionService p
     public async Task<IActionResult> Services([FromQuery] bool includeInactive, CancellationToken ct) =>
         Ok(await catalog.ListServicesAsync(includeInactive, ct));
 
+    /// <summary>Лише категорії із заданим кольором (§34).</summary>
+    [HttpGet("service-categories")]
+    public async Task<IActionResult> ServiceCategories(CancellationToken ct) => Ok(await catalog.ListCategoriesAsync(ct));
+
+    [HttpPut("service-categories")]
+    [RequirePermission(PermissionKeys.ServicesCatalog, PermissionLevels.Edit)]
+    public async Task<IActionResult> SetServiceCategoryColor([FromBody] SetServiceCategoryColorRequest request, CancellationToken ct) =>
+        this.ToResult(await catalog.SetCategoryColorAsync(request, ct));
+
     [HttpPost("services")]
     [RequirePermission(PermissionKeys.ServicesCatalog, PermissionLevels.Edit)]
     public async Task<IActionResult> CreateService([FromBody] UpsertServiceRequest request, CancellationToken ct) =>

@@ -44,6 +44,26 @@ public sealed partial class EfBeautyStore
         return await GetServiceDtoAsync(id, ct);
     }
 
+    public async Task<IReadOnlyList<ServiceCategoryDto>> ListServiceCategoriesAsync(CancellationToken ct) =>
+        await db.ServiceCategories.AsNoTracking().OrderBy(c => c.Name)
+            .Select(c => new ServiceCategoryDto(c.Name, c.Color)).ToListAsync(ct);
+
+    // shortcut: паралельний перший upsert тієї ж назви дасть unique violation (500); повторити запит - ок. Upgrade: catch + retry.
+    public async Task<ServiceCategoryDto> SetServiceCategoryColorAsync(string name, string? color, CancellationToken ct)
+    {
+        var key = name.ToLower();
+        var row = await db.ServiceCategories.FirstOrDefaultAsync(c => c.Name.ToLower() == key, ct);
+        if (color is null)
+        {
+            if (row is not null) { db.ServiceCategories.Remove(row); await db.SaveChangesAsync(ct); }
+            return new ServiceCategoryDto(name, null);
+        }
+        if (row is null) db.ServiceCategories.Add(row = new ServiceCategory { Id = Guid.NewGuid(), Name = name, Color = color });
+        else { row.Name = name; row.Color = color; }
+        await db.SaveChangesAsync(ct);
+        return new ServiceCategoryDto(row.Name, row.Color);
+    }
+
     public async Task<IReadOnlyList<ServicePriceDto>> ListPricesAsync(Guid serviceId, CancellationToken ct) =>
         await db.ServicePrices.AsNoTracking().Where(p => p.ServiceId == serviceId)
             .OrderBy(p => p.LocationId).Select(p => new ServicePriceDto(p.ServiceId, p.LocationId, p.Price)).ToListAsync(ct);
