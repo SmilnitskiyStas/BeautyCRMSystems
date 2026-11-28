@@ -1,6 +1,6 @@
 "use client";
 
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { BeautyApiError } from "@/features/beauty-auth/errors";
 import { beautyApi } from "../api";
 import type { AlertQuery } from "../inventory/types";
@@ -30,6 +30,7 @@ export function useStaffAlerts(q: AlertQuery, enabled = true) {
     getNextPageParam: (last) => (last.hasMore ? last.nextCursor : undefined),
     enabled,
     retry,
+    placeholderData: keepPreviousData,
   });
   return { ...query, items: query.data?.pages.flatMap((p) => p.items) ?? [] };
 }

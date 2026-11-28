@@ -5,6 +5,7 @@ import { BeautyApiError, humanizeAuthError } from "../errors";
 import { selectBusiness } from "../session";
 import { ROLE_LABEL, type Business, type SessionUser } from "../types";
 import { AuthCard, FormAlert } from "./auth-card";
+import { PrimaryButton } from "@/features/beauty-admin/components/ui";
 
 /** Останній обраний бізнес (лише `tenantId`, §31.11) - стоїть першим і підсвічений. */
 export const LAST_TENANT_KEY = "beauty-last-tenant";
@@ -85,14 +86,9 @@ export function BusinessPicker({
           <p role="alert" className="text-sm text-(--muted)">
             {humanizeAuthError(new BeautyApiError(401, "login_ticket_invalid", ""))}
           </p>
-          <button
-            ref={backRef}
-            type="button"
-            onClick={onBack}
-            className="min-h-11 cursor-pointer rounded-[22px] border-0 bg-(--accent) px-5 text-sm font-semibold text-white"
-          >
+          <PrimaryButton ref={backRef} onClick={onBack}>
             Увійти ще раз
-          </button>
+          </PrimaryButton>
         </div>
       </AuthCard>
     );

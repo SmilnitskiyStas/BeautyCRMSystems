@@ -12,7 +12,7 @@ import {
 import { money } from "../format";
 import { overallStatusText } from "../ai-settings/messages";
 import type { AiPromoPlan, PromoGoalId } from "../types";
-import { Badge, Card, LinkButton, PageHeader, PrimaryButton, QueryState, SecondaryButton, Table, TD, Tabs, TextLink } from "./ui";
+import { Badge, Card, PrimaryButton, PageHeader, QueryState, SecondaryButton, Table, TD, Tabs, TextLink } from "./ui";
 
 type Tab = "req" | "chat" | "promo";
 
@@ -188,7 +188,7 @@ function PromoPlanView({ plan }: { plan: AiPromoPlan }) {
         </Card>
         <Card as="div" className="flex flex-col gap-2.5">
           <h2 className="text-lg font-semibold">Запуск розсилки</h2>
-          <LinkButton href="/beauty/campaigns/new">Створити розсилку</LinkButton>
+          <PrimaryButton href="/beauty/campaigns/new">Створити розсилку</PrimaryButton>
           <p className="m-0 text-[13px] text-(--muted)">
             Розсилку запускаєте ви в майстрі: оберіть акцію, перегляньте аудиторію (лише кількості, без імен) і підтвердьте відправку. Розсилки від ШІ без вашого підтвердження не надсилаються. Автоматичні ШІ-чернетки з&apos;являться пізніше.
           </p>

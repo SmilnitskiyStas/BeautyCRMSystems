@@ -44,9 +44,8 @@ import {
   Card,
   EmptyState,
   KeyValue,
-  LinkButton,
-  PageHeader,
   PrimaryButton,
+  PageHeader,
   QueryState,
   RowLink,
   SecondaryButton,
@@ -130,7 +129,7 @@ function CreateStaffPanel({ onClose }: { onClose: () => void }) {
           <ErrorBanner>Профіль створено, але запрошення не вдалося створити. Спробуйте ще раз у профілі працівника.</ErrorBanner>
         ) : null}
         <div className="flex flex-wrap gap-2">
-          <LinkButton href={`/beauty/staff/${created.member.id}`}>Відкрити профіль</LinkButton>
+          <PrimaryButton href={`/beauty/staff/${created.member.id}`}>Відкрити профіль</PrimaryButton>
           <SecondaryButton onClick={onClose}>Готово</SecondaryButton>
         </div>
       </Card>
@@ -627,9 +626,9 @@ export function StaffProfileScreen({ id }: { id: string }) {
                 </div>
               </div>
               <div className="flex flex-wrap gap-2">
-                <LinkButton href={isManager ? `/beauty/calendar?specialist=${encodeURIComponent(m.id)}` : "/beauty/calendar"}>
+                <PrimaryButton href={isManager ? `/beauty/calendar?specialist=${encodeURIComponent(m.id)}` : "/beauty/calendar"}>
                   Відкрити календар
-                </LinkButton>
+                </PrimaryButton>
                 {isSelf ? (
                   <SecondaryButton
                     onClick={() => {

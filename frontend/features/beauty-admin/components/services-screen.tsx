@@ -22,6 +22,7 @@ function ServicesView() {
   const { user } = useAuth();
   const [adding, setAdding] = useState(false);
   const [createdName, setCreatedName] = useState<string | null>(null);
+  const [colorWarning, setColorWarning] = useState<string | null>(null);
   const addButton = useRef<HTMLButtonElement>(null);
   const rows = costs.data ?? [];
   const priceOf = (id: string) => prices.data?.find((p) => p.serviceId === id);
@@ -58,6 +59,7 @@ function ServicesView() {
               ref={addButton}
               onClick={() => {
                 setCreatedName(null);
+                setColorWarning(null);
                 setAdding(true);
               }}
             >
@@ -68,8 +70,9 @@ function ServicesView() {
       />
       <div role="status" aria-live="polite">
         {createdName ? <p className="rounded-xl bg-[#DDF3E6] px-3.5 py-2.5 text-sm text-[#145A32]">{`Послугу «${createdName}» створено.`}</p> : null}
+        {colorWarning ? <p className="mt-2 rounded-xl bg-[#FBE4E4] px-3.5 py-2.5 text-sm text-[#8A1F1F]">{colorWarning}</p> : null}
       </div>
-      {adding ? <ServiceForm onClose={closeForm} onCreated={setCreatedName} /> : null}
+      {adding ? <ServiceForm onClose={closeForm} onCreated={(name, warning) => { setCreatedName(name); setColorWarning(warning ?? null); }} /> : null}
       <QueryState isPending={costs.isPending} isError={costs.isError} onRetry={() => costs.refetch()}>
         <Card>
           <Table headers={["Послуга", "Тривалість", "Ціна (мережа)", "Собівартість", "Заклади", ""]} minWidth={720}>

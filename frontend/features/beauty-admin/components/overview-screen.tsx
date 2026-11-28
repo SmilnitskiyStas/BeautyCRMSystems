@@ -1,108 +1,76 @@
 "use client";
 
 import { useState } from "react";
+import { useAuth } from "@/features/beauty-auth/components/auth-provider";
+import { canOpen } from "@/features/beauty-auth/permissions";
 import { useLocations, useOverview } from "../hooks/use-beauty-admin";
 import type { LocationId } from "../types";
-import {
-  Avatar,
-  Badge,
-  Card,
-  CLIENT_TAG_VIEW,
-  Chip,
-  KpiGrid,
-  PageHeader,
-  QueryState,
-  RowLink,
-  STATUS_VIEW,
-  Table,
-  TD,
-  TextLink,
-} from "./ui";
-import { initials } from "../format";
+import { Icon } from "./icons";
+import { PrimaryButton, QueryState } from "./ui";
 import { OnboardingChecklist } from "./onboarding-checklist";
+import { OverviewKpis } from "./overview/kpi-cards";
+import { SalonAlerts, SpecialistsOnDuty } from "./overview/side-panels";
+import { TodayQueue } from "./overview/today-queue";
+import { WeekPlanner } from "./overview/week-planner";
 
 export function OverviewScreen() {
   const [location, setLocation] = useState<LocationId | null>(null);
+  const { user } = useAuth();
   const locations = useLocations();
   const overview = useOverview(location);
 
+  const pill = "t-label-md flex min-h-11 cursor-pointer items-center gap-1 rounded-lg px-4 py-2 md:min-h-0 shadow-[0_1px_2px_rgba(0,0,0,0.05)] transition-colors";
+  const chip = (on: boolean) => `${pill} ${on ? "bg-(--primary-container) text-(--on-primary-container)" : "bg-white text-(--ink) hover:bg-(--surface-container-high)"}`;
   return (
-    <>
-      <PageHeader
-        title="Огляд на сьогодні"
-        subtitle={overview.data?.dateLabel ?? "Мережа закладів"}
-        actions={
-          <div className="flex flex-wrap gap-2" role="group" aria-label="Заклад">
-            <Chip pressed={location === null} onClick={() => setLocation(null)}>
+    <div className="flex flex-col gap-6 pb-24 md:gap-10 lg:pb-0">
+      <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-end">
+        <div className="flex min-w-0 flex-col gap-1 lg:min-w-[30rem]">
+          <div className="t-label-sm flex items-center gap-2 tracking-widest text-(--outline) uppercase">
+            <span>Робочий простір</span>
+            <span aria-hidden="true" className="inline-block size-1 rounded-full bg-(--outline-variant)" />
+            <span className="text-(--accent)">{overview.data?.dateLabel ?? "Мережа закладів"}</span>
+          </div>
+          <h1 className="t-hl-lg tracking-tight break-words text-(--ink)">Вітаємо, {user.fullName}</h1>
+          <p className="t-body-md max-w-xl text-(--on-surface-variant)">Огляд на сьогодні: записи, спеціалісти й сповіщення закладу.</p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Заклад">
+            <button type="button" aria-pressed={location === null} onClick={() => setLocation(null)} className={chip(location === null)}>
+              <Icon name="filter" size={18} className={location === null ? "" : "text-(--accent)"} />
               Усі заклади
-            </Chip>
+            </button>
             {locations.data?.map((l) => (
-              <Chip key={l.id} pressed={location === l.id} onClick={() => setLocation(l.id)}>
+              <button key={l.id} type="button" aria-pressed={location === l.id} onClick={() => setLocation(l.id)} className={chip(location === l.id)}>
                 {l.name}
-              </Chip>
+              </button>
             ))}
           </div>
-        }
-      />
+          {canOpen(user, "/beauty/calendar") ? (
+            <PrimaryButton href="/beauty/calendar">
+              <Icon name="plus-circle" size={18} />
+              Новий запис
+            </PrimaryButton>
+          ) : null}
+        </div>
+      </div>
       <OnboardingChecklist />
       <QueryState isPending={overview.isPending} isError={overview.isError} onRetry={() => overview.refetch()}>
         {overview.data ? (
           <>
-            <KpiGrid items={overview.data.kpis} />
-            <div className="flex flex-wrap items-start gap-6">
-              <Card className="flex-[999_1_560px]">
-                <h2 className="mb-3.5 text-lg font-semibold">Записи на сьогодні</h2>
-                {overview.data.rows.length === 0 ? (
-                  <p className="text-sm text-(--muted)">У цьому закладі сьогодні записів немає.</p>
-                ) : (
-                  <Table headers={["Час", "Клієнт", "Послуга", "Спеціаліст", "Заклад", "Статус"]}>
-                    {overview.data.rows.map((r) => {
-                      const st = STATUS_VIEW[r.status];
-                      return (
-                        <tr key={r.id} className="border-t border-(--line)">
-                          <td className={`${TD} font-semibold`}>{r.time}</td>
-                          <td className={TD}>
-                            {r.clientId ? <RowLink href={`/beauty/clients/${r.clientId}`}>{r.clientName}</RowLink> : r.clientName}
-                          </td>
-                          <td className={TD}>{r.serviceName}</td>
-                          <td className={TD}>
-                            <RowLink href={`/beauty/staff/${r.specialistId}`}>{r.specialistName}</RowLink>
-                          </td>
-                          <td className={`${TD} text-(--muted)`}>{r.locationName}</td>
-                          <td className={TD}>
-                            <Badge tone={st.tone}>{st.label}</Badge>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </Table>
-                )}
-              </Card>
-              <Card className="flex flex-[1_1_320px] flex-col gap-1">
-                <h2 className="mb-2.5 text-lg font-semibold">Клієнти</h2>
-                {overview.data.clients.map((c) => {
-                  const tag = CLIENT_TAG_VIEW[c.tag];
-                  return (
-                    <div key={c.id} className="flex items-center gap-3 border-t border-(--line) py-2.5">
-                      <Avatar text={initials(c.name)} />
-                      <span className="flex min-w-0 flex-1 flex-col">
-                        <RowLink href={`/beauty/clients/${c.id}`}>
-                          <span className="text-[15px] font-semibold no-underline">{c.name}</span>
-                        </RowLink>
-                        <span className="text-[13px] text-(--muted)">{c.meta}</span>
-                      </span>
-                      <Badge tone={tag.tone} className="flex-none !text-xs">
-                        {tag.label}
-                      </Badge>
-                    </div>
-                  );
-                })}
-                <TextLink href="/beauty/clients">Усі клієнти</TextLink>
-              </Card>
+            <OverviewKpis items={overview.data.kpis} />
+            <WeekPlanner location={location} />
+            <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-12 lg:gap-5">
+              <div className="min-w-0 lg:col-span-8">
+                <TodayQueue overview={overview.data} />
+              </div>
+              <div className="flex min-w-0 flex-col gap-4 lg:col-span-4">
+                <SpecialistsOnDuty rows={overview.data.rows} location={location} />
+                <SalonAlerts location={location} />
+              </div>
             </div>
           </>
         ) : null}
       </QueryState>
-    </>
+    </div>
   );
 }

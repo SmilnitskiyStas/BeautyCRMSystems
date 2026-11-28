@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { useState } from "react";
 import { useStock, useStockSummary } from "../hooks/use-inventory";
 import { balanceLabel, formatQuantity, formatYmd, valueLabel } from "../inventory/logic";
@@ -159,12 +158,7 @@ export function InventoryStockScreen() {
                   <SecondaryButton disabled={!manageableSelected} onClick={() => setDialog("transfer")}>
                     Переміщення
                   </SecondaryButton>
-                  <Link
-                    href="/beauty/inventory/stocktakes"
-                    className="inline-flex min-h-11 items-center rounded-[22px] border border-(--line-strong) bg-white px-5 text-sm font-semibold text-(--ink) no-underline"
-                  >
-                    Інвентаризація
-                  </Link>
+                  <SecondaryButton href="/beauty/inventory/stocktakes">Інвентаризація</SecondaryButton>
                 </div>
               ) : null}
             </div>

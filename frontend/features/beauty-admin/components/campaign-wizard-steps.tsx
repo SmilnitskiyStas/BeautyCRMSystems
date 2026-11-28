@@ -22,7 +22,7 @@ import { couponModeFor, retemplate, segmentOf, type WizardForm } from "../market
 import type { AudiencePreview, CouponMode, PromotionItem, SegmentKind } from "../types";
 import { dateRangeLabel } from "../format";
 import { ErrorLine } from "./marketing-notices";
-import { Badge, FIELD_INPUT, FIELD_LABEL } from "./ui";
+import { Badge, FIELD_INPUT, FIELD_LABEL, SecondaryButton } from "./ui";
 
 interface StepProps {
   form: WizardForm;
@@ -272,17 +272,15 @@ export function StepText({ form, setForm, info }: StepProps & { info: SampleInfo
           {PLACEHOLDERS.map((p) => {
             const ok = placeholderAllowed(p, form.type, couponRequired);
             return (
-              <button
+              <SecondaryButton
                 key={p.token}
-                type="button"
                 disabled={!ok}
                 aria-label={`Вставити ${p.label} {${p.token}}`}
                 title={ok ? undefined : p.needsCoupon ? "Потрібен купон" : "Лише для розсилки про акцію"}
                 onClick={() => insert(p.token)}
-                className="min-h-11 cursor-pointer rounded-xl border border-(--line-strong) bg-white px-3 text-sm font-semibold text-(--ink) disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {`{${p.token}}`} · {p.label}
-              </button>
+              </SecondaryButton>
             );
           })}
         </div>

@@ -101,6 +101,7 @@ import type {
   ServiceCostRow,
   LocationBreakdown,
   LocationStat,
+  NetworkBreakdown,
   NetworkSeries,
   LocationInput,
   LocationId,
@@ -116,6 +117,8 @@ import type {
   AbsenceResult,
   InviteResult,
   PendingInvite,
+  ServiceCategoryColor,
+  ServiceCategoryStyle,
   ServiceCreateInput,
   FeedbackInput,
   ServiceItem,
@@ -189,7 +192,7 @@ export interface BeautyAdminApi {
    * `locationId` - заклад, обраний у календарі (майстер може працювати в кількох); порожній = перший активний заклад майстра.
    * Час записів - локальний час закладу; тиждень і «сьогодні» - за зоною закладу (аудит TASK-705).
    */
-  getCalendarWeek(specialistId: string, includeCancelled?: boolean, locationId?: LocationId): Promise<CalendarWeek>;
+  getCalendarWeek(specialistId: string, includeCancelled?: boolean, locationId?: LocationId, weekOffset?: number): Promise<CalendarWeek>;
   /** GET /appointments?specialistId (найближчі 60 днів): кількість майбутніх pending/confirmed записів майстра */
   getUpcomingAppointmentsCount(specialistId: string): Promise<number>;
   /** PATCH /appointments/{id} { startsAt } — перенос. `startsAt` = локальний час закладу `YYYY-MM-DDTHH:mm` */
@@ -240,6 +243,10 @@ export interface BeautyAdminApi {
   getStaffProfile(id: string): Promise<StaffMember | null>;
   /** GET /services — каталог для призначення послуг */
   getServices(): Promise<ServiceItem[]>;
+  /** GET /service-categories: лише категорії із заданим кольором. */
+  getServiceCategories(): Promise<ServiceCategoryStyle[]>;
+  /** PUT /service-categories (services.catalog): `color=null` скидає колір (повертається авто). */
+  setServiceCategoryColor(name: string, color: ServiceCategoryColor | null): Promise<{ name: string; color: ServiceCategoryColor | null }>;
   /** POST /services (owner, admin): створює послугу (без ціни). 422/409 - див. `humanizeError`. */
   createService(input: ServiceCreateInput): Promise<ServiceItem>;
   /**
@@ -285,6 +292,8 @@ export interface BeautyAdminApi {
   getNetworkAnalytics(q: AnalyticsQuery): Promise<NetworkAnalytics>;
   /** GET /analytics/network/series?from&to (§19.2): динаміка одним запитом, гранулярність обирає сервер. */
   getNetworkSeries(q: Pick<AnalyticsQuery, "from" | "to">): Promise<NetworkSeries>;
+  /** GET /analytics/network/breakdown?from&to&compare=0|1: категорії, спеціалісти, джерела, способи оплати, нові/повторні клієнти. */
+  getNetworkBreakdown(q: AnalyticsQuery): Promise<NetworkBreakdown>;
   /**
    * GET /analytics/network/details?date | from&to[&locationId][&cursor][&take] (§24.6.3, owner/admin; `no-store`): підсумок, заклади
    * й сторінка записів `completed` БЕЗ даних клієнта. 422 invalid_range|invalid_date|invalid_cursor, 404 location_not_found, 429 rate_limited.

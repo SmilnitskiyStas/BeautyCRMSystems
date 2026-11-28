@@ -58,13 +58,9 @@ function ConnectForm({ channel }: { channel: ChannelConfig }) {
           {connect.error instanceof Error ? connect.error.message : "Не вдалося підключити канал."}
         </p>
       ) : null}
-      <button
-        type="submit"
-        disabled={connect.isPending}
-        className="min-h-[52px] cursor-pointer rounded-[26px] border-0 bg-(--accent) text-base font-semibold text-white disabled:opacity-60"
-      >
+      <PrimaryButton type="submit" disabled={connect.isPending}>
         {connect.isPending ? "Підключаємо…" : `Підключити ${channel.name}`}
-      </button>
+      </PrimaryButton>
     </form>
   );
 }
@@ -240,7 +236,7 @@ function ChannelSettings({ channel }: { channel: ChannelConfig }) {
             <SecondaryButton onClick={() => setConfirmOff(false)}>Залишити</SecondaryButton>
           </>
         ) : (
-          <SecondaryButton className="!text-[#8A1F1F]" onClick={() => setConfirmOff(true)}>
+          <SecondaryButton onClick={() => setConfirmOff(true)}>
             Відключити канал
           </SecondaryButton>
         )}

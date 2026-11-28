@@ -3,7 +3,7 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { BeautyApiError } from "@/features/beauty-auth/errors";
-import type { BeautyLocation, ServiceCostRow, ServiceCreateInput, ServiceItem, StaffMember } from "../types";
+import type { BeautyLocation, ServiceCategoryColor, ServiceCategoryStyle, ServiceCostRow, ServiceCreateInput, ServiceItem, StaffMember } from "../types";
 
 const auth = { user: { id: "u", email: "e", fullName: "n", role: "owner", specialistId: null as string | null } };
 vi.mock("@/features/beauty-auth/components/auth-provider", () => ({ useAuth: () => auth }));
@@ -16,8 +16,13 @@ const getStaffProfile = vi.fn<(id: string) => Promise<StaffMember | null>>();
 const createService = vi.fn<(i: ServiceCreateInput) => Promise<ServiceItem>>();
 const setServicePrice = vi.fn<(id: string, p: number, l?: string | null) => Promise<void>>();
 const setStaffServices = vi.fn<(id: string, ids: string[]) => Promise<void>>();
+const getServiceCategories = vi.fn<() => Promise<ServiceCategoryStyle[]>>();
+const setServiceCategoryColor = vi.fn<(n: string, c: ServiceCategoryColor | null) => Promise<ServiceCategoryStyle>>();
 vi.mock("../api", () => ({
   beautyApi: {
+    getServices: () => Promise.resolve([]),
+    getServiceCategories: () => getServiceCategories(),
+    setServiceCategoryColor: (n: string, c: ServiceCategoryColor | null) => setServiceCategoryColor(n, c),
     getServiceCosts: () => getServiceCosts(),
     getPriceList: () => getPriceList(),
     getLocations: () => getLocations(),
@@ -53,6 +58,8 @@ beforeEach(() => {
   createService.mockReset().mockResolvedValue({ id: "new", name: "Стрижка", category: null, durationMinutes: 45 });
   setServicePrice.mockReset().mockResolvedValue();
   setStaffServices.mockReset().mockResolvedValue();
+  getServiceCategories.mockReset().mockResolvedValue([]);
+  setServiceCategoryColor.mockReset().mockImplementation(async (name, color) => ({ name, color: color ?? "hair" }));
 });
 
 async function open() {
@@ -117,6 +124,45 @@ describe("екран послуг: створення", () => {
     expect(setStaffServices).toHaveBeenCalledTimes(1);
     expect(await screen.findByText("Послугу «Стрижка» створено.")).toBeInTheDocument();
     expect(screen.queryByRole("form", { name: "Нова послуга" })).toBeNull();
+  });
+
+  async function fillBasics(user: Awaited<ReturnType<typeof open>>, category: string) {
+    await user.type(screen.getByLabelText(/^Назва/), "Стрижка");
+    await user.type(screen.getByLabelText(/^Категорія/), category);
+    await user.type(screen.getByLabelText(/^Тривалість/), "45");
+    await user.type(screen.getByLabelText(/^Мережева ціна/), "500");
+  }
+
+  it("колір категорії: пікер з'являється лише з категорією; вибір зберігається після створення", async () => {
+    const user = await open();
+    expect(screen.queryByRole("radiogroup", { name: "Колір категорії" })).toBeNull();
+    await fillBasics(user, "Волосся");
+    expect(screen.getByRole("radio", { name: /^Авто/ })).toBeChecked();
+    await user.click(screen.getByRole("radio", { name: "Рожевий" }));
+    await user.click(screen.getByRole("button", { name: "Створити послугу" }));
+    expect(await screen.findByText("Послугу «Стрижка» створено.")).toBeInTheDocument();
+    expect(setServiceCategoryColor).toHaveBeenCalledWith("Волосся", "rose");
+  });
+
+  it("колір категорії: початково збережений, без змін не викликає API, «Авто» скидає", async () => {
+    getServiceCategories.mockResolvedValue([{ name: "волосся", color: "blue" }]);
+    const user = await open();
+    await fillBasics(user, "Волосся");
+    expect(await screen.findByRole("radio", { name: "Синій" })).toBeChecked();
+    await user.click(screen.getByRole("radio", { name: /^Авто/ }));
+    await user.click(screen.getByRole("button", { name: "Створити послугу" }));
+    await screen.findByText("Послугу «Стрижка» створено.");
+    expect(setServiceCategoryColor).toHaveBeenCalledWith("Волосся", null);
+  });
+
+  it("помилка збереження кольору не блокує створення послуги й пояснюється", async () => {
+    setServiceCategoryColor.mockRejectedValue(new BeautyApiError(500, "", "x"));
+    const user = await open();
+    await fillBasics(user, "Волосся");
+    await user.click(screen.getByRole("radio", { name: "Синій" }));
+    await user.click(screen.getByRole("button", { name: "Створити послугу" }));
+    expect(await screen.findByText("Послугу «Стрижка» створено.")).toBeInTheDocument();
+    expect(await screen.findByText(/Колір категорії не збережено/)).toBeInTheDocument();
   });
 
   it("часткова помилка: повідомлення «Послугу створено, але…», повтор не дублює створення", async () => {

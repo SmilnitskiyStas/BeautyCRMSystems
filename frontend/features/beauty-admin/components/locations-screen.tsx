@@ -10,7 +10,7 @@ import { closedWeekdaysLabel, countActiveStaff, locationHoursLabel } from "../lo
 import type { BeautyLocation, StaffMember } from "../types";
 import { LocationForm } from "./location-form";
 import { LocationAvatar } from "./location-logo";
-import { Badge, Card, EmptyState, LinkButton, PageHeader, PrimaryButton, QueryState } from "./ui";
+import { Badge, Card, EmptyState, PrimaryButton, PageHeader, QueryState } from "./ui";
 
 /** Картка закладу у списку: лише перегляд (§18.3), налаштування - на сторінці закладу. */
 function LocationCard({ l, staff }: { l: BeautyLocation; staff: StaffMember[] | undefined }) {
@@ -50,9 +50,9 @@ function LocationCard({ l, staff }: { l: BeautyLocation; staff: StaffMember[] | 
         </div>
       </dl>
       <div>
-        <LinkButton href={`/beauty/locations/${encodeURIComponent(l.id)}`} ariaLabel={`Відкрити заклад «${l.name}»`}>
+        <PrimaryButton href={`/beauty/locations/${encodeURIComponent(l.id)}`} aria-label={`Відкрити заклад «${l.name}»`}>
           Відкрити
-        </LinkButton>
+        </PrimaryButton>
       </div>
     </li>
   );

@@ -1,5 +1,5 @@
 import { durationLabel, money, moneyExact, percentValue } from "../format";
-import type { FinanceFields, LocationMetrics, LocationStat, NetworkAnalytics, PromotionStat } from "../types";
+import type { LocationMetrics, LocationStat, NetworkAnalytics, NetworkBreakdown, PromotionStat } from "../types";
 import { computeDelta, computeShareDelta, describeDelta, type DeltaKind, type DeltaValue, type DeltaView, type Polarity } from "./delta";
 
 export interface AnalyticsKpi {
@@ -36,38 +36,55 @@ const diffShare = (cur: number | null, prev: Prev<number | null>, on: boolean, p
 const marginDelta = (cur: number | null | undefined, prev: Prev<number | null>, on: boolean) =>
   diffShare(cur == null ? null : cur / 100, prev == null ? null : prev / 100, on, "up-good");
 
-/**
- * Фінансові KPI §24.8.1 (лише коли backend віддав фінанси): собівартість, виплата майстрам, чистий дохід (+ маржа в примітці).
- * Delta для нових полів рахує клієнт за §19.3.
- */
-export function financeKpis(t: FinanceFields, p: FinanceFields | null | undefined, on: boolean): AnalyticsKpi[] {
-  if (t.netIncome === undefined) return [];
-  return [
-    { label: "Собівартість", value: moneyExact(t.cost ?? 0), delta: diff(t.cost ?? 0, p?.cost, on, "money", "down-good") },
-    { label: "Виплата майстрам", value: moneyExact(t.masterPayout ?? 0), delta: diff(t.masterPayout ?? 0, p?.masterPayout, on, "money", "neutral") },
-    {
-      label: "Чистий дохід",
-      value: moneyExact(t.netIncome),
-      note: `маржа ${percentValue(t.marginPercent)}`,
-      delta: diff(t.netIncome, p?.netIncome, on, "money"),
-    },
-    ...(on ? [{ label: "Маржа", value: percentValue(t.marginPercent), note: "чистий дохід / виручка", delta: marginDelta(t.marginPercent, p?.marginPercent, on) }] : []),
-  ];
+/** KPI-картка шапки екрана «Аналітика»: число, дельта, підпис і тонка смужка (частка 0..100). */
+export interface HeroKpi {
+  id: "revenue" | "check" | "completed" | "clients";
+  label: string;
+  value: string;
+  delta?: DeltaView;
+  note: string;
+  bar: { pct: number; label: string } | null;
 }
 
-export function networkKpis(net: NetworkAnalytics, compare: boolean): AnalyticsKpi[] {
+/** Чотири головні KPI: чиста виручка (чистий дохід, якщо є фінанси), середній чек, завершені записи, клієнти (нові/повторні). */
+export function heroKpis(net: NetworkAnalytics, bd: NetworkBreakdown | undefined, on: boolean): HeroKpi[] {
   const t = net.totals;
-  const p = compare ? net.previous : null;
-  const on = compare;
+  const p = on ? net.previous : null;
+  const pct = (v: number, total: number) => (total > 0 ? Math.round((v / total) * 100) : 0);
+  const hasNet = t.netIncome !== undefined;
+  const revenue: HeroKpi = hasNet
+    ? {
+        id: "revenue",
+        label: "Чистий дохід",
+        value: moneyExact(t.netIncome ?? 0),
+        delta: diff(t.netIncome ?? 0, p?.netIncome, on, "money"),
+        note: `виручка ${money(t.revenue)} · маржа ${percentValue(t.marginPercent)}`,
+        bar: t.marginPercent == null ? null : { pct: Math.max(0, Math.min(100, Math.round(t.marginPercent))), label: "маржа" },
+      }
+    : { id: "revenue", label: "Виручка", value: money(t.revenue), delta: diff(t.revenue, p?.revenue, on, "money"), note: `завершено: ${t.completed}`, bar: null };
+  const clientsTotal = bd ? bd.newClients + bd.returningClients : 0;
+  const clients: HeroKpi = bd
+    ? {
+        id: "clients",
+        label: "Клієнти",
+        value: nf(clientsTotal),
+        delta: diff(clientsTotal, bd.previous ? bd.previous.newClients + bd.previous.returningClients : null, on, "count"),
+        note: `нових ${nf(bd.newClients)} · постійних ${nf(bd.returningClients)}`,
+        bar: clientsTotal > 0 ? { pct: pct(bd.newClients, clientsTotal), label: "нові" } : null,
+      }
+    : { id: "clients", label: "Нові клієнти", value: nf(t.newClients), delta: diff(t.newClients, p?.newClients, on, "count"), note: "за період", bar: null };
   return [
-    { label: "Виручка мережі", value: money(t.revenue), note: `завершено: ${t.completed}`, delta: diff(t.revenue, p?.revenue, on, "money") },
-    ...financeKpis(t, p, on),
-    { label: "Записів", value: nf(t.appointments), note: "усі статуси", delta: diff(t.appointments, p?.appointments, on, "count") },
-    { label: "Середній чек", value: money(Math.round(t.averageCheck)), note: "по мережі", delta: diff(t.averageCheck, p?.averageCheck, on, "money") },
-    { label: "Частка скасувань", value: percentLabel(t.cancellationRate, 1), note: `скасовано: ${t.cancelled}`, delta: diffShare(t.cancellationRate, p?.cancellationRate, on, "down-good") },
-    { label: "Скасовано", value: nf(t.cancelled), delta: diff(t.cancelled, p?.cancelled, on, "count", "down-good") },
-    { label: "Не прийшли", value: nf(t.noShow), delta: diff(t.noShow, p?.noShow, on, "count", "down-good") },
-    { label: "Нові клієнти", value: nf(t.newClients), delta: diff(t.newClients, p?.newClients, on, "count") },
+    revenue,
+    { id: "check", label: "Середній чек", value: money(Math.round(t.averageCheck)), delta: diff(t.averageCheck, p?.averageCheck, on, "money"), note: `по ${nf(t.completed)} завершених`, bar: null },
+    {
+      id: "completed",
+      label: "Завершені записи",
+      value: nf(t.completed),
+      delta: diff(t.completed, p?.completed, on, "count"),
+      note: `з ${nf(t.appointments)} · скасовано ${nf(t.cancelled)} · не прийшли ${nf(t.noShow)}`,
+      bar: t.appointments > 0 ? { pct: pct(t.completed, t.appointments), label: "завершені" } : null,
+    },
+    clients,
   ];
 }
 

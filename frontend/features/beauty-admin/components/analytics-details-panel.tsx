@@ -166,7 +166,7 @@ export function AnalyticsDetailsPanel({ target, returnFocus, onClose }: { target
           <h2 id={titleId} ref={heading} tabIndex={-1} className="beauty-display min-w-0 text-xl font-semibold break-words outline-none">
             {detailsTitle(target, target.granularity)}
           </h2>
-          <SecondaryButton onClick={onClose} aria-label="Закрити деталі" className="flex-none !px-4">
+          <SecondaryButton onClick={onClose} aria-label="Закрити деталі" className="flex-none">
             Закрити
           </SecondaryButton>
         </div>

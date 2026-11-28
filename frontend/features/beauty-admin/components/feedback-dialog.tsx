@@ -73,7 +73,7 @@ export function FeedbackDialog({ onClose }: { onClose: () => void }) {
       busy={send.isPending}
       actions={
         <>
-          <PrimaryButton type="submit" form={formId} aria-disabled={send.isPending || undefined} className="aria-disabled:cursor-not-allowed aria-disabled:opacity-60">
+          <PrimaryButton type="submit" form={formId} aria-disabled={send.isPending || undefined}>
             {send.isPending ? "Надсилаємо…" : "Надіслати"}
           </PrimaryButton>
           <SecondaryButton onClick={onClose} disabled={send.isPending}>

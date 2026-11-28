@@ -53,6 +53,7 @@ import type {
   LocationId,
   LocationMetrics,
   LocationStat,
+  NetworkBreakdown,
   NetworkSeries,
   NetworkTotals,
   Overview,
@@ -64,6 +65,7 @@ import type {
   AbsenceStatus,
   AbsenceType,
   ServiceItem,
+  ServiceCategoryColor,
   StaffLocation,
   StaffMember,
   WorkingHours,
@@ -894,23 +896,26 @@ export const httpBeautyApi: BeautyAdminApi = {
         clientId: a.clientId,
         clientName: a.clientName,
         serviceName: a.serviceName,
+        serviceId: a.serviceId, // категорії в /overview нема: екран бере її з каталогу послуг
         specialistId: a.specialistId,
         specialistName: a.specialistName,
         locationId: a.locationId,
         locationName: a.locationName,
         status: statusOf(a.status),
+        durationMinutes: a.durationMinutes,
+        ...(typeof a.priceFinal === "number" ? { priceFinal: a.priceFinal } : {}),
       })),
       clients: clients.map(clientSummary),
     };
     return overview;
   },
 
-  getCalendarWeek: async (specialistId, includeCancelled = false, requestedLocationId) => {
+  getCalendarWeek: async (specialistId, includeCancelled = false, requestedLocationId, weekOffset = 0) => {
     const [roster, known] = await Promise.all([get<SpecialistDto[]>("/specialists"), get<LocationDto[]>("/locations")]);
     const zoneOf = (id: string | undefined) => known.find((k) => k.id === id)?.timezone;
     const fetchWeek = (w: { from: Date; to: Date }, extra = "") => weeklyAppointments(w.from, w.to, extra);
     // Тиждень рахуємо у зоні закладу; спершу - у зоні першого закладу (майстер, а отже й заклад, ще не відомі).
-    let week = weekInZone(known[0]?.timezone);
+    let week = weekInZone(known[0]?.timezone, new Date(), weekOffset);
     // Без скасованих (дефолт API): за ними будуємо селектор майстрів; неактивним потрібні перенесення.
     let live = await fetchWeek(week);
     const me = getUser();
@@ -926,7 +931,7 @@ export const httpBeautyApi: BeautyAdminApi = {
     const links = master ? master.locations.filter(isLinkActive) : [];
     const chosen = links.find((l) => l.locationId === requestedLocationId) ?? links[0];
     const zone = zoneOf(chosen?.locationId) ?? known[0]?.timezone;
-    const right = weekInZone(zone);
+    const right = weekInZone(zone, new Date(), weekOffset);
     if (right.monday !== week.monday || right.from.getTime() !== week.from.getTime()) {
       week = right;
       live = await fetchWeek(week);
@@ -1077,6 +1082,10 @@ export const httpBeautyApi: BeautyAdminApi = {
   },
 
   getServices: () => loadServices(),
+
+  getServiceCategories: () => get<{ name: string; color: ServiceCategoryColor }[]>("/service-categories"),
+
+  setServiceCategoryColor: (name, color) => send<{ name: string; color: ServiceCategoryColor | null }>("PUT", "/service-categories", { name: name.trim(), color }),
 
   createService: async (input) => {
     const s = await send<ServiceDto>("POST", "/services", {
@@ -1244,6 +1253,23 @@ export const httpBeautyApi: BeautyAdminApi = {
       timezone: d.timezone,
       granularity: d.granularity,
       points: d.points.map((p) => ({ from: p.from, to: p.to, appointments: p.appointments, completed: p.completed, cancelled: p.cancelled, noShow: p.noShow, revenue: p.revenue, ...pickFinance(p, false) })),
+    };
+  },
+
+  getNetworkBreakdown: async (q) => {
+    const d = await get<NetworkBreakdown>(`/analytics/network/breakdown?from=${encodeURIComponent(q.from)}&to=${encodeURIComponent(q.to)}&compare=${q.compare ? 1 : 0}`);
+    return {
+      fromDate: d.fromDate ?? q.from,
+      toDate: d.toDate ?? q.to,
+      timezone: d.timezone ?? "UTC",
+      discountTotal: d.discountTotal ?? 0,
+      newClients: d.newClients ?? 0,
+      returningClients: d.returningClients ?? 0,
+      categories: d.categories ?? [],
+      specialists: (d.specialists ?? []).map((s) => ({ ...s, topCategory: s.topCategory ?? null, rebookRate: s.rebookRate ?? null, load: s.load ?? null })),
+      sources: d.sources ?? [],
+      payments: d.payments ?? [],
+      previous: q.compare ? (d.previous ?? null) : null,
     };
   },
 

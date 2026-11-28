@@ -7,6 +7,7 @@ import { inspectOwnerInvite, MAX_PASSWORD, MIN_PASSWORD, takeTokenFromHash, type
 import { homeFor } from "../permissions";
 import { acceptOwnerInvite } from "../session";
 import { AuthCard, FormAlert, SubmitButton } from "./auth-card";
+import { SecondaryButton } from "@/features/beauty-admin/components/ui";
 
 type Phase =
   | { kind: "loading" }
@@ -44,8 +45,6 @@ function Notice({ title, children, action }: { title: string; children: ReactNod
     </AuthCard>
   );
 }
-
-const RETRY_BTN = "min-h-11 cursor-pointer rounded-[22px] border border-(--line-strong) bg-white px-5 text-sm font-semibold";
 
 function PasswordField({
   id,
@@ -88,16 +87,10 @@ function PasswordField({
           aria-describedby={[hint ? hintId : "", error ? errId : ""].filter(Boolean).join(" ") || undefined}
           className="min-h-11 min-w-0 flex-1 rounded-xl border border-(--line-strong) bg-white px-3.5 text-[15px] text-(--ink) aria-[invalid=true]:border-[#8A1F1F]"
         />
-        <button
-          type="button"
-          onClick={() => setShown((s) => !s)}
-          aria-pressed={shown}
-          aria-controls={id}
-          className="min-h-11 shrink-0 cursor-pointer rounded-xl border border-(--line-strong) bg-white px-3 text-[13px] font-semibold"
-        >
+        <SecondaryButton onClick={() => setShown((s) => !s)} aria-pressed={shown} aria-controls={id} className="shrink-0">
           {shown ? "Приховати" : "Показати"}
           <span className="sr-only"> пароль у полі «{label}»</span>
-        </button>
+        </SecondaryButton>
       </div>
       {hint ? (
         <p id={hintId} className="text-[13px] text-(--muted)">
@@ -180,9 +173,7 @@ export function OwnerInviteScreen() {
         <Notice
           title="Забагато спроб"
           action={
-            <button type="button" className={RETRY_BTN} onClick={retry}>
-              Спробувати ще раз
-            </button>
+            <SecondaryButton onClick={retry}>Спробувати ще раз</SecondaryButton>
           }
         >
           <p>Зачекайте {phase.wait} і спробуйте ще раз.</p>
@@ -193,9 +184,7 @@ export function OwnerInviteScreen() {
         <Notice
           title="Не вдалося перевірити посилання"
           action={
-            <button type="button" className={RETRY_BTN} onClick={retry}>
-              Повторити
-            </button>
+            <SecondaryButton onClick={retry}>Повторити</SecondaryButton>
           }
         >
           <p>Сервер недоступний або тимчасово не відповідає. Перевірте з&apos;єднання й повторіть.</p>

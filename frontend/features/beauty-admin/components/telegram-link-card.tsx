@@ -221,14 +221,9 @@ function Body({ status, refetch }: { status: TelegramLinkStatus; refetch: () => 
                 Відкрийте Telegram за посиланням і натисніть «Старт» у боті{status.channel ? ` «${status.channel.name}»` : ""}. Потім підтвердьте підключення в боті.
               </p>
               <div className="flex flex-wrap items-center gap-3">
-                <a
-                  href={safeLink}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex min-h-11 items-center rounded-[22px] bg-(--accent) px-5 text-sm font-semibold text-white no-underline"
-                >
+                <PrimaryButton href={safeLink} target="_blank" rel="noopener noreferrer">
                   Відкрити Telegram (в новій вкладці)
-                </a>
+                </PrimaryButton>
                 <SecondaryButton onClick={copy}>Копіювати посилання</SecondaryButton>
               </div>
               <p role="status" className="m-0 text-[13px] text-(--muted)">

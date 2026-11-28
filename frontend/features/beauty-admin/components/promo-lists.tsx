@@ -10,7 +10,7 @@ import type { CouponInput, PromotionItem, SharedCoupon } from "../types";
 import { ErrorLine } from "./marketing-notices";
 import { ModalDialog } from "./modal-dialog";
 import { PromoForm, type CreatedPromo } from "./promo-form";
-import { Badge, Card, EmptyState, FIELD_INPUT, FIELD_LABEL, LinkButton, PrimaryButton, QueryState, SecondaryButton, Table, TD } from "./ui";
+import { Badge, Card, EmptyState, FIELD_INPUT, FIELD_LABEL, PrimaryButton, QueryState, SecondaryButton, Table, TD } from "./ui";
 import type { Tone } from "./ui";
 
 // ---------- статуси ----------
@@ -137,9 +137,9 @@ export function OffersTab({ marketingOn, canCreate, canCodes }: { marketingOn: b
           <span>Акцію «{created.name}» запущено: {ymdToDmy(created.from)} - {ymdToDmy(created.to)}.</span>
           {marketingOn ? (
             <span>
-              <LinkButton href={`/beauty/campaigns/new?promotionId=${encodeURIComponent(created.id)}`} ariaLabel={`Розіслати клієнтам: ${created.name}`}>
+              <PrimaryButton href={`/beauty/campaigns/new?promotionId=${encodeURIComponent(created.id)}`} aria-label={`Розіслати клієнтам: ${created.name}`}>
                 Розіслати клієнтам
-              </LinkButton>
+              </PrimaryButton>
             </span>
           ) : null}
         </div>

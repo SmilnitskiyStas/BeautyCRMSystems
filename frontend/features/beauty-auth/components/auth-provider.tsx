@@ -4,11 +4,11 @@ import { useQueryClient } from "@tanstack/react-query";
 import { usePathname, useRouter } from "next/navigation";
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { BeautyApiError } from "../errors";
-import Link from "next/link";
 import { ROLE_PRESETS, accessOf, type Access } from "../access";
 import { canOpen, homeFor } from "../permissions";
 import { clearSession, logout as apiLogout, onSessionEnd, onUserChange, refreshSession, reloadMe, reloadMeSoon } from "../session";
 import { USE_MOCK, type Role, type SessionUser } from "../types";
+import { SecondaryButton } from "@/features/beauty-admin/components/ui";
 
 interface AuthValue {
   user: SessionUser;
@@ -59,9 +59,7 @@ export function AccessChanged({ home }: { home: string }) {
     <div role="alert" className="flex min-h-screen flex-col items-center justify-center gap-3 px-6 text-center text-sm">
       <h1 className="text-lg font-semibold">Доступ змінено керівником</h1>
       <p className="max-w-sm text-(--muted)">У вас більше немає доступу до цієї сторінки. Якщо це помилка, зверніться до керівника.</p>
-      <Link href={home} className="inline-flex min-h-[44px] items-center rounded-lg border px-4 font-semibold">
-        На головну
-      </Link>
+      <SecondaryButton href={home}>На головну</SecondaryButton>
     </div>
   );
 }
@@ -154,16 +152,14 @@ export function AuthGate({ children }: { children: ReactNode }) {
     return (
       <div role="alert" className="flex min-h-screen flex-col items-center justify-center gap-3 text-sm text-(--muted)">
         <p>Не вдалося перевірити сесію. Спробуйте за хвилину.</p>
-        <button
-          type="button"
-          className="min-h-[44px] rounded-lg border px-4 font-semibold"
+        <SecondaryButton
           onClick={() => {
             setBlocked(false);
             setAttempt((n) => n + 1);
           }}
         >
           Повторити
-        </button>
+        </SecondaryButton>
       </div>
     );
   }

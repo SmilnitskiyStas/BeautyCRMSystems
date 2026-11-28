@@ -17,9 +17,8 @@ import {
   FIELD_LABEL,
   KeyValue,
   KpiGrid,
-  LinkButton,
-  PageHeader,
   PrimaryButton,
+  PageHeader,
   ProgressBar,
   QueryState,
   RowLink,
@@ -136,7 +135,7 @@ export function ClientProfileScreen({ id }: { id: string }) {
                 <div className="text-sm text-(--muted)">{c.contactLine}</div>
               </div>
               <div className="flex flex-wrap gap-2">
-                <LinkButton href="/book">Записати</LinkButton>
+                <PrimaryButton href="/book">Записати</PrimaryButton>
                 <SecondaryButton>Написати</SecondaryButton>
               </div>
             </Card>

@@ -1,10 +1,10 @@
 "use client";
 
-import Link from "next/link";
 import { useState, type FormEvent } from "react";
 import { z } from "zod";
 import { BeautyApiError, humanizeError, readApiError } from "../errors";
 import { AuthCard, FormAlert, SubmitButton, TextField } from "./auth-card";
+import { PrimaryButton } from "@/features/beauty-admin/components/ui";
 
 const MIN_PASSWORD = 12;
 
@@ -73,12 +73,7 @@ export function AcceptInviteForm({ token }: { token: string }) {
   if (done) {
     return (
       <AuthCard title="Пароль встановлено" subtitle="Тепер можна увійти в Beauty CRM.">
-        <Link
-          href="/login"
-          className="inline-flex min-h-11 items-center justify-center rounded-[22px] bg-(--accent) px-5 text-sm font-semibold text-white no-underline"
-        >
-          Перейти до входу
-        </Link>
+        <PrimaryButton href="/login">Перейти до входу</PrimaryButton>
       </AuthCard>
     );
   }

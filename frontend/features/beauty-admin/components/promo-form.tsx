@@ -8,7 +8,7 @@ import { couponFormErrors, humanizeMarketingError, humanizePromoError, promoPeri
 import { dateToIso } from "../marketing/wizard";
 import type { CouponInput, PromoDraft } from "../types";
 import { AccessFields, type AccessValue } from "./promo-access";
-import { Card, Chip, FIELD_INPUT, FIELD_LABEL, SecondaryButton } from "./ui";
+import { Card, Chip, FIELD_INPUT, FIELD_LABEL, SecondaryButton, PrimaryButton } from "./ui";
 
 const PERCENTS = [10, 15, 20, 30];
 
@@ -152,14 +152,10 @@ export function PromoForm({ marketingOn, onClose, onCreated }: { marketingOn: bo
         {periodError ? <p role="alert" data-testid="promo-period-error" className="text-[13px] text-[#8A1F1F]">{periodError}</p> : null}
 
         <div className="flex flex-wrap gap-3">
-          <button
-            type="submit"
-            disabled={!canLaunch || busy}
-            className="min-h-[52px] min-w-[200px] flex-1 cursor-pointer rounded-[26px] border-0 bg-(--accent) text-base font-semibold text-white disabled:cursor-not-allowed disabled:opacity-60"
-          >
+          <PrimaryButton type="submit" disabled={!canLaunch || busy} className="min-w-[200px] flex-1">
             {busy ? "Запускаємо…" : "Запустити акцію"}
-          </button>
-          <SecondaryButton disabled={busy} onClick={onClose} className="min-h-[52px]">
+          </PrimaryButton>
+          <SecondaryButton disabled={busy} onClick={onClose}>
             Скасувати
           </SecondaryButton>
         </div>

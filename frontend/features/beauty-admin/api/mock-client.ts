@@ -13,7 +13,7 @@ import { activeLinks } from "../staff-links";
 import { normalizeHours, validateHours } from "../working-hours";
 import { DEMO_TZ, blocksOn, costSnapshotFor, demoToday, historySeed } from "../../beauty-shared/demo-seed";
 import { buildWeekAvailability, countFreeSlots, dayAvailability, slotStarts, toMinutes, type PlaceRules } from "../../beauty-shared/availability";
-import { instantToLocal, mondayOfYmd } from "../../beauty-shared/zone-time";
+import { addDaysYmd, instantToLocal, mondayOfYmd } from "../../beauty-shared/zone-time";
 import type { BeautyAdminApi } from "./client";
 import { createMockAi } from "./mock-ai";
 import { createMockAnalytics } from "./mock-analytics";
@@ -62,8 +62,12 @@ import type {
   Overview,
   PromoDraft,
   PromoGoalId,
+  ServiceCategoryStyle,
   StaffMember,
 } from "../types";
+
+/** Збережені кольори категорій (ключ - назва в нижньому регістрі). */
+const CATEGORY_COLORS = new Map<string, ServiceCategoryStyle>();
 
 /** Мітки часу заявок у mock: ліміт 5 на годину (§27.9). */
 let feedbackLog: number[] = [];
@@ -593,13 +597,14 @@ export const mockBeautyApi: BeautyAdminApi = {
       .filter((a) => a.startsAt.slice(0, 10) === today && a.status !== "cancelled" && (!locationId || a.locationId === locationId))
       .sort((a, b) => a.startsAt.localeCompare(b.startsAt));
     const revenue = todays.filter((a) => a.status === "completed").reduce((sum, a) => sum + (a.priceFinal ?? 0), 0);
+    const seesFinance = canSeeFinance((process.env.NEXT_PUBLIC_MOCK_ROLE as Role | undefined) ?? "owner");
     const dateLabel = new Date(`${today}T00:00:00Z`).toLocaleDateString("uk-UA", { day: "numeric", month: "long", timeZone: "UTC" });
     const overview: Overview = {
       dateLabel: locationId ? `${locationName(locationId)} · ${dateLabel}` : `Мережа закладів · ${dateLabel}`,
       kpis: [
         { label: "Записів сьогодні", value: String(todays.length), note: `завершено: ${todays.filter((a) => a.status === "completed").length}` },
         // Як у реальному API (§30.5): без `revenue.view = all` плитки виручки немає (роль демо - `NEXT_PUBLIC_MOCK_ROLE`).
-        ...(canSeeFinance((process.env.NEXT_PUBLIC_MOCK_ROLE as Role | undefined) ?? "owner")
+        ...(seesFinance
           ? [{ label: "Виручка за день", value: money(revenue), note: "завершені візити" }]
           : []),
         { label: "Нові клієнти", value: String(new Set(todays.filter((a) => a.kind === "new").map((a) => a.clientId)).size), note: "за добу" },
@@ -611,19 +616,23 @@ export const mockBeautyApi: BeautyAdminApi = {
         clientId: a.clientId,
         clientName: a.clientName,
         serviceName: a.serviceName,
+        serviceId: a.serviceId,
+        ...(SERVICES.find((s) => s.id === a.serviceId)?.category ? { serviceCategory: SERVICES.find((s) => s.id === a.serviceId)!.category! } : {}),
         specialistId: a.specialistId,
         specialistName: staff.find((m) => m.id === a.specialistId)?.name ?? "",
         locationId: a.locationId,
         locationName: locationName(a.locationId),
         status: a.status,
+        durationMinutes: a.durationMinutes,
+        ...(seesFinance && typeof a.priceFinal === "number" ? { priceFinal: a.priceFinal } : {}),
       })),
       clients: clientSummaries(allMockAppointments()),
     };
     return wait(overview);
   },
 
-  getCalendarWeek: (requestedId, includeCancelled = false, requestedLocationId) => {
-    const weekStart = mondayOfYmd(demoToday());
+  getCalendarWeek: (requestedId, includeCancelled = false, requestedLocationId, weekOffset = 0) => {
+    const weekStart = addDaysYmd(mondayOfYmd(demoToday()), 7 * weekOffset);
     const inWeek = (a: Appointment) => {
       const d = dayIndex(a.startsAt, weekStart);
       return d >= 0 && d <= 6;
@@ -734,6 +743,18 @@ export const mockBeautyApi: BeautyAdminApi = {
     return wait(m ? staffView(m) : null);
   },
   getServices: () => wait(SERVICES),
+
+  getServiceCategories: () => wait([...CATEGORY_COLORS.values()].map((c) => ({ ...c }))),
+
+  setServiceCategoryColor: async (name, color) => {
+    if (!isManager()) throw forbid();
+    const trimmed = name.trim();
+    if (trimmed.length < 1 || trimmed.length > 100) throw new BeautyApiError(422, "invalid_name", "invalid name");
+    const key = trimmed.toLowerCase();
+    if (color === null) CATEGORY_COLORS.delete(key);
+    else CATEGORY_COLORS.set(key, { name: trimmed, color });
+    return wait({ name: trimmed, color });
+  },
 
   createService: async (input) => {
     if (!isManager()) throw forbid();
@@ -923,6 +944,7 @@ export const mockBeautyApi: BeautyAdminApi = {
 
   getNetworkAnalytics: async (q) => wait(analytics().network(q)),
   getNetworkSeries: async (q) => wait(analytics().series(q)),
+  getNetworkBreakdown: async (q) => wait(analytics().networkBreakdown(q)),
   getNetworkDetails: async (q) => {
     if (!isManager()) throw forbid();
     const t = Date.now();
