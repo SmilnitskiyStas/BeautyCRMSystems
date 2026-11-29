@@ -2,7 +2,6 @@
 
 import { useState } from "react";
 import { useAuth } from "@/features/beauty-auth/components/auth-provider";
-import { canOpen } from "@/features/beauty-auth/permissions";
 import { useLocations, useOverview } from "../hooks/use-beauty-admin";
 import type { LocationId } from "../types";
 import { Icon } from "./icons";
@@ -45,12 +44,12 @@ export function OverviewScreen() {
               </button>
             ))}
           </div>
-          {canOpen(user, "/beauty/calendar") ? (
-            <PrimaryButton href="/beauty/calendar">
+          {user.role === "specialist" ? null : (
+            <PrimaryButton href="/book">
               <Icon name="plus-circle" size={18} />
               Новий запис
             </PrimaryButton>
-          ) : null}
+          )}
         </div>
       </div>
       <OnboardingChecklist />

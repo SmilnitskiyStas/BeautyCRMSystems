@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useId, useState } from "react";
 import { useAuth } from "@/features/beauty-auth/components/auth-provider";
 import { BeautyApiError, humanizeError } from "@/features/beauty-auth/errors";
@@ -10,7 +11,7 @@ import { offsetLabel } from "../reminders";
 import { useLocations } from "../hooks/use-beauty-admin";
 import { useCallTasks, useUpdateCallTask } from "../hooks/use-reminders";
 import type { CallTask, CallTaskQuery, CallTaskStatus } from "../types";
-import { Badge, Card, Chip, EmptyState, FIELD_INPUT, FIELD_LABEL, PageHeader, PrimaryButton, QueryState, RowLink, SecondaryButton, TextLink, type Tone } from "./ui";
+import { Badge, Card, Chip, EmptyState, FIELD_INPUT, FIELD_LABEL, PageHeader, PrimaryButton, QueryState, SecondaryButton, TextLink, type Tone } from "./ui";
 
 const STATUS_VIEW: Record<CallTaskStatus, { label: string; tone: Tone }> = {
   open: { label: "Очікує дзвінка", tone: "wait" },
@@ -49,74 +50,89 @@ function TaskRow({ task }: { task: CallTask }) {
   }
 
   return (
-    <li data-testid="call-task" data-status={task.status} className="flex flex-col gap-3 rounded-2xl bg-white p-4">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="flex min-w-0 flex-col gap-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="beauty-display text-lg font-semibold">{task.localDueTime}</span>
-            <Badge tone={task.reason === "delivery_failed" ? "promo" : "now"}>{REASON_LABEL[task.reason]}</Badge>
-            <Badge tone={status.tone}>{status.label}</Badge>
+    <li data-testid="call-task" data-status={task.status} className="flex flex-col gap-2 rounded-2xl bg-white p-3 sm:p-4 md:gap-1 md:p-3">
+      <div className="flex flex-col gap-2 md:flex-row md:items-center md:justify-between md:gap-4">
+        <div className="flex min-w-0 flex-1 flex-col md:gap-0.5">
+          <div className="flex flex-wrap items-center gap-x-2 md:leading-tight">
+            <span className="beauty-display text-base font-semibold">{task.localDueTime}</span>
+            <Link href={`/beauty/clients/${task.client.id}`} className="inline-flex min-h-11 items-center text-(--ink) underline decoration-(--line-strong) underline-offset-4 md:min-h-6">
+              <span className="text-base font-semibold break-words">{task.client.name}</span>
+            </Link>
+            {task.client.phone ? (
+              <>
+                <span aria-hidden="true" className="text-(--muted)">
+                  ·
+                </span>
+                <a href={telHref(task.client.phone)} className="inline-flex min-h-11 items-center text-[15px] font-semibold text-(--accent) underline md:min-h-6">
+                  {task.client.phone}
+                </a>
+              </>
+            ) : null}
+            <Badge className="text-xs! px-2! py-0.5!" tone={task.reason === "delivery_failed" ? "promo" : "now"}>
+              {REASON_LABEL[task.reason]}
+            </Badge>
+            <Badge className="text-xs! px-2! py-0.5!" tone={status.tone}>
+              {status.label}
+            </Badge>
           </div>
-          <RowLink href={`/beauty/clients/${task.client.id}`}>
-            <span className="text-base font-semibold break-words">{task.client.name}</span>
-          </RowLink>
-          {task.client.phone ? (
-            <a href={telHref(task.client.phone)} className="inline-flex min-h-11 items-center text-[15px] font-semibold text-(--accent) underline">
-              {task.client.phone}
-            </a>
-          ) : null}
-          {task.client.phonePending ? (
-            <p data-testid="phone-pending-row" className="m-0 flex flex-wrap items-center gap-x-2 text-sm">
-              <span className="text-(--muted)">Новий номер (не підтверджено):</span>
-              <a href={telHref(task.client.phonePending)} className="inline-flex min-h-11 items-center font-semibold text-(--accent) underline">
-                {task.client.phonePending}
-              </a>
-              <TextLink href={`/beauty/clients/${task.client.id}`}>Вирішити в картці клієнта</TextLink>
-            </p>
-          ) : null}
+          <p className="m-0 text-xs text-(--muted)">
+            {dateTimeLabel(task.appointment.localStartsAt)} · {task.appointment.serviceName} · {task.appointment.specialistName} · {task.location.name}
+            {task.offsetMinutes ? ` · Дзвінок ${offsetLabel(task.offsetMinutes)} до візиту` : ""}
+          </p>
         </div>
-        <div className="flex min-w-0 flex-col gap-0.5 text-sm sm:text-right">
-          <span className="font-semibold">{dateTimeLabel(task.appointment.localStartsAt)}</span>
-          <span>{task.appointment.serviceName}</span>
-          <span className="text-(--muted)">
-            {task.appointment.specialistName} · {task.location.name}
-          </span>
-          {task.offsetMinutes ? <span className="text-xs text-(--muted)">Дзвінок {offsetLabel(task.offsetMinutes)} до візиту</span> : null}
-        </div>
+
+        {task.status === "open" ? (
+          <div className="flex flex-col gap-2 md:flex-row md:flex-nowrap md:items-center">
+            <label htmlFor={noteId} className="sr-only">
+              Нотатка (необов’язково)
+            </label>
+            <input
+              id={noteId}
+              type="text"
+              maxLength={300}
+              placeholder="Нотатка…"
+              value={note}
+              onChange={(e) => setNote(e.target.value)}
+              className={`${FIELD_INPUT} md:w-48`}
+            />
+            <div className="flex flex-wrap items-center gap-2 md:flex-nowrap">
+              <PrimaryButton disabled={update.isPending} onClick={() => act("done")}>
+                Зателефонував
+              </PrimaryButton>
+              <SecondaryButton disabled={update.isPending} onClick={() => act("skipped")}>
+                Пропустити
+              </SecondaryButton>
+            </div>
+          </div>
+        ) : task.status === "cancelled" ? null : (
+          <div>
+            <SecondaryButton disabled={update.isPending} onClick={() => act("open")}>
+              Повернути
+            </SecondaryButton>
+          </div>
+        )}
       </div>
 
+      {task.client.phonePending ? (
+        <p data-testid="phone-pending-row" className="m-0 flex flex-wrap items-center gap-x-2 py-0 text-xs">
+          <span className="text-(--muted)">Новий номер (не підтверджено):</span>
+          <a href={telHref(task.client.phonePending)} className="inline-flex min-h-11 items-center font-semibold text-(--accent) underline md:min-h-6">
+            {task.client.phonePending}
+          </a>
+          <TextLink href={`/beauty/clients/${task.client.id}`} className="md:min-h-6 text-xs!">
+            Вирішити в картці клієнта
+          </TextLink>
+        </p>
+      ) : null}
       {task.status !== "open" && task.completedBy ? (
-        <p className="text-[13px] text-(--muted)">
+        <p className="m-0 text-xs text-(--muted)">
           {task.status === "done" ? "Зробив(ла)" : "Пропустив(ла)"}: {task.completedBy.name}
           {task.completedAt ? `, ${dateTimeLabel(task.completedAt, tz)}` : ""}
         </p>
       ) : null}
-      {task.note ? <p className="rounded-xl bg-(--page) px-3 py-2 text-sm">Нотатка: {task.note}</p> : null}
-
-      {task.status === "open" ? (
-        <div className="flex flex-col gap-2">
-          <label htmlFor={noteId} className={FIELD_LABEL}>
-            Нотатка (необов’язково)
-          </label>
-          <input id={noteId} type="text" maxLength={300} value={note} onChange={(e) => setNote(e.target.value)} className={FIELD_INPUT} />
-          <div className="flex flex-wrap gap-2">
-            <PrimaryButton disabled={update.isPending} onClick={() => act("done")}>
-              Зателефонував
-            </PrimaryButton>
-            <SecondaryButton disabled={update.isPending} onClick={() => act("skipped")}>
-              Пропустити
-            </SecondaryButton>
-          </div>
-        </div>
-      ) : task.status === "cancelled" ? null : (
-        <div>
-          <SecondaryButton disabled={update.isPending} onClick={() => act("open")}>
-            Повернути
-          </SecondaryButton>
-        </div>
-      )}
+      {task.note ? <p className="m-0 rounded-xl bg-(--page) px-3 py-1 text-xs">Нотатка: {task.note}</p> : null}
       {message ? (
-        <p role="alert" className="rounded-xl bg-[#FBE4E4] px-3.5 py-2.5 text-sm text-[#8A1F1F]">
+        <p role="alert" className="m-0 rounded-xl bg-[#FBE4E4] px-3 py-1.5 text-xs text-[#8A1F1F]">
           {message}
         </p>
       ) : null}

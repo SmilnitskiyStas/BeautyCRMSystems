@@ -66,6 +66,33 @@ export function dayHeading(iso: string, timezone?: string, now: Date = new Date(
   return day === yesterday ? "Вчора" : shortDate(day);
 }
 
+export type InboxPeriod = "all" | "today" | "yesterday" | "7d" | "30d";
+export const PERIOD_OPTIONS: { id: InboxPeriod; label: string }[] = [
+  { id: "all", label: "Усі дати" },
+  { id: "today", label: "Сьогодні" },
+  { id: "yesterday", label: "Вчора" },
+  { id: "7d", label: "7 днів" },
+  { id: "30d", label: "30 днів" },
+];
+
+/** Чи потрапляє `lastMessageAt` у період за календарними днями зони закладу (7 днів = сьогодні + 6 попередніх). */
+export function inPeriod(iso: string, period: InboxPeriod, timezone?: string, now: Date = new Date()): boolean {
+  if (period === "all") return true;
+  const dayOf = (d: Date) => localOf(d.toISOString(), timezone).slice(0, 10);
+  const day = localOf(iso, timezone).slice(0, 10);
+  const back = (n: number) => dayOf(new Date(now.getTime() - n * 86_400_000));
+  if (period === "today") return day === dayOf(now);
+  if (period === "yesterday") return day === back(1);
+  const from = back(period === "7d" ? 6 : 29);
+  return day >= from && day <= dayOf(now);
+}
+
+/**
+ * «Опрацьована»: у списку немає окремого маркера (resolve лише знімає `awaitingStaffSince`, див. §22), тому
+ * клієнтський проксі - розмова більше не очікує персоналу.
+ */
+export const isHandled = (c: Pick<ConversationSummary, "awaitingStaffSince">): boolean => !c.awaitingStaffSince;
+
 export interface AiStateView {
   tone: Tone;
   label: string;
