@@ -1,11 +1,11 @@
 "use client";
 
-import Link from "next/link";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { BeautyApiError, humanizeError } from "../errors";
 import { MAX_PASSWORD, MIN_PASSWORD, takeTokenFromHash } from "../owner-invite";
 import { resetPassword } from "../session";
 import { AuthCard, FormAlert, SubmitButton, TextField } from "./auth-card";
+import { PrimaryButton } from "@/features/beauty-admin/components/ui";
 
 type Phase = "loading" | "ready" | "invalid" | "done";
 
@@ -57,8 +57,6 @@ export function ResetPasswordForm() {
     }
   }
 
-  const linkCls = "inline-flex min-h-11 items-center justify-center rounded-[22px] bg-(--accent) px-5 text-sm font-semibold text-white";
-
   if (phase === "loading") {
     return (
       <AuthCard title="Новий пароль">
@@ -75,9 +73,7 @@ export function ResetPasswordForm() {
           <p role="alert" className="text-sm text-(--muted)">
             {humanizeError(new BeautyApiError(410, "reset_invalid", ""))}
           </p>
-          <Link href="/forgot-password" className={linkCls}>
-            Запросити нове посилання
-          </Link>
+          <PrimaryButton href="/forgot-password">Запросити нове посилання</PrimaryButton>
         </div>
       </AuthCard>
     );
@@ -89,9 +85,7 @@ export function ResetPasswordForm() {
           <p role="status" className="text-sm text-(--muted)">
             Тепер увійдіть із новим паролем.
           </p>
-          <Link href="/login" className={linkCls}>
-            Перейти до входу
-          </Link>
+          <PrimaryButton href="/login">Перейти до входу</PrimaryButton>
         </div>
       </AuthCard>
     );

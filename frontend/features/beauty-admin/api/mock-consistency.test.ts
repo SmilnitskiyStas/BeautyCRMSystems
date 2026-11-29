@@ -259,3 +259,15 @@ describe("склад (§32): одні заклади й майстри з реш
     expect(batches.some((b) => b.status === "expiring")).toBe(true);
   });
 });
+
+describe("breakdown узгоджений зі штатом і закладами", () => {
+  it("спеціалісти й категорії breakdown існують у штаті/каталозі; сума виручки = totals", async () => {
+    const q = { from: "2026-09-01", to: "2026-10-14", compare: false };
+    const ids = new Set((await mockBeautyApi.getStaff()).map((m) => m.id));
+    const [bd, net] = await Promise.all([mockBeautyApi.getNetworkBreakdown(q), mockBeautyApi.getNetworkAnalytics(q)]);
+    expect(bd.specialists.length).toBeGreaterThan(0);
+    for (const s of bd.specialists) expect(ids.has(s.specialistId)).toBe(true);
+    expect(bd.categories.reduce((a, c) => a + c.revenue, 0)).toBe(net.totals.revenue);
+    expect(bd.categories.every((c) => c.category !== null)).toBe(true);
+  });
+});

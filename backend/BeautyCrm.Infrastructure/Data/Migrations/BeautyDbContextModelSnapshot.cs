@@ -3069,14 +3069,14 @@ namespace BeautyCrm.Infrastructure.Data.Migrations
                     b.HasAlternateKey("TenantId", "Id")
                         .HasName("ak_beauty_locations_tenant_id_id");
 
-                    b.HasIndex("PublicCode")
-                        .IsUnique()
-                        .HasDatabaseName("ux_beauty_locations_public_code");
-
                     b.HasIndex("LogoStorageKey")
                         .IsUnique()
                         .HasDatabaseName("ux_beauty_locations_logo_storage_key")
                         .HasFilter("logo_storage_key IS NOT NULL");
+
+                    b.HasIndex("PublicCode")
+                        .IsUnique()
+                        .HasDatabaseName("ux_beauty_locations_public_code");
 
                     b.HasIndex("Latitude", "Longitude")
                         .HasDatabaseName("ix_beauty_locations_discoverable_coords")
@@ -3088,9 +3088,9 @@ namespace BeautyCrm.Infrastructure.Data.Migrations
 
                             t.HasCheckConstraint("ck_beauty_locations_coordinates", "(latitude IS NULL) = (longitude IS NULL) AND latitude BETWEEN -90 AND 90 AND longitude BETWEEN -180 AND 180");
 
-                            t.HasCheckConstraint("ck_beauty_locations_public_code", "public_code ~ '^[0-9A-HJKMNP-TV-Z]{8}$'");
-
                             t.HasCheckConstraint("ck_beauty_locations_logo_storage_key", "logo_storage_key IS NULL OR logo_storage_key ~ '^[0-9a-f]{32}$'");
+
+                            t.HasCheckConstraint("ck_beauty_locations_public_code", "public_code ~ '^[0-9A-HJKMNP-TV-Z]{8}$'");
                         });
                 });
 
@@ -4980,6 +4980,56 @@ namespace BeautyCrm.Infrastructure.Data.Migrations
                     b.ToTable("beauty_services", null, t =>
                         {
                             t.HasCheckConstraint("ck_beauty_services_duration_positive", "duration_minutes > 0");
+                        });
+                });
+
+            modelBuilder.Entity("BeautyCrm.Infrastructure.Data.Entities.ServiceCategory", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id")
+                        .HasDefaultValueSql("gen_random_uuid()");
+
+                    b.Property<string>("Color")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasColumnName("color");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at")
+                        .HasDefaultValueSql("now()");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("name");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at")
+                        .HasDefaultValueSql("now()");
+
+                    b.HasKey("Id")
+                        .HasName("pk_beauty_service_categories");
+
+                    b.HasAlternateKey("TenantId", "Id")
+                        .HasName("ak_beauty_service_categories_tenant_id_id");
+
+                    b.ToTable("beauty_service_categories", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_beauty_service_categories_color", "color IN ('hair', 'nails', 'face', 'brows', 'spa', 'blue', 'rose', 'olive', 'slate')");
+
+                            t.HasCheckConstraint("ck_beauty_service_categories_name", "char_length(btrim(name)) BETWEEN 1 AND 100");
                         });
                 });
 

@@ -154,6 +154,13 @@ public class Service : TenantEntity
     public bool IsActive { get; set; } = true;
 }
 
+/// <summary>Колір категорії послуг: назва (без FK; послуги лишають текстову category) -> ключ палітри.</summary>
+public class ServiceCategory : TenantEntity
+{
+    public string Name { get; set; } = null!;
+    public string Color { get; set; } = null!;
+}
+
 /// <summary>LocationId == null: network-wide price; otherwise a per-location override.</summary>
 public class ServicePrice : TenantEntity
 {

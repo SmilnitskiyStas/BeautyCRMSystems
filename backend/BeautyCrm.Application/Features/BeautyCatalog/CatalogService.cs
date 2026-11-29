@@ -15,6 +15,21 @@ public sealed class CatalogService(ICatalogStore store)
         ValidateService(req) ?? (await store.UpdateServiceAsync(id, req, ct) is { } s
             ? s : Error.NotFound("service_not_found", "Service not found."));
 
+    /// <summary>Ключі палітри кольорів категорій (синхронно з CHECK ck_beauty_service_categories_color).</summary>
+    public static readonly IReadOnlySet<string> CategoryColors =
+        new HashSet<string> { "hair", "nails", "face", "brows", "spa", "blue", "rose", "olive", "slate" };
+
+    public Task<IReadOnlyList<ServiceCategoryDto>> ListCategoriesAsync(CancellationToken ct) => store.ListServiceCategoriesAsync(ct);
+
+    public async Task<Result<ServiceCategoryDto>> SetCategoryColorAsync(SetServiceCategoryColorRequest req, CancellationToken ct)
+    {
+        var name = req.Name?.Trim();
+        if (string.IsNullOrEmpty(name) || name.Length > 100) return Error.Validation("invalid_name", "Name is required (1..100).");
+        if (req.Color is not null && !CategoryColors.Contains(req.Color))
+            return Error.Validation("invalid_color", "Color must be one of: " + string.Join(", ", CategoryColors.Order()) + ", or null.");
+        return await store.SetServiceCategoryColorAsync(name, req.Color, ct);
+    }
+
     public async Task<Result<IReadOnlyList<ServicePriceDto>>> ListPricesAsync(Guid serviceId, CancellationToken ct) =>
         await store.GetServiceAsync(serviceId, ct) is null
             ? Error.NotFound("service_not_found", "Service not found.")

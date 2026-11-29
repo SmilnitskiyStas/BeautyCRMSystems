@@ -28,6 +28,7 @@ public class BeautyDbContext : DbContext
     public DbSet<SpecialistAbsence> SpecialistAbsences => Set<SpecialistAbsence>();
     public DbSet<Service> Services => Set<Service>();
     public DbSet<ServicePrice> ServicePrices => Set<ServicePrice>();
+    public DbSet<ServiceCategory> ServiceCategories => Set<ServiceCategory>();
     public DbSet<Client> Clients => Set<Client>();
     public DbSet<ClientNote> ClientNotes => Set<ClientNote>();
     public DbSet<Promotion> Promotions => Set<Promotion>();
@@ -259,6 +260,19 @@ public class BeautyDbContext : DbContext
                 t.HasCheckConstraint("ck_beauty_services_duration_positive", "duration_minutes > 0"));
             b.Property(x => x.Name).HasMaxLength(200);
             b.Property(x => x.Category).HasMaxLength(100);
+        });
+
+        mb.Entity<ServiceCategory>(b =>
+        {
+            Base(b, "beauty_service_categories", t =>
+            {
+                t.HasCheckConstraint("ck_beauty_service_categories_name", "char_length(btrim(name)) BETWEEN 1 AND 100");
+                t.HasCheckConstraint("ck_beauty_service_categories_color",
+                    "color IN ('hair', 'nails', 'face', 'brows', 'spa', 'blue', 'rose', 'olive', 'slate')");
+            });
+            b.Property(x => x.Name).HasMaxLength(100);
+            b.Property(x => x.Color).HasMaxLength(16);
+            // + ux_beauty_service_categories_name ON (tenant_id, lower(name)) - вираз-індекс, лише в SQL міграції
         });
 
         mb.Entity<SpecialistServiceLink>(b =>

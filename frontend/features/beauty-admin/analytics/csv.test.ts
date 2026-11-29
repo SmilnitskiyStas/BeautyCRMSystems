@@ -140,3 +140,26 @@ describe("§24.7: мережевий CSV з фінансами", () => {
     expect(l[5]).toBe("Зміна, %;;100,0;;-50,0;;100,0;10,0;140,0;180,0;12,0;");
   });
 });
+
+describe("networkCsv з розрізами", () => {
+  it("додає знижки, категорії, спеціалістів, джерела й оплату; без bd - як раніше", () => {
+    const net: NetworkAnalytics = { fromDate: "2026-10-01", toDate: "2026-10-02", timezone: "Europe/Kyiv", totals: { appointments: 1, completed: 1, cancelled: 0, noShow: 0, revenue: 100, averageCheck: 100, cancellationRate: 0, newClients: 0 }, previous: null };
+    const series: NetworkSeries = { fromDate: "2026-10-01", toDate: "2026-10-02", timezone: "Europe/Kyiv", granularity: "day", points: [] };
+    const bd = {
+      fromDate: "2026-10-01", toDate: "2026-10-02", timezone: "Europe/Kyiv", discountTotal: 10, newClients: 0, returningClients: 1,
+      categories: [{ category: null, completed: 1, revenue: 100 }],
+      specialists: [{ specialistId: "s", name: "=Х", isActive: true, topCategory: null, appointments: 1, completed: 1, cancelled: 0, noShow: 0, revenue: 100, rebookRate: null, load: null }],
+      sources: [{ source: "telegram" as const, appointments: 1, revenue: 100 }],
+      payments: [{ method: "cash" as const, completed: 1, revenue: 100 }],
+      previous: null,
+    };
+    const base = networkCsv(net, series, false).content.split("\r\n").length;
+    const lines = networkCsv(net, series, false, bd).content.split("\r\n");
+    expect(lines.length).toBe(base + 5);
+    expect(lines.some((l) => l.startsWith("Категорія: Без категорії;"))).toBe(true);
+    expect(lines.some((l) => l.startsWith("Джерело: Telegram;"))).toBe(true);
+    expect(lines.some((l) => l.startsWith("Оплата: Готівка;"))).toBe(true);
+    expect(lines.some((l) => l.startsWith("Спеціаліст: =Х;"))).toBe(true);
+    expect(lines.some((l) => l.startsWith("Знижки;;;;;;10,00"))).toBe(true);
+  });
+});

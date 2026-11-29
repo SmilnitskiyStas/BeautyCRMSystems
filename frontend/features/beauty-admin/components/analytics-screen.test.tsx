@@ -2,11 +2,12 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { LocationBreakdown, LocationStat, NetworkAnalytics, NetworkSeries, PromotionAnalytics } from "../types";
+import type { LocationBreakdown, LocationStat, NetworkAnalytics, NetworkBreakdown, NetworkSeries, PromotionAnalytics } from "../types";
 
 const getLocations = vi.fn();
 const getNetworkAnalytics = vi.fn<(q: unknown) => Promise<NetworkAnalytics>>();
 const getNetworkSeries = vi.fn<(q: unknown) => Promise<NetworkSeries>>();
+const getNetworkBreakdown = vi.fn<(q: unknown) => Promise<NetworkBreakdown>>();
 const getLocationsAnalytics = vi.fn<(q: unknown) => Promise<LocationStat[]>>();
 const getLocationBreakdown = vi.fn<(id: string, q: unknown) => Promise<LocationBreakdown>>();
 const getPromotionAnalytics = vi.fn<(q: unknown) => Promise<PromotionAnalytics>>();
@@ -15,6 +16,8 @@ vi.mock("../api", () => ({
     getLocations: () => getLocations(),
     getNetworkAnalytics: (q: unknown) => getNetworkAnalytics(q),
     getNetworkSeries: (q: unknown) => getNetworkSeries(q),
+    getNetworkBreakdown: (q: unknown) => getNetworkBreakdown(q),
+    getServiceCategories: async () => [],
     getLocationsAnalytics: (q: unknown) => getLocationsAnalytics(q),
     getLocationBreakdown: (id: string, q: unknown) => getLocationBreakdown(id, q),
     getPromotionAnalytics: (q: unknown) => getPromotionAnalytics(q),
@@ -78,6 +81,7 @@ beforeEach(() => {
   ]);
   getNetworkAnalytics.mockReset().mockImplementation(async () => net());
   getNetworkSeries.mockReset().mockImplementation(async () => series());
+  getNetworkBreakdown.mockReset().mockImplementation(async () => ({ fromDate: "2026-09-25", toDate: T, timezone: "Europe/Kyiv", discountTotal: 0, newClients: 3, returningClients: 5, categories: [], specialists: [], sources: [], payments: [], previous: null }));
   getLocationsAnalytics.mockReset().mockImplementation(async () => [locRow("11111111-aaaa", "Центр"), locRow("22222222-bbbb", "Поділ")]);
   getLocationBreakdown.mockReset().mockImplementation(async (id) => breakdown(id));
   getPromotionAnalytics.mockReset().mockResolvedValue({ rows: [{ id: "p", name: "=Осінь", period: "постійна", where: "Центр", uses: 2, discountTotal: 100, revenue: 800, previous: null }] });
@@ -185,7 +189,7 @@ describe("вкладка «Мережа»", () => {
   it("графік з одного запиту series; підписи осей за гранулярністю", async () => {
     getNetworkSeries.mockImplementation(async () => series("week"));
     renderScreen();
-    expect(await screen.findByRole("heading", { name: /Виручка мережі по тижнях/ })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: /Динаміка виручки по тижнях/ })).toBeInTheDocument();
     expect(getNetworkSeries).toHaveBeenCalledTimes(1);
     expect(screen.getByRole("button", { name: /23 жовт\.?: виручка 4 200 ₴\. Відкрити деталі/ })).toBeInTheDocument();
     expect(screen.getByText("23.10")).toBeInTheDocument();
@@ -198,25 +202,30 @@ describe("вкладка «Мережа»", () => {
     expect(screen.getByRole("button", { name: "вересень 2026: виручка 1 000 ₴. Відкрити деталі" })).toBeInTheDocument();
   });
 
-  it("порівняння: дельти біля KPI, null/ділення на 0 -> «—», зростання скасувань - погано", async () => {
+  it("порівняння: дельти біля KPI, null/ділення на 0 -> «—», пілюля до попер. періоду", async () => {
     getNetworkAnalytics.mockImplementation(async (q) => {
       const cmp = (q as { compare: boolean }).compare;
-      return net({ previous: cmp ? { ...totals, fromDate: "2026-08-26", toDate: "2026-09-24", revenue: 10000, cancelled: 1, noShow: 0, newClients: 0 } : null });
+      return net({ previous: cmp ? { ...totals, fromDate: "2026-08-26", toDate: "2026-09-24", revenue: 10000, completed: 0, cancelled: 1, noShow: 0, newClients: 0 } : null });
     });
+    getNetworkBreakdown.mockImplementation(async (q) => ({
+      fromDate: "2026-09-25", toDate: T, timezone: "Europe/Kyiv", discountTotal: 0, newClients: 3, returningClients: 5, categories: [], specialists: [], sources: [], payments: [],
+      previous: (q as { compare: boolean }).compare ? { discountTotal: 0, newClients: 0, returningClients: 4 } : null,
+    }));
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     renderScreen();
-    await screen.findByText("Виручка мережі");
+    await screen.findByTestId("hero-kpis");
     expect(screen.queryByText(/▲/)).toBeNull();
     await user.click(screen.getByRole("switch", { name: "Порівняти з попереднім періодом" }));
     await vi.waitFor(() => expect(lastQuery(getNetworkAnalytics)).toMatchObject({ compare: true }));
     expect(await screen.findByText("▲ +20% (+2 000 ₴)")).toBeInTheDocument();
-    // нові клієнти 3 vs 0 -> % не визначений
-    expect(screen.getByText("▲ — (+3)")).toBeInTheDocument();
-    // скасувань було 1, стало 2: зростання - погано
-    expect(screen.getByText("▲ +100% (+1)").closest("[data-tone]")).toHaveAttribute("data-tone", "bad");
+    // завершених було 0, стало 8 -> % не визначений
+    expect(screen.getByText("▲ — (+8)")).toBeInTheDocument();
+    // клієнти 8 vs 4
+    expect(screen.getByText("▲ +100% (+4)")).toBeInTheDocument();
     // виручка: зростання - добре, і не лише колір: є стрілка й текст для зчитувача
     expect(screen.getByText("▲ +20% (+2 000 ₴)").closest("[data-tone]")).toHaveAttribute("data-tone", "good");
     expect(screen.getByText(/Більше на 20%/)).toBeInTheDocument();
+    expect(screen.getByTestId("compare-pill")).toHaveTextContent("+20% до попер. періоду");
     expect(screen.getByText(/Порівняння з 26 серпня 2026 – 24 вересня 2026/)).toBeInTheDocument();
   });
 
@@ -244,7 +253,7 @@ describe("вкладка «Мережа»", () => {
   it("помилка series не ламає KPI", async () => {
     getNetworkSeries.mockRejectedValue(new Error("boom"));
     renderScreen();
-    expect(await screen.findByText("Виручка мережі")).toBeInTheDocument();
+    expect(await screen.findByTestId("hero-kpis")).toBeInTheDocument();
     expect(await screen.findByRole("alert")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Експорт CSV" })).toBeDisabled();
   });

@@ -9390,4 +9390,77 @@ BEGIN
     VALUES ('20261122090000_beauty_location_logo', '8.0.11');
     END IF;
 END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261124195020_beauty_service_categories') THEN
+    CREATE TABLE beauty_service_categories (
+        id uuid NOT NULL DEFAULT (gen_random_uuid()),
+        name character varying(100) NOT NULL,
+        color character varying(16) NOT NULL,
+        tenant_id uuid NOT NULL,
+        created_at timestamp with time zone NOT NULL DEFAULT (now()),
+        updated_at timestamp with time zone NOT NULL DEFAULT (now()),
+        CONSTRAINT pk_beauty_service_categories PRIMARY KEY (id),
+        CONSTRAINT ak_beauty_service_categories_tenant_id_id UNIQUE (tenant_id, id),
+        CONSTRAINT ck_beauty_service_categories_color CHECK (color IN ('hair', 'nails', 'face', 'brows', 'spa', 'blue', 'rose', 'olive', 'slate')),
+        CONSTRAINT ck_beauty_service_categories_name CHECK (char_length(btrim(name)) BETWEEN 1 AND 100)
+    );
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261124195020_beauty_service_categories') THEN
+    CREATE UNIQUE INDEX ux_beauty_service_categories_name ON beauty_service_categories (tenant_id, lower(name));
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261124195020_beauty_service_categories') THEN
+    ALTER TABLE beauty_service_categories ENABLE ROW LEVEL SECURITY;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261124195020_beauty_service_categories') THEN
+    ALTER TABLE beauty_service_categories FORCE ROW LEVEL SECURITY;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261124195020_beauty_service_categories') THEN
+
+                    CREATE POLICY tenant_isolation ON beauty_service_categories
+                        USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid)
+                        WITH CHECK (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid);
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261124195020_beauty_service_categories') THEN
+
+    DO $$
+    BEGIN
+        IF NOT EXISTS (
+            SELECT 1 FROM pg_class WHERE oid = to_regclass('public.beauty_service_categories') AND relrowsecurity AND relforcerowsecurity
+        ) THEN
+            RAISE EXCEPTION 'FORCE ROW LEVEL SECURITY is not enabled on beauty_service_categories';
+        END IF;
+    END
+    $$;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261124195020_beauty_service_categories') THEN
+    INSERT INTO "__EFMigrationsHistory" (migration_id, product_version)
+    VALUES ('20261124195020_beauty_service_categories', '8.0.11');
+    END IF;
+END $EF$;
 COMMIT;

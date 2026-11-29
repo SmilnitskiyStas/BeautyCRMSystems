@@ -1,6 +1,7 @@
 import { computeDelta } from "./delta";
 import { marginOf } from "./finance";
-import type { AnalyticsDetails, DetailsItem, LocationBreakdown, LocationStat, NetworkAnalytics, NetworkSeries, PromotionStat } from "../types";
+import { PAYMENT_LABEL, SOURCE_LABEL } from "./breakdown";
+import type { AnalyticsDetails, DetailsItem, LocationBreakdown, LocationStat, NetworkAnalytics, NetworkBreakdown, NetworkSeries, PromotionStat } from "../types";
 
 /**
  * Експорт CSV лише на клієнті (§19.5): UTF-8 з BOM, роздільник `;`, рядки CRLF, екранування RFC 4180,
@@ -76,7 +77,7 @@ const financeCells = (f: FinanceCols): CsvCell[] => [money(f.cost), money(f.mast
 /** Маржа точки series: у відповіді її немає, клієнт рахує за формулою §24.5. */
 const pointMargin = (net: number | undefined, revenue: number) => (net === undefined ? null : marginOf(net, revenue));
 
-export function networkCsv(net: NetworkAnalytics, series: NetworkSeries, compare: boolean): CsvFile {
+export function networkCsv(net: NetworkAnalytics, series: NetworkSeries, compare: boolean, bd?: NetworkBreakdown): CsvFile {
   const headers = ["Від", "До", "Записів", "Завершено", "Скасовано", "Не прийшли", "Виручка, ₴", ...FINANCE_HEADERS];
   const rows: CsvCell[][] = series.points.map((p) => [
     date(p.from), date(p.to), int(p.appointments), int(p.completed), int(p.cancelled), int(p.noShow), money(p.revenue),
@@ -104,6 +105,18 @@ export function networkCsv(net: NetworkAnalytics, series: NetworkSeries, compare
       marginDelta,
       int(null),
     ]);
+  }
+  if (bd) {
+    // Розрізи тієї ж таблиці: мітка у першій колонці, числа в тих самих колонках («Записів», «Завершено», «Виручка»).
+    const blanks = (): CsvCell[] => Array.from({ length: FINANCE_HEADERS.length }, () => text(""));
+    const line = (label: string, v: { appointments?: number; completed?: number; cancelled?: number; noShow?: number; revenue?: number }): CsvCell[] => [
+      text(label), text(""), int(v.appointments), int(v.completed), int(v.cancelled), int(v.noShow), money(v.revenue), ...blanks(),
+    ];
+    rows.push(line("Знижки", { revenue: bd.discountTotal }));
+    for (const c of bd.categories) rows.push(line(`Категорія: ${c.category ?? "Без категорії"}`, { completed: c.completed, revenue: c.revenue }));
+    for (const x of bd.specialists) rows.push(line(`Спеціаліст: ${x.name}`, x));
+    for (const x of bd.sources) rows.push(line(`Джерело: ${SOURCE_LABEL[x.source]}`, { appointments: x.appointments, revenue: x.revenue }));
+    for (const x of bd.payments) rows.push(line(`Оплата: ${PAYMENT_LABEL[x.method]}`, { completed: x.completed, revenue: x.revenue }));
   }
   return { fileName: csvFileName("network", net.fromDate, net.toDate), content: serializeCsv(headers, rows) };
 }

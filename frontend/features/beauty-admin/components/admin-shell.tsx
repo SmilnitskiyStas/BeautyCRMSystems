@@ -15,6 +15,9 @@ import { useUnreadAlertCount } from "../hooks/use-staff-alerts";
 import { alertBadgeText } from "../inventory/logic";
 import { aiContextFor } from "./ai-contexts";
 import { FeedbackDialog } from "./feedback-dialog";
+import { Icon, iconForHref } from "./icons";
+import { TopBar } from "./top-bar";
+import { SecondaryButton } from "./ui";
 
 function isActive(pathname: string, href: string) {
   if (href === "/beauty") return pathname === "/beauty";
@@ -27,7 +30,7 @@ function InboxBadge() {
   const count = useNeedsReplyCount(canUseInbox(user)).data ?? 0;
   if (count <= 0) return null;
   return (
-    <span data-testid="inbox-badge" className="ml-2 inline-flex min-w-6 items-center justify-center rounded-full bg-white px-1.5 text-[13px] font-bold text-(--ink)">
+    <span data-testid="inbox-badge" className="ml-2 inline-flex min-w-6 items-center justify-center rounded-full bg-(--secondary) px-1.5 text-[13px] font-bold text-white">
       <span aria-hidden="true">{count > 99 ? "99+" : count}</span>
       <span className="sr-only">, потрібна відповідь: {count}</span>
     </span>
@@ -43,7 +46,7 @@ export function InventoryBadge() {
   const count = useUnreadAlertCount(canViewInventory(user)).data ?? 0;
   if (count <= 0) return null;
   return (
-    <span data-testid="inventory-badge" className="ml-2 inline-flex min-w-6 items-center justify-center rounded-full bg-white px-1.5 text-[13px] font-bold text-(--ink)">
+    <span data-testid="inventory-badge" className="ml-2 inline-flex min-w-6 items-center justify-center rounded-full bg-(--secondary) px-1.5 text-[13px] font-bold text-white">
       <span aria-hidden="true">{alertBadgeText(count)}</span>
       <span className="sr-only">, нових сповіщень складу: {count > 99 ? "понад 99" : count}</span>
     </span>
@@ -56,7 +59,7 @@ function InboxDot() {
   const count = useNeedsReplyCount(canUseInbox(user)).data ?? 0;
   if (count <= 0) return null;
   return (
-    <span data-testid="inbox-group-dot" className="ml-2 inline-flex size-2.5 rounded-full bg-white">
+    <span data-testid="inbox-group-dot" className="ml-2 inline-flex size-2.5 rounded-full bg-(--secondary)">
       <span className="sr-only">, потрібна відповідь: {count}</span>
     </span>
   );
@@ -68,7 +71,7 @@ function InventoryDot() {
   const count = useUnreadAlertCount(canViewInventory(user)).data ?? 0;
   if (count <= 0) return null;
   return (
-    <span data-testid="inventory-group-dot" className="ml-2 inline-flex size-2.5 rounded-full bg-white">
+    <span data-testid="inventory-group-dot" className="ml-2 inline-flex size-2.5 rounded-full bg-(--secondary)">
       <span className="sr-only">, нових сповіщень складу: {count > 99 ? "понад 99" : count}</span>
     </span>
   );
@@ -123,9 +126,10 @@ function NavLink({ item, pathname }: { item: NavItem; pathname: string }) {
     <Link
       href={item.href}
       aria-current={active ? "page" : undefined}
-      className={`block min-h-11 rounded-xl px-3.5 py-3 text-[15px] text-white no-underline ${active ? "bg-(--accent) font-semibold" : "font-normal hover:bg-white/10"}`}
+      className={`t-label-lg flex min-h-10 items-center gap-2 rounded-lg px-4 py-2 no-underline transition-all ${active ? "bg-(--primary-container) text-(--on-primary-container)" : "text-(--on-surface-variant) hover:bg-(--surface-container-high) hover:text-(--ink)"}`}
     >
-      {item.label}
+      <Icon name={iconForHref(item.href)} size={20} />
+      <span>{item.label}</span>
       {item.href === "/beauty/inbox" ? <InboxBadge /> : null}
       {item.href === "/beauty/inventory" ? <InventoryBadge /> : null}
     </Link>
@@ -160,7 +164,7 @@ function NavGroupSection({
         onClick={() => {
           if (!hasActive) onToggle();
         }}
-        className="flex min-h-11 w-full cursor-pointer items-center justify-between rounded-xl border-0 bg-transparent px-3.5 text-left text-[13px] font-semibold tracking-wide text-white uppercase hover:bg-white/10"
+        className="t-label-sm flex min-h-9 w-full cursor-pointer items-center justify-between rounded-lg border-0 bg-transparent px-4 text-left tracking-wider text-(--outline) uppercase hover:bg-(--surface-container-high)"
       >
         <span className="flex items-center">
           {label}
@@ -214,25 +218,17 @@ function MenuButton({
   const { user } = useAuth();
   const count = useNeedsReplyCount(canUseInbox(user)).data ?? 0;
   return (
-    <button
-      ref={buttonRef}
-      type="button"
-      aria-haspopup="dialog"
-      aria-expanded={open}
-      aria-controls={panelId}
-      onClick={onClick}
-      className="inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-xl border border-white/40 bg-transparent px-3.5 text-[15px] font-semibold text-white hover:bg-white/10"
-    >
+    <SecondaryButton ref={buttonRef} aria-haspopup="dialog" aria-expanded={open} aria-controls={panelId} onClick={onClick}>
       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
         <path d="M4 7h16M4 12h16M4 17h16" />
       </svg>
       Меню
       {count > 0 ? (
-        <span data-testid="menu-button-dot" className="inline-flex size-2.5 rounded-full bg-white">
+        <span data-testid="menu-button-dot" className="inline-flex size-2.5 rounded-full bg-(--secondary)">
           <span className="sr-only">, потрібна відповідь: {count}</span>
         </span>
       ) : null}
-    </button>
+    </SecondaryButton>
   );
 }
 
@@ -314,8 +310,8 @@ export function SideNav() {
     : {};
   return (
     <>
-    <header className="sticky top-0 z-30 flex items-center justify-between gap-3 bg-(--ink) px-4 py-2 pt-[max(0.5rem,env(safe-area-inset-top))] lg:hidden">
-      <span className="beauty-display text-lg font-semibold text-white">Beauty Lab</span>
+    <header className="sticky top-0 z-30 flex items-center justify-between gap-3 border-b border-(--line) bg-(--surface-low) px-4 py-2 pt-[max(0.5rem,env(safe-area-inset-top))] lg:hidden">
+      <span className="beauty-display text-lg font-semibold text-(--ink)">Beauty Lab</span>
       <MenuButton open={drawer} panelId={panelId} buttonRef={menuBtn} onClick={() => setOpen((v) => !v)} />
     </header>
     {drawer ? (
@@ -333,30 +329,30 @@ export function SideNav() {
       }}
       className={
         drawer
-          ? "beauty-drawer-in fixed inset-y-0 left-0 z-50 flex w-[min(86vw,320px)] flex-col gap-1 overflow-y-auto overscroll-contain bg-(--ink) px-5 py-7 pb-[max(1.75rem,env(safe-area-inset-bottom))] shadow-[0_12px_40px_rgba(30,27,46,0.35)]"
-          : "flex flex-none flex-col gap-1 bg-(--ink) px-5 py-7 max-lg:hidden lg:sticky lg:top-0 lg:h-screen lg:w-[260px] lg:overflow-y-auto"
+          ? "beauty-drawer-in fixed inset-y-0 left-0 z-50 flex w-[min(86vw,320px)] flex-col gap-1 overflow-y-auto overscroll-contain bg-(--surface-low) px-5 py-7 pb-[max(1.75rem,env(safe-area-inset-bottom))] shadow-[0_12px_40px_rgba(29,27,25,0.35)]"
+          : "flex flex-none flex-col gap-1 bg-(--surface-low) px-4 pb-0 shadow-(--shadow-soft) max-lg:hidden lg:sticky lg:top-0 lg:h-screen lg:w-64 lg:overflow-y-auto"
       }
     >
-      <div className="mb-6 flex items-center justify-between gap-3">
-        <div className="beauty-display text-xl font-semibold text-white">Beauty Lab</div>
+      <div className="mb-2 flex h-16 flex-none items-center justify-between gap-3 px-2">
+        <div className="flex items-center gap-2">
+          <span className="flex size-8 items-center justify-center rounded-lg bg-(--primary-container) text-white">
+            <Icon name="leaf" size={20} />
+          </span>
+          <span className="flex flex-col leading-tight">
+            <span className="t-title-md leading-none tracking-tight text-(--ink)">Beauty Lab</span>
+            <span className="t-label-sm tracking-widest text-(--accent) uppercase">Salon CRM</span>
+          </span>
+        </div>
         {drawer ? (
-          <button
-            ref={closeBtn}
-            type="button"
-            onClick={() => setOpen(false)}
-            className="min-h-11 cursor-pointer rounded-xl border border-white/40 bg-transparent px-3.5 text-[15px] font-semibold text-white hover:bg-white/10"
-          >
+          <SecondaryButton ref={closeBtn} onClick={() => setOpen(false)}>
             Закрити
-          </button>
+          </SecondaryButton>
         ) : null}
       </div>
       {isSpecialist ? null : (
-        <Link
-          href="/book"
-          className="mb-3 block min-h-11 rounded-xl border border-white/40 px-3.5 py-3 text-center text-[15px] font-semibold text-white no-underline hover:bg-white/10"
-        >
+        <SecondaryButton href="/book" className="mb-2 w-full">
           Запис клієнта
-        </Link>
+        </SecondaryButton>
       )}
       {flat.map((n) => (
         <NavLink key={n.href} item={n} pathname={pathname} />
@@ -372,12 +368,8 @@ export function SideNav() {
           onToggle={() => toggle(g.id)}
         />
       ))}
-      <div className="mt-auto flex flex-col gap-2 border-t border-white/20 pt-4">
+      <div className="mt-auto flex flex-col gap-2 pb-4">
         <BusinessSwitcher />
-        <div className="text-sm text-white">
-          <div className="font-semibold break-words">{user.fullName}</div>
-          <div className="text-[13px] text-[#D9D4E4]">{ROLE_LABEL[user.role] ?? user.role}</div>
-        </div>
         <button
           type="button"
           aria-haspopup="dialog"
@@ -385,21 +377,33 @@ export function SideNav() {
             setOpen(false);
             setFeedbackOpen(true);
           }}
-          className="min-h-11 cursor-pointer rounded-xl border border-white/40 bg-transparent px-3.5 text-left text-[15px] font-semibold text-white hover:bg-white/10"
+          className="t-label-lg min-h-10 cursor-pointer rounded-lg border-0 bg-transparent px-4 py-2 text-left text-(--on-surface-variant) transition-all hover:bg-(--surface-container-high) hover:text-(--ink)"
         >
           Звернення до розробників
         </button>
-        <button
-          type="button"
-          disabled={leaving}
-          onClick={() => {
-            setLeaving(true);
-            void logout();
-          }}
-          className="min-h-11 cursor-pointer rounded-xl border border-white/40 bg-transparent px-3.5 text-left text-[15px] font-semibold text-white hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-60"
-        >
-          {leaving ? "Виходимо…" : "Вийти"}
-        </button>
+        <div className="flex items-center justify-between gap-2 rounded-xl bg-(--surface-container) p-4">
+          <div className="flex min-w-0 items-center gap-2">
+            <span aria-hidden="true" className="flex size-8 flex-none items-center justify-center rounded-full bg-(--accent) text-white">
+              <Icon name="user" size={18} />
+            </span>
+            <div className="flex min-w-0 flex-col">
+              <span className="t-label-md truncate leading-tight text-(--ink)">{user.fullName}</span>
+              <span className="t-label-sm text-(--on-surface-variant)">{ROLE_LABEL[user.role] ?? user.role}</span>
+            </div>
+          </div>
+          <button
+            type="button"
+            disabled={leaving}
+            aria-label={leaving ? "Виходимо…" : "Вийти"}
+            onClick={() => {
+              setLeaving(true);
+              void logout();
+            }}
+            className="flex-none cursor-pointer border-0 bg-transparent p-1 text-(--on-surface-variant) transition-colors hover:text-(--secondary) disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            <Icon name="logout" size={20} />
+          </button>
+        </div>
       </div>
     </Panel>
     ) : null}
@@ -465,13 +469,9 @@ function AiFabPanel() {
             ) : null}
             <div className="flex flex-wrap gap-1.5">
               {ctx.links.map((l) => (
-                <Link
-                  key={l.href}
-                  href={l.href}
-                  className="inline-flex min-h-11 items-center rounded-[22px] border border-(--accent) px-3.5 text-[13px] font-semibold text-(--accent) no-underline"
-                >
+                <SecondaryButton key={l.href} href={l.href}>
                   {l.label}
-                </Link>
+                </SecondaryButton>
               ))}
             </div>
           </div>
@@ -530,7 +530,10 @@ export function AdminShell({ children }: { children: ReactNode }) {
         <AuthGate>
           <div className="flex min-h-screen flex-col lg:flex-row">
             <SideNav />
-            <main className="flex min-w-0 flex-1 flex-col gap-6 px-5 py-7 sm:px-8">{children}</main>
+            <div className="flex min-w-0 flex-1 flex-col">
+              <TopBar />
+              <main className="flex min-w-0 flex-1 flex-col gap-6 px-5 py-8 sm:px-8">{children}</main>
+            </div>
             <AiFab />
           </div>
         </AuthGate>

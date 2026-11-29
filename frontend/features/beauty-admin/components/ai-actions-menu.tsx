@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type RefObject } from "react";
+import { SecondaryButton } from "./ui";
 
 export type AiAction = {
   key: string;
@@ -78,22 +79,21 @@ export function AiActionsMenu({ actions, busy = false, buttonRef }: { actions: A
 
   return (
     <div ref={wrap} className="relative w-full sm:w-auto" data-testid="ai-actions">
-      <button
+      <SecondaryButton
         ref={buttonRef}
-        type="button"
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? `${id}-menu` : undefined}
         disabled={busy}
         onClick={() => (open ? close(false) : setOpen(true))}
         onKeyDown={onButtonKey}
-        className="inline-flex min-h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-[22px] border border-(--line-strong) bg-white px-5 text-sm font-semibold text-(--ink) disabled:cursor-not-allowed disabled:opacity-60 sm:w-auto"
+        className="w-full sm:w-auto"
       >
         {busy ? "…" : "Дії"}
         <span aria-hidden="true" className="text-xs">
           ▾
         </span>
-      </button>
+      </SecondaryButton>
       {open ? (
         <div
           id={`${id}-menu`}

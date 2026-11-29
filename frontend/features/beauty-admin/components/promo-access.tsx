@@ -7,7 +7,7 @@ import { dmy, formatDiscount, humanizeMarketingError, isMarketingDisabled } from
 import type { PromoAccess } from "../types";
 import { ErrorLine } from "./marketing-notices";
 import { ModalDialog } from "./modal-dialog";
-import { Badge, Card, EmptyState, FIELD_INPUT, FIELD_LABEL, LinkButton, PrimaryButton, SecondaryButton, Table, TD } from "./ui";
+import { Badge, Card, EmptyState, FIELD_INPUT, FIELD_LABEL, PrimaryButton, SecondaryButton, Table, TD } from "./ui";
 
 export interface AccessValue {
   access: PromoAccess;
@@ -133,7 +133,7 @@ export function PromotionsCard({ marketingOn }: { marketingOn: boolean }) {
                 {formatDiscount(p.discountType, p.discountValue)} · {p.startsAt && p.endsAt ? dateRangeLabel(p.startsAt.slice(0, 10), p.endsAt.slice(0, 10)) : p.endsAt ? `до ${dmy(p.endsAt)}` : "без обмеження строку"}
               </span>
             </div>
-            {marketingOn && p.isActive ? <LinkButton href={`/beauty/campaigns/new?promotionId=${encodeURIComponent(p.id)}`} ariaLabel={`Розіслати клієнтам: ${p.name}`}>Розіслати клієнтам</LinkButton> : null}
+            {marketingOn && p.isActive ? <PrimaryButton href={`/beauty/campaigns/new?promotionId=${encodeURIComponent(p.id)}`} aria-label={`Розіслати клієнтам: ${p.name}`}>Розіслати клієнтам</PrimaryButton> : null}
           </li>
         ))}
       </ul>

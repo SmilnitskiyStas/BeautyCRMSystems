@@ -1,4 +1,5 @@
 import type { InputHTMLAttributes, ReactNode } from "react";
+import { PrimaryButton } from "@/features/beauty-admin/components/ui";
 
 /** Спільна оболонка екранів входу / запрошення. */
 export function AuthCard({ title, subtitle, children }: { title: string; subtitle?: string; children: ReactNode }) {
@@ -61,13 +62,9 @@ export function TextField({
 
 export function SubmitButton({ pending, children, pendingText }: { pending: boolean; children: ReactNode; pendingText: string }) {
   return (
-    <button
-      type="submit"
-      disabled={pending}
-      className="min-h-11 cursor-pointer rounded-[22px] border-0 bg-(--accent) px-5 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-60"
-    >
+    <PrimaryButton type="submit" disabled={pending}>
       {pending ? pendingText : children}
-    </button>
+    </PrimaryButton>
   );
 }
 

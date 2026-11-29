@@ -2,7 +2,11 @@
 
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { BeautyApiError, humanizeError } from "@/features/beauty-auth/errors";
-import { useCreateService, useLocations, useStaff } from "../hooks/use-beauty-admin";
+import { useCreateService, useLocations, useServiceCategories, useSetServiceCategoryColor, useStaff } from "../hooks/use-beauty-admin";
+import type { ServiceCategoryColor } from "../types";
+import { CategoryCombobox } from "./category-combobox";
+import { CategoryColorPicker } from "./category-color-picker";
+import { categoryKey, savedColorMap } from "./overview/category-color";
 import {
   hasErrors,
   newProgress,
@@ -47,10 +51,12 @@ function DescriptionField({ value, onChange, disabled }: { value: string; onChan
  * Створення - кілька запитів; після збою на наступному кроці повтор не створює послугу вдруге (`progress`),
  * а всі поля блокуються, щоб зміна значення не ігнорувалась мовчки.
  */
-export function ServiceForm({ onClose, onCreated }: { onClose: () => void; onCreated: (name: string) => void }) {
+export function ServiceForm({ onClose, onCreated }: { onClose: () => void; onCreated: (name: string, colorWarning?: string) => void }) {
   const create = useCreateService();
   const locations = useLocations();
   const staff = useStaff();
+  const categories = useServiceCategories();
+  const setColor = useSetServiceCategoryColor();
   const progress = useRef<CreateProgress>(newProgress());
   const inFlight = useRef(false);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -69,6 +75,8 @@ export function ServiceForm({ onClose, onCreated }: { onClose: () => void; onCre
   /** Послугу вже створено (збій на наступному кроці): усі поля заблоковано, кнопка - «Повторити». */
   const [created, setCreated] = useState(false);
   const [confirmClose, setConfirmClose] = useState(false);
+  /** undefined = користувач не чіпав пікер (діє збережений колір категорії). */
+  const [colorChoice, setColorChoice] = useState<ServiceCategoryColor | null | undefined>(undefined);
 
   useEffect(() => {
     heading.current?.focus();
@@ -91,6 +99,9 @@ export function ServiceForm({ onClose, onCreated }: { onClose: () => void; onCre
   const setLocPrice = (id: string, v: string) => setValues((cur) => ({ ...cur, locationPrices: { ...cur.locationPrices, [id]: v } }));
   const toggle = (id: string, on: boolean) => setSelected((cur) => (on ? [...cur, id] : cur.filter((x) => x !== id)));
 
+  const category = values.category.trim();
+  const savedColor = savedColorMap(categories.data).get(category.toLowerCase());
+  const color = colorChoice !== undefined ? colorChoice : (savedColor ?? null);
   const locationList = locations.data ?? [];
   const masters = (staff.data ?? []).filter((m) => m.isActive);
   const errorCount = (errors.name ? 1 : 0) + (errors.duration ? 1 : 0) + (errors.price ? 1 : 0) + Object.keys(errors.locationPrices).length;
@@ -131,7 +142,15 @@ export function ServiceForm({ onClose, onCreated }: { onClose: () => void; onCre
     setPartial(null);
     try {
       await create.mutateAsync({ plan, progress: progress.current });
-      onCreated(values.name.trim());
+      let colorWarning: string | undefined;
+      if (category && color !== (savedColor ?? null)) {
+        try {
+          await setColor.mutateAsync({ name: category, color });
+        } catch (err) {
+          colorWarning = `Колір категорії не збережено: ${humanizeError(err, "спробуйте ще раз.")}`;
+        }
+      }
+      onCreated(values.name.trim(), colorWarning);
       onClose();
     } catch (err) {
       if (err instanceof PartialCreateError) {
@@ -163,7 +182,14 @@ export function ServiceForm({ onClose, onCreated }: { onClose: () => void; onCre
         <p className="text-[13px] text-(--muted)">* — обов’язкові поля</p>
         <div className="grid gap-4 sm:grid-cols-2">
           <TextField label="Назва" required autoComplete="off" maxLength={100} disabled={created} value={values.name} onChange={(v) => set("name", v)} error={errors.name} />
-          <TextField label="Категорія" autoComplete="off" maxLength={100} disabled={created} value={values.category} onChange={(v) => set("category", v)} hint="Необов’язково, наприклад «Волосся»" />
+          <CategoryCombobox label="Категорія" maxLength={100} disabled={created} value={values.category} onChange={(v) => set("category", v)} hint="Необов’язково, наприклад «Волосся»" />
+          {category ? (
+            <div className="flex flex-col gap-1.5 sm:col-span-2">
+              <span className={FIELD_LABEL}>Колір категорії «{category}»</span>
+              <CategoryColorPicker value={color} onChange={setColorChoice} autoKey={categoryKey(category)} disabled={created} />
+              <p className="text-[13px] text-(--muted)">Застосовується до всіх послуг цієї категорії в планері та черзі. «Авто» — колір підбирається за назвою.</p>
+            </div>
+          ) : null}
           <TextField
             label="Тривалість, хв"
             required
@@ -256,7 +282,7 @@ export function ServiceForm({ onClose, onCreated }: { onClose: () => void; onCre
           </div>
         ) : null}
         <div className="flex flex-wrap gap-2">
-          <PrimaryButton type="submit" aria-disabled={create.isPending || undefined} className="aria-disabled:cursor-not-allowed aria-disabled:opacity-60">
+          <PrimaryButton type="submit" aria-disabled={create.isPending || undefined}>
             {create.isPending ? "Зберігаємо…" : created ? "Повторити" : "Створити послугу"}
           </PrimaryButton>
           <SecondaryButton onClick={created ? () => setConfirmClose(true) : onClose}>{created ? "Закрити" : "Скасувати"}</SecondaryButton>

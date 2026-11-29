@@ -3,12 +3,13 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BeautyApiError } from "@/features/beauty-auth/errors";
-import type { AnalyticsDetails, AnalyticsDetailsQuery, DetailsItem, LocationStat, NetworkAnalytics, NetworkSeries } from "../types";
+import type { AnalyticsDetails, AnalyticsDetailsQuery, DetailsItem, LocationStat, NetworkAnalytics, NetworkBreakdown, NetworkSeries } from "../types";
 
 const role = { current: "owner" };
 const getLocations = vi.fn();
 const getNetworkAnalytics = vi.fn<(q: unknown) => Promise<NetworkAnalytics>>();
 const getNetworkSeries = vi.fn<(q: unknown) => Promise<NetworkSeries>>();
+const getNetworkBreakdown = vi.fn<(q: unknown) => Promise<NetworkBreakdown>>();
 const getLocationsAnalytics = vi.fn<(q: unknown) => Promise<LocationStat[]>>();
 const getNetworkDetails = vi.fn<(q: AnalyticsDetailsQuery) => Promise<AnalyticsDetails>>();
 vi.mock("../api", () => ({
@@ -16,6 +17,8 @@ vi.mock("../api", () => ({
     getLocations: () => getLocations(),
     getNetworkAnalytics: (q: unknown) => getNetworkAnalytics(q),
     getNetworkSeries: (q: unknown) => getNetworkSeries(q),
+    getNetworkBreakdown: (q: unknown) => getNetworkBreakdown(q),
+    getServiceCategories: async () => [],
     getLocationsAnalytics: (q: unknown) => getLocationsAnalytics(q),
     getNetworkDetails: (q: AnalyticsDetailsQuery) => getNetworkDetails(q),
   },
@@ -67,6 +70,7 @@ beforeEach(() => {
   getLocations.mockReset().mockResolvedValue([{ id: "L1", name: "Центр", timezone: "Europe/Kyiv" }, { id: "L2", name: "Поділ", timezone: "Europe/Kyiv" }]);
   getNetworkAnalytics.mockReset().mockImplementation(async () => net());
   getNetworkSeries.mockReset().mockImplementation(async () => series());
+  getNetworkBreakdown.mockReset().mockImplementation(async () => ({ fromDate: "2026-09-25", toDate: T, timezone: "Europe/Kyiv", discountTotal: 0, newClients: 3, returningClients: 5, categories: [], specialists: [], sources: [], payments: [], previous: null }));
   getLocationsAnalytics.mockReset().mockResolvedValue([]);
   getNetworkDetails.mockReset().mockImplementation(async () => details());
 });
@@ -159,7 +163,7 @@ describe("§24.8.1: клікабельні стовпці графіка", () =>
     renderScreen();
     await bar(/23 жовт/);
     await user.click(screen.getByRole("radio", { name: "Чистий дохід" }));
-    expect(screen.getByRole("heading", { name: /Чистий дохід мережі по днях/ })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: /Динаміка чистого доходу по днях/ })).toBeInTheDocument();
     expect(screen.getByRole("list", { name: "Чистий дохід за періодами" })).toBeInTheDocument();
     await user.click(screen.getByRole("switch", { name: "Порівняти з попереднім періодом" }));
     await waitFor(() => expect(getNetworkAnalytics).toHaveBeenLastCalledWith(expect.objectContaining({ compare: true })));
@@ -316,14 +320,18 @@ describe("§24.8.1: вміст панелі", () => {
   });
 });
 
-describe("§24.8.1: KPI й банер на екрані", () => {
-  it("нові KPI «Собівартість», «Виплата майстрам», «Чистий дохід» (маржа в примітці)", async () => {
+const tile = (id: string) => document.querySelector(`[data-tile="${id}"]`);
+
+describe("§24.8.1: фінжурнал, KPI й банер на екрані", () => {
+  it("плитки «Собівартість», «Виплата майстрам», «Чистий дохід» (маржа в примітці); KPI = чистий дохід", async () => {
     renderScreen();
-    const cost = await screen.findByText("Собівартість");
-    expect(cost.parentElement).toHaveTextContent("2 000 ₴");
-    expect(screen.getByText("Виплата майстрам").parentElement).toHaveTextContent("3 000 ₴");
-    const nets = screen.getAllByText("Чистий дохід");
-    expect(nets.some((n) => n.parentElement?.textContent?.includes("7 000 ₴") && n.parentElement.textContent.includes("маржа 58,3%"))).toBe(true);
+    await screen.findByText("Фінансовий журнал");
+    expect(tile("cost")).toHaveTextContent("2 000 ₴");
+    expect(tile("payout")).toHaveTextContent("3 000 ₴");
+    expect(tile("net")).toHaveTextContent("7 000 ₴");
+    expect(tile("net")).toHaveTextContent("маржа 58,3%");
+    const kpi = within(await screen.findByTestId("hero-kpis"));
+    expect(kpi.getByText("Чистий дохід").parentElement).toHaveTextContent("7 000 ₴");
   });
 
   it("банер withoutCost > 0 з сумою виручки й посиланням; withoutCost = 0 - без банера", async () => {
@@ -337,40 +345,35 @@ describe("§24.8.1: KPI й банер на екрані", () => {
   it("без withoutCost банера немає", async () => {
     getNetworkAnalytics.mockImplementation(async () => net({ totals: { ...totals, withoutCost: 0, revenueWithoutCost: 0 } }));
     renderScreen();
-    await screen.findByText("Собівартість");
+    await screen.findByText("Фінансовий журнал");
     expect(screen.queryByTestId("without-cost-banner")).toBeNull();
   });
 
-  it("marginPercent = null -> «—»; без фінансових полів (старий backend) KPI не з'являються", async () => {
+  it("marginPercent = null -> «—»; без фінансових полів (старий backend) плиток собівартості немає", async () => {
     getNetworkAnalytics.mockImplementation(async () => net({ totals: { ...totals, marginPercent: null, revenue: 0 } }));
     const { unmount } = renderScreen();
-    await screen.findByText("Собівартість");
+    await screen.findByText("Фінансовий журнал");
     expect(screen.getAllByText("маржа —").length).toBeGreaterThan(0);
     unmount();
     getNetworkAnalytics.mockImplementation(async () => net({ totals: { appointments: 1, completed: 1, cancelled: 0, noShow: 0, revenue: 900, averageCheck: 900, cancellationRate: 0, newClients: 0 } }));
     renderScreen();
-    await screen.findByText("Виручка мережі");
-    expect(screen.queryByText("Собівартість")).toBeNull();
+    await screen.findAllByText("Фінансовий журнал");
+    expect(screen.getAllByTestId("hero-kpis").length).toBeGreaterThan(0);
+    expect(tile("cost")).toBeNull();
+    expect(tile("payout")).toBeNull();
+    expect(tile("net")).toBeNull();
     expect(screen.queryByTestId("without-cost-banner")).toBeNull();
   });
 
-  it("порівняння: delta нових KPI (гроші - %, маржа - п.п.)", async () => {
+  it("порівняння: дельта чистого доходу в KPI (7000 vs 5000: +40%, добре)", async () => {
     getNetworkAnalytics.mockImplementation(async (q) =>
       net({ previous: (q as { compare: boolean }).compare ? { ...totals, fromDate: "2026-08-26", toDate: "2026-09-24", cost: 1000, masterPayout: 3000, netIncome: 5000, marginPercent: 50 } : null }),
     );
     const user = setup();
     renderScreen();
-    await screen.findByText("Собівартість");
+    await screen.findByText("Фінансовий журнал");
     await user.click(screen.getByRole("switch", { name: "Порівняти з попереднім періодом" }));
-    // собівартість 2000 vs 1000: зростання - погано
-    const costDelta = await screen.findByText("▲ +100% (+1 000 ₴)");
-    expect(costDelta.closest("[data-tone]")).toHaveAttribute("data-tone", "bad");
-    // чистий дохід 7000 vs 5000: +40%, добре
-    expect(screen.getByText("▲ +40% (+2 000 ₴)").closest("[data-tone]")).toHaveAttribute("data-tone", "good");
-    // виплата 3000 vs 3000: без змін
-    expect(screen.getAllByText("▬ 0% (0 ₴)").length).toBeGreaterThan(0);
-    // маржа 58,3 vs 50 = +8,3 п.п.
-    expect(screen.getByText("▲ +8,3 п.п.")).toBeInTheDocument();
+    expect((await screen.findByText("▲ +40% (+2 000 ₴)")).closest("[data-tone]")).toHaveAttribute("data-tone", "good");
   });
 });
 
@@ -389,6 +392,6 @@ describe("§24.9: ролі", () => {
   it("admin бачить фінанси так само, як owner", async () => {
     role.current = "admin";
     renderScreen();
-    expect(await screen.findByText("Собівартість")).toBeInTheDocument();
+    expect(await screen.findByText("Фінансовий журнал")).toBeInTheDocument();
   });
 });

@@ -8,7 +8,7 @@ import { useCampaigns } from "../hooks/use-marketing";
 import { CAMPAIGN_STATUSES, STATUS_LABEL, STATUS_TONE, TYPE_LABEL, isMarketingDisabled } from "../marketing/logic";
 import type { CampaignStatus } from "../types";
 import { ErrorLine, MarketingDisabledNotice, MarketingForbiddenNotice } from "./marketing-notices";
-import { Badge, Card, EmptyState, LinkButton, PageHeader, RowLink, SecondaryButton, Table, TD, Tabs } from "./ui";
+import { Badge, Card, EmptyState, PrimaryButton, PageHeader, RowLink, SecondaryButton, Table, TD, Tabs } from "./ui";
 
 type Filter = CampaignStatus | "all";
 
@@ -24,7 +24,7 @@ export function CampaignsScreen() {
 
   return (
     <>
-      <PageHeader title="Розсилки" subtitle="Акції та новини клієнтам у Telegram: тільки за згодою і лише після вашого підтвердження." actions={q.isError && isMarketingDisabled(q.error) ? null : <LinkButton href="/beauty/campaigns/new">Нова розсилка</LinkButton>} />
+      <PageHeader title="Розсилки" subtitle="Акції та новини клієнтам у Telegram: тільки за згодою і лише після вашого підтвердження." actions={q.isError && isMarketingDisabled(q.error) ? null : <PrimaryButton href="/beauty/campaigns/new">Нова розсилка</PrimaryButton>} />
       {q.isError && isMarketingDisabled(q.error) ? (
         <MarketingDisabledNotice />
       ) : (

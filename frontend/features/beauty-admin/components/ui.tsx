@@ -3,12 +3,12 @@ import type { ComponentProps, ReactNode } from "react";
 import type { AppointmentStatus, ClientTag, OverviewKpi } from "../types";
 
 export const TONES = {
-  ok: "bg-[#DDF3E6] text-[#145A32]",
-  wait: "bg-[#FFF1CC] text-[#7A4B00]",
-  now: "bg-[#E3E9FB] text-[#223A8C]",
-  vip: "bg-[#EADCF2] text-[#4A2260]",
-  neutral: "bg-[#E9E6EF] text-[#4A4560]",
-  promo: "bg-[#FDE9DC] text-[#7A2308]",
+  ok: "bg-[#dcebe2] text-[#244233]",
+  wait: "bg-[#f6e8c8] text-[#6b4700]",
+  now: "bg-[#f1ddd5] text-[#6e3b2b]",
+  vip: "bg-[#e6e0f0] text-[#40305c]",
+  neutral: "bg-(--surface-container) text-(--muted)",
+  promo: "bg-[#f1ddd5] text-[#6e3b2b]",
 } as const;
 export type Tone = keyof typeof TONES;
 
@@ -36,7 +36,7 @@ export function Badge({ tone, children, className = "" }: { tone: Tone; children
 }
 
 export function Card({ children, className = "", as: Tag = "section" }: { children: ReactNode; className?: string; as?: "section" | "div" | "aside" }) {
-  return <Tag className={`min-w-0 rounded-2xl bg-white p-5 ${className}`}>{children}</Tag>;
+  return <Tag className={`min-w-0 rounded-2xl bg-white p-5 shadow-(--shadow-card) ${className}`}>{children}</Tag>;
 }
 
 export function PageHeader({ title, subtitle, actions }: { title: string; subtitle?: ReactNode; actions?: ReactNode }) {
@@ -55,9 +55,9 @@ export function KpiGrid({ items, min = 210 }: { items: OverviewKpi[]; min?: numb
   return (
     <div className="grid gap-4" style={{ gridTemplateColumns: `repeat(auto-fit, minmax(${min}px, 1fr))` }}>
       {items.map((k) => (
-        <div key={k.label} className="flex flex-col gap-1.5 rounded-2xl bg-white p-[18px]">
+        <div key={k.label} className="flex flex-col gap-1.5 rounded-2xl bg-white p-[18px] shadow-(--shadow-card)">
           <div className="text-[13px] text-(--muted)">{k.label}</div>
-          <div className="beauty-display text-2xl font-medium">{k.value}</div>
+          <div className="beauty-display text-3xl font-semibold">{k.value}</div>
           <div className="text-[13px] text-(--muted)">{k.note}</div>
         </div>
       ))}
@@ -121,36 +121,32 @@ export function Switch({ label, checked, onChange, disabled }: { label: string; 
   );
 }
 
-export function PrimaryButton({ children, ...rest }: ComponentProps<"button">) {
-  return (
-    <button
-      type="button"
-      {...rest}
-      className={`min-h-11 cursor-pointer rounded-[22px] border-0 bg-(--accent) px-5 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-60 ${rest.className ?? ""}`}
-    >
-      {children}
-    </button>
-  );
+const BTN_BASE =
+  "inline-flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-[22px] px-5 text-sm font-semibold no-underline transition-colors disabled:cursor-not-allowed disabled:opacity-60 aria-disabled:cursor-not-allowed aria-disabled:opacity-60";
+const BTN_PRIMARY = "border-0 bg-(--accent) text-white not-disabled:not-aria-disabled:hover:bg-(--accent-dark)";
+const BTN_SECONDARY = "border border-(--line-strong) bg-white text-(--ink) not-disabled:not-aria-disabled:hover:bg-(--surface-container)";
+
+type ButtonProps = ComponentProps<"button"> & { href?: undefined };
+type AnchorProps = Omit<ComponentProps<typeof Link>, "href"> & { href: string };
+export type ActionButtonProps = ButtonProps | AnchorProps;
+
+/** Спільна база Primary/Secondary: `href` -> next/link, інакше <button type="button">. className лише для layout. */
+function ActionButton({ look, ...props }: ActionButtonProps & { look: string }) {
+  const { className = "", ...rest } = props;
+  const cls = `${BTN_BASE} ${look} ${className}`;
+  if (typeof rest.href === "string") {
+    const { href, ...anchor } = rest as AnchorProps;
+    return <Link href={href} {...anchor} className={cls} />;
+  }
+  return <button type="button" {...(rest as ButtonProps)} className={cls} />;
 }
 
-export function SecondaryButton({ children, ...rest }: ComponentProps<"button">) {
-  return (
-    <button
-      type="button"
-      {...rest}
-      className={`min-h-11 cursor-pointer rounded-[22px] border border-(--line-strong) bg-white px-5 text-sm font-semibold text-(--ink) disabled:cursor-not-allowed disabled:opacity-60 ${rest.className ?? ""}`}
-    >
-      {children}
-    </button>
-  );
+export function PrimaryButton(props: ActionButtonProps) {
+  return <ActionButton {...props} look={BTN_PRIMARY} />;
 }
 
-export function LinkButton({ href, children, ariaLabel }: { href: string; children: ReactNode; ariaLabel?: string }) {
-  return (
-    <Link href={href} aria-label={ariaLabel} className="inline-flex min-h-11 items-center rounded-[22px] bg-(--accent) px-5 text-sm font-semibold text-white no-underline">
-      {children}
-    </Link>
-  );
+export function SecondaryButton(props: ActionButtonProps) {
+  return <ActionButton {...props} look={BTN_SECONDARY} />;
 }
 
 /** Текстове посилання з мінімальною зоною натискання 44px. */
@@ -204,7 +200,7 @@ export function Avatar({ text, size = 40 }: { text: string; size?: number }) {
   return (
     <span
       aria-hidden="true"
-      className="flex flex-none items-center justify-center rounded-full bg-[#EADCF2] text-sm font-semibold text-[#4A2260]"
+      className="flex flex-none items-center justify-center rounded-full bg-(--tint) text-sm font-semibold text-(--accent)"
       style={{ width: size, height: size }}
     >
       {text}

@@ -170,11 +170,17 @@ export interface OverviewRow {
   clientId: string | null;
   clientName: string;
   serviceName: string;
+  serviceId?: string;
+  /** Категорія послуги з каталогу; відсутня, якщо джерело її не дає (тоді екран бере з каталогу за serviceId). */
+  serviceCategory?: string;
   specialistId: string;
   specialistName: string;
   locationId: LocationId;
   locationName: string;
   status: AppointmentStatus;
+  durationMinutes?: number;
+  /** Відсутня без `revenue.view = all` - тоді ціну не показуємо. */
+  priceFinal?: number;
 }
 
 export type ClientTag = "vip" | "new" | "sleep";
@@ -287,6 +293,15 @@ export interface ServiceItem {
   name: string;
   category: string | null;
   durationMinutes: number;
+}
+
+/** Ключі палітри кольорів категорій (відповідають CSS-змінним `--cat-<ключ>`). */
+export type ServiceCategoryColor = "hair" | "nails" | "face" | "brows" | "spa" | "blue" | "rose" | "olive" | "slate";
+
+/** Збережений колір категорії (GET/PUT /service-categories). */
+export interface ServiceCategoryStyle {
+  name: string;
+  color: ServiceCategoryColor;
 }
 
 /** POST /services (owner, admin): нова послуга; створюється активною. */
@@ -554,6 +569,58 @@ export interface NetworkSeries {
   timezone: string;
   granularity: SeriesGranularity;
   points: SeriesPoint[];
+}
+
+/** `GET /analytics/network/breakdown`: розрізи періоду для екрана «Аналітика» (категорії, спеціалісти, джерела, оплата). */
+export interface BreakdownCategory {
+  /** `null` = послуги без категорії. */
+  category: string | null;
+  completed: number;
+  revenue: number;
+}
+
+export interface BreakdownSpecialist {
+  specialistId: string;
+  name: string;
+  isActive: boolean;
+  topCategory: string | null;
+  appointments: number;
+  completed: number;
+  cancelled: number;
+  noShow: number;
+  revenue: number;
+  /** Частка клієнтів, що повернулись (0..1); `null` - немає даних. */
+  rebookRate: number | null;
+  /** 0..1 або `null` (немає доступних годин). */
+  load: number | null;
+}
+
+export interface BreakdownSource {
+  source: AppointmentSource;
+  appointments: number;
+  revenue: number;
+}
+
+export type PaymentMethod = "card" | "cash";
+
+export interface BreakdownPayment {
+  method: PaymentMethod;
+  completed: number;
+  revenue: number;
+}
+
+export interface NetworkBreakdown {
+  fromDate: string;
+  toDate: string;
+  timezone: string;
+  discountTotal: number;
+  newClients: number;
+  returningClients: number;
+  categories: BreakdownCategory[];
+  specialists: BreakdownSpecialist[];
+  sources: BreakdownSource[];
+  payments: BreakdownPayment[];
+  previous: { discountTotal: number; newClients: number; returningClients: number } | null;
 }
 
 export interface LocationMetrics extends Omit<FinanceFields, "revenueWithoutCost"> {
