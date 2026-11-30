@@ -2,7 +2,7 @@
 . (Join-Path $PSScriptRoot '_common.ps1')
 $e = Read-DevEnv
 if (-not $e.ContainsKey('Auth__PlatformKey')) { throw 'Немає .env.dev.local: спершу запустіть setup-db.ps1.' }
-$slug = 'beauty-lab-dev'
+$slug = if ($e.ContainsKey('DEV_TENANT_SLUG')) { $e['DEV_TENANT_SLUG'] } else { 'beauty-lab-dev' }
 $locName = 'Beauty Lab Dev'
 $svcName = 'Стрижка'
 $spName  = 'Майстер Анна'

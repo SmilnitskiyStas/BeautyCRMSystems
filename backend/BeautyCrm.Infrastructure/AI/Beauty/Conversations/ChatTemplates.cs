@@ -220,6 +220,11 @@ public static class ChatTemplates
         "Я допоможу записатися, переглянути чи скасувати запис.\n/book — записатися\n/my — мої записи\n/cancel — скасувати запис\n" +
         "/stop — не надсилати нагадування\nАбо просто напишіть питання.";
 
+    /// <summary>T-help за увімкненого маркетингу (<c>Marketing:Enabled</c> + модуль): додає /marketing (§26.9.2). Інакше команда відповіла б T-text-only.</summary>
+    public const string HelpWithMarketing =
+        "Я допоможу записатися, переглянути чи скасувати запис.\n/book — записатися\n/my — мої записи\n/cancel — скасувати запис\n" +
+        "/stop — не надсилати нагадування\n/marketing — акції та розсилки: дати чи відкликати згоду\nАбо просто напишіть питання.";
+
     /// <summary>T-my-list: нумерований перелік найближчих записів (дані з БД, назви знешкоджено).</summary>
     public static string MyList(IReadOnlyList<(DateTimeOffset StartsAt, string Timezone, string Service, string Specialist, string Location)> items)
     {

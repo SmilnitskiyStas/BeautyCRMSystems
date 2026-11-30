@@ -257,8 +257,8 @@ public sealed partial class ConversationTurnProcessor
                 return;
             case ChatCommand.Help:
                 if (!t.AutoReplies) { await SetStatusAsync(t.Batch, Processed, ct); return; }
-                if (await IdenticalRecentAsync(t, ChatTemplates.Help, ct) || !await PassTemplateGateAsync(t, ct)) return;
-                await CommitAsync(t, new Reply(ChatTemplates.Help, MessageSenderType.System, Keyboard: buttons ? KeyboardBuilder.HumanOnly() : null), null, null, ct);
+                if (await IdenticalRecentAsync(t, HelpText, ct) || !await PassTemplateGateAsync(t, ct)) return;
+                await CommitAsync(t, new Reply(HelpText, MessageSenderType.System, Keyboard: buttons ? KeyboardBuilder.HumanOnly() : null), null, null, ct);
                 return;
             case ChatCommand.My:
                 if (!await PassTemplateGateAsync(t, ct)) return;
@@ -489,7 +489,7 @@ public sealed partial class ConversationTurnProcessor
         if (InformationalVerb(verb))
         {
             // Повтор тієї ж довідки (i:help, i:book) - тихо; решта інформаційних кнопок рахується в ліміті шаблонних відповідей.
-            var identical = verb == ButtonVerbs.Help ? ChatTemplates.Help : verb == ButtonVerbs.Book ? ChatTemplates.BookStart : null;
+            var identical = verb == ButtonVerbs.Help ? HelpText : verb == ButtonVerbs.Book ? ChatTemplates.BookStart : null;
             if (identical is not null && await RecentTemplateAsync(conv.Id, identical, opts.IdenticalTemplateThrottle, t.Now, ct))
             {
                 await CommitManyAsync(t, CbSpec(t, res), ct);
@@ -611,7 +611,7 @@ public sealed partial class ConversationTurnProcessor
                 if (FlowAvailable(conv) && t.AutoReplies) { await StartFlowAsync(t, res, FlowOrigins.Button, ct); return; }
                 await Commit(CbSpec(t, res, Sys(ChatTemplates.BookStart)));
                 return;
-            case ButtonResultCodes.Help: await Commit(CbSpec(t, res, Sys(ChatTemplates.Help, buttons ? KeyboardBuilder.HumanOnly() : null))); return;
+            case ButtonResultCodes.Help: await Commit(CbSpec(t, res, Sys(HelpText, buttons ? KeyboardBuilder.HumanOnly() : null))); return;
             case ButtonResultCodes.Stop:
             {
                 // M3: ефект «Стоп» завжди; відповідь - в межах ліміту шаблонних відповідей, понад ліміт - тиша.
