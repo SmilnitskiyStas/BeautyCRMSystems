@@ -373,6 +373,20 @@ public sealed class ChatMarketingPipelineTests : IClassFixture<PostgresRlsFixtur
     }
 
     [SkippableFact]
+    public async Task help_lists_the_marketing_command_only_when_marketing_is_enabled()
+    {
+        var on = await NewAsync();
+        await SayCommandAsync(on, "/help");
+        Assert.Equal(ChatTemplates.HelpWithMarketing, on.H.Bot.Messages.Last().Text);
+        Assert.Contains("/marketing", on.H.Bot.Messages.Last().Text);
+
+        var off = await NewAsync(marketing: false);
+        await SayCommandAsync(off, "/help");
+        Assert.Equal(ChatTemplates.Help, off.H.Bot.Messages.Last().Text);
+        Assert.DoesNotContain("/marketing", off.H.Bot.Messages.Last().Text);
+    }
+
+    [SkippableFact]
     public async Task i_mkt_button_opens_the_menu()
     {
         var e = await NewAsync();

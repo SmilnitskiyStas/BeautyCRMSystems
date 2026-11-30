@@ -23,6 +23,9 @@ public sealed partial class ConversationTurnProcessor
     /// <summary><c>Marketing:Enabled</c>: пропозиція згоди, меню, кнопка <c>co</c>, коди текстом.</summary>
     private bool MarketingOn => ButtonsOpts.MarketingEnabled && _marketingModule;
 
+    /// <summary>Текст /help: з рядком про /marketing лише коли маркетинг увімкнено.</summary>
+    private string HelpText => MarketingOn ? ChatTemplates.HelpWithMarketing : ChatTemplates.Help;
+
     /// <summary>TASK-790 (L4): модуль <c>beauty_marketing</c> tenant-а (читається на початку <c>RunAsync</c>); без модуля маркетингові функції чату вимкнені.</summary>
     private bool _marketingModule;
 
