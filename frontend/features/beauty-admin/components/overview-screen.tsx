@@ -17,6 +17,9 @@ export function OverviewScreen() {
   const { user } = useAuth();
   const locations = useLocations();
   const overview = useOverview(location);
+  // Веб-запис потребує slug бізнесу, якого адмінка не знає: ведемо за публічним кодом закладу (вибраного, інакше першого).
+  const code = (locations.data?.find((l) => l.id === location) ?? locations.data?.find((l) => l.publicCode))?.publicCode;
+  const bookHref = code ? `/l/${encodeURIComponent(code)}/book` : "/book";
 
   const pill = "t-label-md flex min-h-11 cursor-pointer items-center gap-1 rounded-lg px-4 py-2 md:min-h-0 shadow-[0_1px_2px_rgba(0,0,0,0.05)] transition-colors";
   const chip = (on: boolean) => `${pill} ${on ? "bg-(--primary-container) text-(--on-primary-container)" : "bg-white text-(--ink) hover:bg-(--surface-container-high)"}`;
@@ -45,7 +48,7 @@ export function OverviewScreen() {
             ))}
           </div>
           {user.role === "specialist" ? null : (
-            <PrimaryButton href="/book">
+            <PrimaryButton href={bookHref}>
               <Icon name="plus-circle" size={18} />
               Новий запис
             </PrimaryButton>

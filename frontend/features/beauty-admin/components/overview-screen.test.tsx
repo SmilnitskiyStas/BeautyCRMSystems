@@ -42,6 +42,17 @@ function setup(getOverview: () => Promise<Overview>, extra: Record<string, (...a
 beforeEach(() => vi.clearAllMocks());
 
 describe("OverviewScreen", () => {
+  it("«Новий запис» веде на веб-запис за публічним кодом закладу, а без коду - на /book", async () => {
+    setup(async () => overview(), { getLocations: async () => [{ id: "l1", name: "Центр" }, { id: "l2", name: "Поділ", publicCode: "ABCD2345" }] });
+    const link = await screen.findByRole("link", { name: "Новий запис" });
+    await waitFor(() => expect(link).toHaveAttribute("href", "/l/ABCD2345/book"));
+  });
+
+  it("«Новий запис» без коду закладу веде на /book", async () => {
+    setup(async () => overview());
+    expect(await screen.findByRole("link", { name: "Новий запис" })).toHaveAttribute("href", "/book");
+  });
+
   it("показує KPI та чергу записів із міткою VIP і статусом", async () => {
     setup(async () => overview());
     expect(await screen.findByText("Записів сьогодні")).toBeInTheDocument();
