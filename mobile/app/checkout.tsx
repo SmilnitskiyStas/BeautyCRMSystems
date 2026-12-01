@@ -2,7 +2,8 @@ import { useEffect, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { useRouter } from "expo-router";
 import { useTranslation } from "react-i18next";
-import { humanizeBookingError, isSlotLost, type BookingResult, type CreateAppointmentRequest, type ReminderOption } from "@beauty/booking-core";
+import { isSlotLost, type BookingResult, type CreateAppointmentRequest, type ReminderOption } from "@beauty/booking-core";
+import { bookingErrorText } from "@/lib/bookingErrors";
 import { bookingSubmitter, localStore } from "@/services";
 import { isRetryable } from "@/features/booking/submit";
 import { REMINDER_OPTIONS, validateCheckoutForm } from "@/features/booking/checkoutForm";
@@ -99,7 +100,7 @@ export default function CheckoutScreen() {
         router.back();
         return;
       }
-      setError(isRetryable(e) ? `${humanizeBookingError(e)} ${t("checkout.retryHint")}` : humanizeBookingError(e));
+      setError(isRetryable(e) ? `${bookingErrorText(e)} ${t("checkout.retryHint")}` : bookingErrorText(e));
     } finally {
       setSubmitting(false);
     }

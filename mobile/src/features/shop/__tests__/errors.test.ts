@@ -1,6 +1,10 @@
 import { BookingApiError } from "@beauty/booking-core";
 import { uk } from "@/i18n/uk";
 import { isShopDisabled, shopCodeText, shopErrorText } from "../errors";
+import i18n from "@/i18n";
+
+// ці тести перевіряють українські тексти; англійські - у src/i18n/__tests__
+beforeAll(() => i18n.changeLanguage("uk"));
 
 const E = uk.shop.errors;
 // §33.11: усі публічні коди мають власний текст

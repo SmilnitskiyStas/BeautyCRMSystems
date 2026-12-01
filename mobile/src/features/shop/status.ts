@@ -1,5 +1,5 @@
 import type { PublicProductOrder } from "@/api/productOrders";
-import { uk } from "@/i18n/uk";
+import { list, tr } from "@/i18n";
 import { formatPrice } from "@/lib/format";
 
 type T = (key: string, opts?: Record<string, unknown>) => string;
@@ -12,10 +12,10 @@ export function formatClock(iso: string): string {
   return Number.isNaN(d.getTime()) ? "" : `${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
-/** Момент UTC (`...Z`) у часі пристрою: «20 листопада, 10:15». */
+/** Момент UTC (`...Z`) у часі пристрою: «20 листопада, 10:15» / «November 20, 10:15». */
 function formatLocalWhen(iso: string): string {
   const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? "" : `${d.getDate()} ${uk.months[d.getMonth()]}, ${formatClock(iso)}`;
+  return Number.isNaN(d.getTime()) ? "" : tr("dates.dayMonthTime", { day: d.getDate(), month: list("months")[d.getMonth()], time: formatClock(iso) });
 }
 
 /** «м:сс» до моменту `iso`; 0 після спливу. */

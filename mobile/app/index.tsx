@@ -3,7 +3,8 @@ import { View } from "react-native";
 import { useLocalSearchParams } from "expo-router";
 import * as Location from "expo-location";
 import { useTranslation } from "react-i18next";
-import { BookingApiError, humanizeBookingError } from "@beauty/booking-core";
+import { BookingApiError } from "@beauty/booking-core";
+import { bookingErrorText } from "@/lib/bookingErrors";
 import { catalogApi, localStore } from "@/services";
 import { isNotFound, type NearbyItem, type LocationRef } from "@/api/catalog";
 import { resolveStart, type GeoPermission } from "@/lib/locationSource";
@@ -57,7 +58,7 @@ export default function LocationScreen() {
       setNearby(items);
       if (items.length === 0) setMessage(t("location.nearbyEmpty"));
     } catch (e) {
-      setError(e instanceof BookingApiError ? humanizeBookingError(e) : t("location.geoUnavailable"));
+      setError(e instanceof BookingApiError ? bookingErrorText(e) : t("location.geoUnavailable"));
     } finally {
       setBusy(false);
     }
@@ -83,7 +84,7 @@ export default function LocationScreen() {
       // геодозвіл лише після явного тапу «Знайти найближчий заклад» (runNearby), не автоматично при старті
       if (outcome.kind === "manual") setMessage(t("location.geoDenied"));
     } catch (e) {
-      setError(humanizeBookingError(e));
+      setError(bookingErrorText(e));
     }
     setBusy(false);
   }, [change, choose, t]);
@@ -102,7 +103,7 @@ export default function LocationScreen() {
     try {
       await choose(toResolved(await catalogApi.resolve(c)));
     } catch (e) {
-      setError(isNotFound(e) ? t("location.notFound") : humanizeBookingError(e));
+      setError(isNotFound(e) ? t("location.notFound") : bookingErrorText(e));
     } finally {
       setBusy(false);
     }
@@ -119,7 +120,7 @@ export default function LocationScreen() {
         await localStore.removeRecentLocation(r.publicCode).catch(() => undefined);
         setRecents((xs) => xs.filter((x) => x.publicCode !== r.publicCode));
         setError(t("location.notFound"));
-      } else setError(humanizeBookingError(e));
+      } else setError(bookingErrorText(e));
     } finally {
       setBusy(false);
     }
@@ -135,7 +136,7 @@ export default function LocationScreen() {
         await localStore.clearBookingDraft().catch(() => undefined);
         setDraft(null);
         setError(t("location.notFound"));
-      } else setError(humanizeBookingError(e));
+      } else setError(bookingErrorText(e));
     } finally {
       setBusy(false);
     }
@@ -153,7 +154,7 @@ export default function LocationScreen() {
     try {
       setCityResults(await catalogApi.searchByCity(city));
     } catch (e) {
-      setError(humanizeBookingError(e));
+      setError(bookingErrorText(e));
     } finally {
       setBusy(false);
     }

@@ -3,7 +3,8 @@ import { StyleSheet, Text, View } from "react-native";
 import { useRouter } from "expo-router";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { ANY_SPECIALIST_ID, humanizeBookingError } from "@beauty/booking-core";
+import { ANY_SPECIALIST_ID } from "@beauty/booking-core";
+import { bookingErrorText } from "@/lib/bookingErrors";
 import { longDate, todayIn } from "@/lib/dates";
 import { firstAvailable, monthOf } from "@/lib/calendar";
 import { bookingApi } from "@/services";
@@ -88,7 +89,7 @@ export default function TimeScreen() {
       {avail.isLoading ? <Spinner /> : null}
       {avail.error ? (
         <>
-          <ErrorText>{humanizeBookingError(avail.error)}</ErrorText>
+          <ErrorText>{bookingErrorText(avail.error)}</ErrorText>
           <Button title={t("common.retry")} onPress={() => void avail.refetch()} />
         </>
       ) : null}
@@ -102,7 +103,7 @@ export default function TimeScreen() {
       {slots.isFetching ? <Spinner /> : null}
       {slots.error ? (
         <>
-          <ErrorText>{humanizeBookingError(slots.error)}</ErrorText>
+          <ErrorText>{bookingErrorText(slots.error)}</ErrorText>
           <Button title={t("common.retry")} onPress={() => void slots.refetch()} />
         </>
       ) : null}

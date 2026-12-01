@@ -2,7 +2,8 @@ import { useState } from "react";
 import { Alert, View } from "react-native";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { humanizeBookingError, type CancelResult } from "@beauty/booking-core";
+import { type CancelResult } from "@beauty/booking-core";
+import { bookingErrorText } from "@/lib/bookingErrors";
 import { bookingApi, localStore } from "@/services";
 import type { AppointmentRecord } from "@/storage/tokenStore";
 import { cancellationLines, formatPrice, formatWhen } from "@/lib/format";
@@ -82,7 +83,7 @@ function AppointmentCard({ record }: { record: AppointmentRecord }) {
       setResult(r);
       void qc.invalidateQueries({ queryKey: ["appointment", record.localId] });
     } catch (e) {
-      setError(humanizeBookingError(e));
+      setError(bookingErrorText(e));
     } finally {
       setBusy(false);
     }
@@ -104,7 +105,7 @@ function AppointmentCard({ record }: { record: AppointmentRecord }) {
       {stale && !q.isLoading ? <Body muted>{t("appointments.stale")}</Body> : null}
       {result ? (
         <Body>
-          {`${t("appointments.cancelled")}. ${t("appointments.refund", { amount: result.refundAmount, percent: result.refundPercent })}`}
+          {`${t("appointments.cancelled")}. ${t("appointments.refund", { amount: formatPrice(result.refundAmount), percent: result.refundPercent })}`}
         </Body>
       ) : null}
       {error ? <ErrorText>{error}</ErrorText> : null}
