@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { usePrefs } from "@/settings/prefs";
 import { Alert, AppState, Text, View } from "react-native";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import * as Linking from "expo-linking";
@@ -24,6 +25,7 @@ const openUrl = async (url: string) => {
 /** Статус замовлення (P3), оплата/скасування за `canPay`/`canCancel`. Токен читається лише в момент запиту й не потрапляє в навігацію/логи. */
 export default function OrderScreen() {
   const { t } = useTranslation();
+  usePrefs((p) => p.timeFormat); // перемальовка при зміні формату часу
   const router = useRouter();
   const { id, notice: initialNotice } = useLocalSearchParams<{ id: string; notice?: string }>();
 
