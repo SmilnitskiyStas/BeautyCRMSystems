@@ -23,6 +23,8 @@ public sealed class ChatButtonsUnitTests753
     [InlineData("/cancel", ChatCommand.Cancel)]
     [InlineData("/stop", ChatCommand.Stop)]
     [InlineData("/help", ChatCommand.Help)]
+    [InlineData("/reminders", ChatCommand.Reminders)]
+    [InlineData("/Settings@BeautyBot", ChatCommand.Settings)]
     [InlineData("/whatever", ChatCommand.Unknown)]
     public void commands_parse_case_insensitive_with_bot_suffix(string text, ChatCommand expected) =>
         Assert.Equal(expected, ChatCommands.Parse(text));

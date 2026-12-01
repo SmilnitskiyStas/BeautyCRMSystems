@@ -8,7 +8,7 @@ using Microsoft.Extensions.Logging;
 
 namespace BeautyCrm.Infrastructure.AI.Beauty.Conversations;
 
-public enum ChatCommand { Unknown, Start, Book, My, Cancel, Stop, Help, Marketing }
+public enum ChatCommand { Unknown, Start, Book, My, Cancel, Stop, Help, Marketing, Reminders, Settings }
 
 /// <summary>
 /// Slash-команди бота (§23.7 п. 9): розбір без LLM. Регістр ігнорується, `/cmd@BotName` допускається, аргументи (deep link `/start x`) відкидаються.
@@ -35,6 +35,8 @@ public static class ChatCommands
             "stop" => ChatCommand.Stop,
             "help" => ChatCommand.Help,
             "marketing" => ChatCommand.Marketing,
+            "reminders" => ChatCommand.Reminders,
+            "settings" => ChatCommand.Settings,
             _ => ChatCommand.Unknown,
         };
     }
