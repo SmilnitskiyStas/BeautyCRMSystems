@@ -1,3 +1,4 @@
+import { tr } from "../i18n";
 import type { BeautyDeps, ReminderOffset, ReminderOption } from "../ports";
 import { currentTenantId as currentTenant } from "../db/tenant-db";
 import { enqueueMessage } from "./beauty-common";
@@ -9,7 +10,6 @@ export interface ReminderJobData {
   reminderId?: string;
 }
 
-const OFFSET_TEXT: Record<ReminderOffset, string> = { "1h": "через 1 годину", "2h": "через 2 години", "24h": "завтра" };
 
 const OFFSET_MS: Record<ReminderOffset, number> = { "1h": 3_600_000, "2h": 7_200_000, "24h": 86_400_000 };
 
@@ -38,7 +38,7 @@ export async function processReminder(deps: BeautyDeps, data: ReminderJobData): 
   const when = appt.startsAt.toISOString();
   const created = await enqueueMessage(deps, {
     tenantId: appt.tenantId, clientId: client.id, channel: client.channel, address: client.address,
-    text: `Нагадуємо: ваш візит ${when} (${OFFSET_TEXT[data.offset]}).`,
+    text: tr(client.language, "reminder.legacy", when, tr(client.language, `reminder.lead.${data.offset}`)),
     idempotencyKey: data.reminderId ? `reminder:${data.reminderId}` : `reminder:${appt.id}:${data.offset}`, kind: "reminder",
   });
   return created ? "queued" : "skipped";
@@ -107,14 +107,15 @@ export async function processDueReminder(
   if (ctx.preferenceMethod === "none") return close("stopped", ctx.startsAt);
   // 6. address: Telegram conversation of the client in an active channel
   // Месенджер має пріоритет; без нього — email клієнта (мобільний застосунок, канал `email`).
-  const telegramConversationId = await store.findTelegramConversation(ctx.clientId, ctx.preferenceConversationId);
+  const telegramConversation = await store.findTelegramConversation(ctx.clientId, ctx.preferenceConversationId);
+  const telegramConversationId = telegramConversation?.id ?? null;
   const conversationId = telegramConversationId ?? (await store.findEmailConversation(ctx.clientId, now));
   if (!conversationId) return close("no_channel", ctx.startsAt);
 
   // Email-розмова (без месенджера): окремий текст без «напишіть сюди» / «Стоп»; Telegram-текст не змінюється.
   const text = (telegramConversationId ? buildReminderText : buildEmailReminderText)({
     service: ctx.service, startsAt: ctx.startsAt, timeZone: ctx.timeZone, locationName: ctx.locationName,
-    locationAddress: ctx.locationAddress, legacyOption: legacy ? r.offset : null,
+    locationAddress: ctx.locationAddress, legacyOption: legacy ? r.offset : null, lang: telegramConversation?.language,
   });
   const res = await store.enqueueReminderMessage(r.id, conversationId, text, now,
     opts.buttonsEnabled ? { appointmentId: r.appointmentId, expiresAt: ctx.startsAt } : undefined); // WORKER_REMINDER_BUTTONS_ENABLED (§23.7 p. 10)

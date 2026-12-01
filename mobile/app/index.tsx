@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { usePrefs } from "@/settings/prefs";
 import { View } from "react-native";
-import { useLocalSearchParams } from "expo-router";
+import { useLocalSearchParams, useRouter } from "expo-router";
 import * as Location from "expo-location";
 import { useTranslation } from "react-i18next";
-import { BookingApiError, humanizeBookingError } from "@beauty/booking-core";
+import { BookingApiError } from "@beauty/booking-core";
+import { bookingErrorText } from "@/lib/bookingErrors";
 import { catalogApi, localStore } from "@/services";
 import { isNotFound, type NearbyItem, type LocationRef } from "@/api/catalog";
 import { resolveStart, type GeoPermission } from "@/lib/locationSource";
@@ -15,6 +17,7 @@ import { shortDateLabel } from "@/lib/dates";
 import { LocationLogo } from "@/features/location/LocationLogo";
 import { ScanModal } from "@/features/location/ScanModal";
 import { MyShortcuts } from "@/features/home/MyShortcuts";
+import { StyleNudge } from "@/features/home/StyleNudge";
 import { Body, Button, ErrorText, Field, H1, Row, Screen, Spinner } from "@/ui";
 import { space } from "@/theme";
 
@@ -25,7 +28,9 @@ import { space } from "@/theme";
  */
 export default function LocationScreen() {
   const { t } = useTranslation();
+  usePrefs((p) => p.timeFormat); // перемальовка при зміні формату часу
   const { change } = useLocalSearchParams<{ change?: string }>();
+  const router = useRouter();
   const choose = useChooseLocation();
   const resume = useResumeDraft();
   const [draft, setDraft] = useState<BookingDraft | null>(null);
@@ -57,7 +62,7 @@ export default function LocationScreen() {
       setNearby(items);
       if (items.length === 0) setMessage(t("location.nearbyEmpty"));
     } catch (e) {
-      setError(e instanceof BookingApiError ? humanizeBookingError(e) : t("location.geoUnavailable"));
+      setError(e instanceof BookingApiError ? bookingErrorText(e) : t("location.geoUnavailable"));
     } finally {
       setBusy(false);
     }
@@ -83,7 +88,7 @@ export default function LocationScreen() {
       // геодозвіл лише після явного тапу «Знайти найближчий заклад» (runNearby), не автоматично при старті
       if (outcome.kind === "manual") setMessage(t("location.geoDenied"));
     } catch (e) {
-      setError(humanizeBookingError(e));
+      setError(bookingErrorText(e));
     }
     setBusy(false);
   }, [change, choose, t]);
@@ -102,7 +107,7 @@ export default function LocationScreen() {
     try {
       await choose(toResolved(await catalogApi.resolve(c)));
     } catch (e) {
-      setError(isNotFound(e) ? t("location.notFound") : humanizeBookingError(e));
+      setError(isNotFound(e) ? t("location.notFound") : bookingErrorText(e));
     } finally {
       setBusy(false);
     }
@@ -119,7 +124,7 @@ export default function LocationScreen() {
         await localStore.removeRecentLocation(r.publicCode).catch(() => undefined);
         setRecents((xs) => xs.filter((x) => x.publicCode !== r.publicCode));
         setError(t("location.notFound"));
-      } else setError(humanizeBookingError(e));
+      } else setError(bookingErrorText(e));
     } finally {
       setBusy(false);
     }
@@ -135,7 +140,7 @@ export default function LocationScreen() {
         await localStore.clearBookingDraft().catch(() => undefined);
         setDraft(null);
         setError(t("location.notFound"));
-      } else setError(humanizeBookingError(e));
+      } else setError(bookingErrorText(e));
     } finally {
       setBusy(false);
     }
@@ -153,7 +158,7 @@ export default function LocationScreen() {
     try {
       setCityResults(await catalogApi.searchByCity(city));
     } catch (e) {
-      setError(humanizeBookingError(e));
+      setError(bookingErrorText(e));
     } finally {
       setBusy(false);
     }
@@ -162,6 +167,8 @@ export default function LocationScreen() {
   return (
     <Screen>
       <MyShortcuts />
+      <StyleNudge />
+      <Button title={t("account.entry")} variant="secondary" onPress={() => router.push("/account")} />
       <H1>{t("location.title")}</H1>
       {busy && nearby.length === 0 ? <Spinner /> : null}
       {message ? <Body muted>{message}</Body> : null}

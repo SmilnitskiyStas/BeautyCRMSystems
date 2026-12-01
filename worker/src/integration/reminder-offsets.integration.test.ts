@@ -59,7 +59,7 @@ async function seed(option: "1h" | "2h" | "none", starts: Date): Promise<Seed> {
            VALUES ($1,$2,$3,$4,$5,$6,$7,60,'confirmed','online',100,100,$8)`, [appt, tenantId, loc, spec, svc, client, starts, option]);
   await q("INSERT INTO beauty_channels (id, tenant_id, type, name, credentials_encrypted, is_active) VALUES ($1,$2,'telegram','ch',$3,true)",
     [channel, tenantId, writeCredentials(KEY, { token: "T", webhookSecret: "s" })]);
-  await q("INSERT INTO beauty_conversations (id, tenant_id, channel_id, client_id, external_chat_id) VALUES ($1,$2,$3,$4,'555')", [conv, tenantId, channel, client]);
+  await q("INSERT INTO beauty_conversations (language, id, tenant_id, channel_id, client_id, external_chat_id) VALUES ('uk', $1,$2,$3,$4,'555')", [conv, tenantId, channel, client]);
   return { tenantId, apptId: appt };
 }
 

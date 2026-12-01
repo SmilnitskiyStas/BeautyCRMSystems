@@ -52,7 +52,7 @@ export function ProductGallery({ name, images, onClose }: { name: string; images
   const w = width - space.md * 2;
   return (
     <Modal transparent animationType="fade" onRequestClose={onClose}>
-      <View style={{ flex: 1, backgroundColor: "rgba(0,0,0,0.85)", justifyContent: "center", padding: space.md }}>
+      <View style={{ flex: 1, backgroundColor: colors.scrimStrong, justifyContent: "center", padding: space.md }}>
         <FlatList
           data={images}
           horizontal
@@ -64,7 +64,7 @@ export function ProductGallery({ name, images, onClose }: { name: string; images
           renderItem={({ item, index }) => <Photo uri={item.url} size={w} label={t("shop.photoN", { n: index + 1, total: images.length, name })} />}
         />
         <Pressable accessibilityRole="button" accessibilityLabel={t("shop.close")} onPress={onClose} style={{ alignSelf: "center", marginTop: space.md, padding: space.md }}>
-          <Text style={{ fontFamily: fonts.bodyMedium, color: "#fff", fontSize: 16 }}>{t("shop.close")}</Text>
+          <Text style={{ fontFamily: fonts.bodyMedium, color: colors.white, fontSize: 16 }}>{t("shop.close")}</Text>
         </Pressable>
       </View>
     </Modal>

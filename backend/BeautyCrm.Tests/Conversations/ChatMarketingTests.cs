@@ -61,7 +61,7 @@ public sealed class ChatMarketingUnitTests
     [Fact]
     public void consent_keyboard_is_valid_and_carries_levels_and_text_version()
     {
-        var plan = new ChatKeyboardBuilder(new ChatButtonsOptions { Enabled = true }).MarketingConsent("mc-v1");
+        var plan = new ChatKeyboardBuilder(new ChatButtonsOptions { Enabled = true }).MarketingConsent("uk", "mc-v1");
         Assert.True(plan.IsValid());
         Assert.Equal(["full", "selective", "none"], plan.Options.Select(o => o.Level).ToArray());
         Assert.All(plan.Options, o => Assert.Equal("mc-v1", o.TextVersion));
@@ -71,20 +71,20 @@ public sealed class ChatMarketingUnitTests
     [Fact]
     public void templates_follow_the_contract_texts()
     {
-        Assert.Equal("Зараз: повна інформація. Оберіть:", ChatTemplates.MarketingMenu("full", true, true));
-        Assert.StartsWith("Зараз: розсилки вимкнено", ChatTemplates.MarketingMenu("none", true, true));
-        Assert.Contains("ви ще не обирали", ChatTemplates.MarketingMenu("none", false, true));
-        Assert.Contains("з 9:00 до 20:00", ChatTemplates.MarketingSet("full"));
-        Assert.Contains("якими ви користуєтесь", ChatTemplates.MarketingSet("selective"));
-        Assert.Equal(ChatTemplates.MarketingOff, ChatTemplates.MarketingSet("none"));
+        Assert.Equal("Зараз: повна інформація. Оберіть:", ChatTemplates.MarketingMenu("uk", "full", true, true));
+        Assert.StartsWith("Зараз: розсилки вимкнено", ChatTemplates.MarketingMenu("uk", "none", true, true));
+        Assert.Contains("ви ще не обирали", ChatTemplates.MarketingMenu("uk", "none", false, true));
+        Assert.Contains("з 9:00 до 20:00", ChatTemplates.MarketingSet("uk", "full"));
+        Assert.Contains("якими ви користуєтесь", ChatTemplates.MarketingSet("uk", "selective"));
+        Assert.Equal(ChatTemplates.MarketingOff("uk"), ChatTemplates.MarketingSet("uk", "none"));
         Assert.Equal("Знижку 15% на Манікюр закріплено за вами до 30.11.2026. Напишіть, на коли бажаєте записатися.",
-            ChatTemplates.CampaignBookStart("15%", "Манікюр", "30.11.2026"));
-        Assert.Equal("усі послуги", ChatTemplates.ServicesText([]));
-        Assert.Equal("A, B, C та ще 2", ChatTemplates.ServicesText(["A", "B", "C", "D", "E"]));
-        Assert.Equal("100 грн", ChatTemplates.DiscountText("fixed", 100m, "грн"));
-        Assert.Equal("15%", ChatTemplates.DiscountText("percent", 15m, "грн"));
+            ChatTemplates.CampaignBookStart("uk", "15%", "Манікюр", "30.11.2026"));
+        Assert.Equal("усі послуги", ChatTemplates.ServicesText("uk", []));
+        Assert.Equal("A, B, C та ще 2", ChatTemplates.ServicesText("uk", ["A", "B", "C", "D", "E"]));
+        Assert.Equal("100 ₴", ChatTemplates.DiscountText("uk", "fixed", 100m, "грн"));
+        Assert.Equal("15%", ChatTemplates.DiscountText("uk", "percent", 15m, "грн"));
         // кінець виключний: 01.12 00:00 за Києвом -> показується 30.11
-        Assert.Equal("30.11.2026", ChatTemplates.UntilDate(new DateTimeOffset(2026, 11, 30, 22, 0, 0, TimeSpan.Zero), "Europe/Kyiv"));
+        Assert.Equal("30.11.2026", ChatTemplates.UntilDate("uk", new DateTimeOffset(2026, 11, 30, 22, 0, 0, TimeSpan.Zero), "Europe/Kyiv"));
     }
 
     [Fact]
@@ -92,15 +92,15 @@ public sealed class ChatMarketingUnitTests
     {
         static ChatBookingSummaryDto Dto(decimal final, string? promo, string? outcome) =>
             new("Стрижка", "Марина", "Салон", "вул. 1", new DateOnly(2030, 1, 4), new TimeOnly(14, 30), "Europe/Kyiv", 60, 500m, final, promo, outcome);
-        var applied = ChatSummaryText.Format(Dto(400m, "Осінь", "applied"), 15, "грн", buttons: true);
-        Assert.Contains("Ціна: 400 грн (замість 500 грн, купон «Осінь»)", applied);
+        var applied = ChatSummaryText.Format("uk", Dto(400m, "Осінь", "applied"), 15, "грн", buttons: true);
+        Assert.Contains("Ціна: 400 ₴ (замість 500 ₴, купон «Осінь»)", applied);
         Assert.DoesNotContain("акція «Осінь»", applied);
-        var notBetter = ChatSummaryText.Format(Dto(350m, "Будні", "not_better"), 15, "грн", buttons: true);
+        var notBetter = ChatSummaryText.Format("uk", Dto(350m, "Будні", "not_better"), 15, "грн", buttons: true);
         Assert.Contains("акція «Будні»", notBetter);
         Assert.Contains("Купон не застосовано: діє вигідніша акція.", notBetter);
-        var notApplicable = ChatSummaryText.Format(Dto(500m, null, "not_applicable"), 15, "грн", buttons: true);
+        var notApplicable = ChatSummaryText.Format("uk", Dto(500m, null, "not_applicable"), 15, "грн", buttons: true);
         Assert.Contains("Купон не діє на цю послугу.", notApplicable);
-        Assert.DoesNotContain("Купон", ChatSummaryText.Format(Dto(500m, null, null), 15, "грн", buttons: true));
+        Assert.DoesNotContain("Купон", ChatSummaryText.Format("uk", Dto(500m, null, null), 15, "грн", buttons: true));
     }
 
     [Fact]
@@ -287,7 +287,7 @@ public sealed class ChatMarketingPipelineTests : IClassFixture<PostgresRlsFixtur
         using var scope = e.H.Sp.CreateScope();
         scope.ServiceProvider.GetRequiredService<TenantContext>().SetTenant(e.Tenant);
         var created = await scope.ServiceProvider.GetRequiredService<ChatKeyboardService>().CreateAsync(
-            new NewKeyboard(conv ?? e.Conv, o.Message, KeyboardKinds.CampaignOffer, MarketingKeyboards.OfferOptions(true), null, CampaignRecipientId: o.Recipient), default);
+            new NewKeyboard(conv ?? e.Conv, o.Message, KeyboardKinds.CampaignOffer, MarketingKeyboards.OfferOptions("uk", true), null, CampaignRecipientId: o.Recipient), default);
         Assert.Null(created.Error);
         o.Keyboard = created.Value!;
         return o;
@@ -318,7 +318,7 @@ public sealed class ChatMarketingPipelineTests : IClassFixture<PostgresRlsFixtur
         var e = await NewAsync();
         await SayCommandAsync(e, "/marketing");
         var menu = e.H.Bot.Messages.Last();
-        Assert.Equal(ChatTemplates.MarketingMenu("none", false, true), menu.Text);
+        Assert.Equal(ChatTemplates.MarketingMenu("uk", "none", false, true), menu.Text);
         Assert.Equal(3, Kb(menu).Count);
         Assert.Equal(["📰 Повна інформація", "🏷 Лише акції на мої послуги", "🔕 Не надсилати"], Kb(menu).Select(b => b.Text).ToArray());
 
@@ -354,10 +354,10 @@ public sealed class ChatMarketingPipelineTests : IClassFixture<PostgresRlsFixtur
     {
         var e = await NewAsync(withClient: false);
         await SayCommandAsync(e, "/marketing");
-        Assert.Equal(ChatTemplates.MarketingNoClient, e.H.Bot.Messages.Last().Text);
+        Assert.Equal(ChatTemplates.MarketingNoClient("uk"), e.H.Bot.Messages.Last().Text);
         Assert.Null(e.H.Bot.Messages.Last().Markup);
         await e.H.SayAsync(e.S, "Новини й акції");
-        Assert.Equal(ChatTemplates.MarketingNoClient, e.H.Bot.Messages.Last().Text);
+        Assert.Equal(ChatTemplates.MarketingNoClient("uk"), e.H.Bot.Messages.Last().Text);
     }
 
     [SkippableFact]
@@ -365,7 +365,7 @@ public sealed class ChatMarketingPipelineTests : IClassFixture<PostgresRlsFixtur
     {
         var e = await NewAsync();
         await e.H.SayAsync(e.S, "акції");
-        Assert.Equal(ChatTemplates.MarketingMenu("none", false, true), e.H.Bot.Messages.Last().Text);
+        Assert.Equal(ChatTemplates.MarketingMenu("uk", "none", false, true), e.H.Bot.Messages.Last().Text);
         Assert.Empty(e.H.Ai.Calls);
         e.H.Ai.Enqueue(ChatHarness.Text("Зараз знижок немає."));
         await e.H.SayAsync(e.S, "які в вас акції зараз");
@@ -377,12 +377,12 @@ public sealed class ChatMarketingPipelineTests : IClassFixture<PostgresRlsFixtur
     {
         var on = await NewAsync();
         await SayCommandAsync(on, "/help");
-        Assert.Equal(ChatTemplates.HelpWithMarketing, on.H.Bot.Messages.Last().Text);
+        Assert.Equal(ChatTemplates.HelpWithMarketing("uk"), on.H.Bot.Messages.Last().Text);
         Assert.Contains("/marketing", on.H.Bot.Messages.Last().Text);
 
         var off = await NewAsync(marketing: false);
         await SayCommandAsync(off, "/help");
-        Assert.Equal(ChatTemplates.Help, off.H.Bot.Messages.Last().Text);
+        Assert.Equal(ChatTemplates.Help("uk"), off.H.Bot.Messages.Last().Text);
         Assert.DoesNotContain("/marketing", off.H.Bot.Messages.Last().Text);
     }
 
@@ -404,9 +404,9 @@ public sealed class ChatMarketingPipelineTests : IClassFixture<PostgresRlsFixtur
     {
         var e = await NewAsync(marketing: false);
         await SayCommandAsync(e, "/marketing");
-        Assert.Equal(ChatTemplates.TextOnly, e.H.Bot.Messages.Last().Text);
+        Assert.Equal(ChatTemplates.TextOnly("uk"), e.H.Bot.Messages.Last().Text);
         await e.H.PressAsync(e.S, "i:mkt", "1");
-        Assert.Equal(ChatTemplates.ActionStale, e.H.Bot.Messages.Last().Text);
+        Assert.Equal(ChatTemplates.ActionStale("uk"), e.H.Bot.Messages.Last().Text);
         // «акції» і код-подібний текст - звичайні повідомлення для моделі; TASK-790 (L10): код за шаблоном маскується в тілі й за вимкненого маркетингу
         e.H.Ai.Enqueue(ChatHarness.Text("Вітаю."), ChatHarness.Text("Не розумію."));
         await e.H.SayAsync(e.S, "акції");
@@ -421,7 +421,7 @@ public sealed class ChatMarketingPipelineTests : IClassFixture<PostgresRlsFixtur
         // перша пропозиція згоди не показується; «Стоп» відповідає старим текстом, але відписку в таблиці згод фіксує
         await SetConsentRowAsync(e, "full");
         await e.H.SayAsync(e.S, "Стоп");
-        Assert.Equal(ChatTemplates.Stop, e.H.Bot.Messages.Last().Text);
+        Assert.Equal(ChatTemplates.Stop("uk"), e.H.Bot.Messages.Last().Text);
         Assert.Equal("none", (await ConsentAsync(e))!.Level);
         Assert.Equal("stop", (await ConsentAsync(e))!.Source);
     }
@@ -432,7 +432,7 @@ public sealed class ChatMarketingPipelineTests : IClassFixture<PostgresRlsFixtur
         var e = await NewAsync(marketing: false);
         await SetConsentRowAsync(e, "full");
         await e.H.PressAsync(e.S, "i:mkoff", "1");
-        Assert.Equal(ChatTemplates.MarketingOff, e.H.Bot.Messages.Last().Text);
+        Assert.Equal(ChatTemplates.MarketingOff("uk"), e.H.Bot.Messages.Last().Text);
         var row = await ConsentAsync(e);
         Assert.Equal(("none", "chat"), (row!.Level, row.Source));
         var ev = Assert.Single(await EventsAsync(e));
@@ -448,7 +448,7 @@ public sealed class ChatMarketingPipelineTests : IClassFixture<PostgresRlsFixtur
         var e = await NewAsync();
         await SetConsentRowAsync(e, "selective");
         await e.H.SayAsync(e.S, "Без акцій");
-        Assert.Equal(ChatTemplates.MarketingOff, e.H.Bot.Messages.Last().Text);
+        Assert.Equal(ChatTemplates.MarketingOff("uk"), e.H.Bot.Messages.Last().Text);
         var ev = Assert.Single(await EventsAsync(e));
         Assert.Equal(("selective", "none", "text", (Guid?)null), (ev.LevelFrom, ev.LevelTo, ev.Via, ev.CampaignId));
 
@@ -467,7 +467,7 @@ public sealed class ChatMarketingPipelineTests : IClassFixture<PostgresRlsFixtur
         await e.H.ShowSummaryAsync(e.S, start: start);
         var summary = e.H.Bot.Messages.Last(m => m.Markup is not null);
         await e.H.PressAsync(e.S, Data(summary, "Так, записатися"), Ref(summary));
-        return e.H.Bot.Messages.Last(m => m.Text.StartsWith(ChatTemplates.ConfirmedHeader));
+        return e.H.Bot.Messages.Last(m => m.Text.StartsWith(ChatTemplates.ConfirmedHeader("uk")));
     }
 
     [SkippableFact]
@@ -475,12 +475,12 @@ public sealed class ChatMarketingPipelineTests : IClassFixture<PostgresRlsFixtur
     {
         var e = await NewAsync(withClient: false);
         var confirmed = await BookAsync(e);
-        Assert.DoesNotContain(e.H.Bot.Messages, m => m.Text == ChatTemplates.MarketingOffer); // вибір нагадування ще не зроблено
+        Assert.DoesNotContain(e.H.Bot.Messages, m => m.Text == ChatTemplates.MarketingOffer("uk")); // вибір нагадування ще не зроблено
         e.ClientId = (await ConvAsync(e)).ClientId!.Value;
 
         await PressAsync(e, e.H.Bot.Messages.Last(m => m.Markup is not null && Kb(m).Any(b => b.Text.Contains("За 1 год"))), "За 1 год");
         var offer = e.H.Bot.Messages.Last();
-        Assert.Equal(ChatTemplates.MarketingOffer, offer.Text);
+        Assert.Equal(ChatTemplates.MarketingOffer("uk"), offer.Text);
         Assert.Equal(["📰 Повна інформація", "🏷 Лише акції на мої послуги", "🔕 Не надсилати"], Kb(offer).Select(b => b.Text).ToArray());
         Assert.Contains(e.H.Bot.Messages, m => m.Text.StartsWith("Готово: нагадаємо"));
         await using (var ctx = _db.CreateContext(e.Tenant))
@@ -488,13 +488,13 @@ public sealed class ChatMarketingPipelineTests : IClassFixture<PostgresRlsFixtur
             Assert.NotNull((await ctx.Clients.AsNoTracking().SingleAsync(c => c.Id == e.ClientId)).MarketingOfferedAt);
             var opts = KeyboardJson.TryParse((await ctx.ChatKeyboards.AsNoTracking().Where(k => k.Kind == KeyboardKinds.MarketingConsent).SingleAsync()).Options)!;
             Assert.All(opts, o => Assert.Equal("mc-v1", o.TextVersion));
-            Assert.EndsWith(":m", (await ctx.Messages.AsNoTracking().Where(m => m.Body == ChatTemplates.MarketingOffer).SingleAsync()).IdempotencyKey!);
+            Assert.EndsWith(":m", (await ctx.Messages.AsNoTracking().Where(m => m.Body == ChatTemplates.MarketingOffer("uk")).SingleAsync()).IdempotencyKey!);
         }
         Assert.Contains(await e.H.ActionsAsync(e.S), a => a.ToolName == ChatJournal.MarketingOffer);
 
         // другий запис: вподобання вже є, але пропозиція не частіше за OfferCooldownDays
         await BookAsync(e, e.S.Start.AddHours(3));
-        Assert.Single(e.H.Bot.Messages, m => m.Text == ChatTemplates.MarketingOffer);
+        Assert.Single(e.H.Bot.Messages, m => m.Text == ChatTemplates.MarketingOffer("uk"));
     }
 
     [SkippableFact]
@@ -503,8 +503,8 @@ public sealed class ChatMarketingPipelineTests : IClassFixture<PostgresRlsFixtur
         var e = await NewAsync(preference: true);
         await BookAsync(e);
         var all = e.H.Bot.Messages.ToList();
-        var confirmedAt = all.FindIndex(m => m.Text.StartsWith(ChatTemplates.ConfirmedHeader));
-        Assert.Equal(ChatTemplates.MarketingOffer, all[confirmedAt + 1].Text); // окремим повідомленням слідом за T-confirmed
+        var confirmedAt = all.FindIndex(m => m.Text.StartsWith(ChatTemplates.ConfirmedHeader("uk")));
+        Assert.Equal(ChatTemplates.MarketingOffer("uk"), all[confirmedAt + 1].Text); // окремим повідомленням слідом за T-confirmed
     }
 
     [SkippableFact]
@@ -512,18 +512,18 @@ public sealed class ChatMarketingPipelineTests : IClassFixture<PostgresRlsFixtur
     {
         var off = await NewAsync(marketing: false, preference: true);
         await BookAsync(off);
-        Assert.DoesNotContain(off.H.Bot.Messages, m => m.Text == ChatTemplates.MarketingOffer);
+        Assert.DoesNotContain(off.H.Bot.Messages, m => m.Text == ChatTemplates.MarketingOffer("uk"));
 
         var has = await NewAsync(preference: true);
         await SetConsentRowAsync(has, "none");
         await BookAsync(has);
-        Assert.DoesNotContain(has.H.Bot.Messages, m => m.Text == ChatTemplates.MarketingOffer);
+        Assert.DoesNotContain(has.H.Bot.Messages, m => m.Text == ChatTemplates.MarketingOffer("uk"));
 
         var noButtons = await NewAsync(preference: true, buttons: false);
         await noButtons.H.ShowSummaryAsync(noButtons.S);
         await noButtons.H.SayAsync(noButtons.S, "Так");
-        Assert.Contains(noButtons.H.Bot.Messages, m => m.Text.StartsWith(ChatTemplates.ConfirmedHeader));
-        Assert.DoesNotContain(noButtons.H.Bot.Messages, m => m.Text == ChatTemplates.MarketingOffer); // згода - лише кнопкою
+        Assert.Contains(noButtons.H.Bot.Messages, m => m.Text.StartsWith(ChatTemplates.ConfirmedHeader("uk")));
+        Assert.DoesNotContain(noButtons.H.Bot.Messages, m => m.Text == ChatTemplates.MarketingOffer("uk")); // згода - лише кнопкою
     }
 
     // ======================================================================== «Стоп»
@@ -537,7 +537,7 @@ public sealed class ChatMarketingPipelineTests : IClassFixture<PostgresRlsFixtur
         Assert.Equal("full", (await ConsentAsync(e))!.Level);
 
         await e.H.SayAsync(e.S, "Стоп");
-        Assert.Equal(ChatTemplates.StopMarketing, e.H.Bot.Messages.Last().Text);
+        Assert.Equal(ChatTemplates.StopMarketing("uk"), e.H.Bot.Messages.Last().Text);
         var row = await ConsentAsync(e);
         Assert.Equal(("none", "stop"), (row!.Level, row.Source));
         var events = await EventsAsync(e);
@@ -575,7 +575,7 @@ public sealed class ChatMarketingPipelineTests : IClassFixture<PostgresRlsFixtur
         // модель готує запис, КОД додає купон: підсумок з ціною купона
         await e.H.ShowSummaryAsync(e.S);
         var summary = e.H.Bot.Messages.Last(m => m.Markup is not null);
-        Assert.Contains("Ціна: 350 грн (замість 500 грн, купон «Осінній купон»)", summary.Text);
+        Assert.Contains("Ціна: 350 ₴ (замість 500 ₴, купон «Осінній купон»)", summary.Text);
         var proposal = Assert.Single(await e.H.ProposalsAsync(e.S));
         Assert.Equal(o.Coupon, proposal.CouponId);
         await e.H.PressAsync(e.S, Data(summary, "Так, записатися"), Ref(summary));
@@ -589,7 +589,7 @@ public sealed class ChatMarketingPipelineTests : IClassFixture<PostgresRlsFixtur
         var after = await ConvAsync(e);
         Assert.Null(after.OfferCouponId);
         Assert.Null(after.OfferUntil);
-        Assert.Contains(e.H.Bot.Messages, m => m.Text.StartsWith(ChatTemplates.ConfirmedHeader));
+        Assert.Contains(e.H.Bot.Messages, m => m.Text.StartsWith(ChatTemplates.ConfirmedHeader("uk")));
     }
 
     [SkippableFact]
@@ -600,7 +600,7 @@ public sealed class ChatMarketingPipelineTests : IClassFixture<PostgresRlsFixtur
         await PressCoAsync(e, o);
         await e.H.ShowSummaryAsync(e.S);
         var summary = e.H.Bot.Messages.Last(m => m.Markup is not null);
-        Assert.Contains("Ціна: 300 грн (замість 500 грн, акція «Будні»)", summary.Text);
+        Assert.Contains("Ціна: 300 ₴ (замість 500 ₴, акція «Будні»)", summary.Text);
         Assert.Contains("Купон не застосовано: діє вигідніша акція.", summary.Text);
         await e.H.PressAsync(e.S, Data(summary, "Так, записатися"), Ref(summary));
         var appt = Assert.Single(await e.H.AppointmentsAsync(e.S));
@@ -630,7 +630,7 @@ public sealed class ChatMarketingPipelineTests : IClassFixture<PostgresRlsFixtur
         await using (var ctx = _db.CreateContext(e.Tenant))
             await ctx.ChatKeyboards.Where(k => k.Id == o.Keyboard.Id).ExecuteUpdateAsync(u => u.SetProperty(k => k.ExpiresAt, DateTimeOffset.UtcNow.AddMinutes(-1)));
         await PressCoAsync(e, o);
-        Assert.Equal(ChatTemplates.ActionStale, e.H.Bot.Messages.Last().Text);
+        Assert.Equal(ChatTemplates.ActionStale("uk"), e.H.Bot.Messages.Last().Text);
         Assert.Null((await ConvAsync(e)).OfferCouponId);
 
         // купон уже використаний: T-coupon-unavailable + [Записатися]
@@ -640,7 +640,7 @@ public sealed class ChatMarketingPipelineTests : IClassFixture<PostgresRlsFixtur
             await ctx.Coupons.Where(c => c.Id == o2.Coupon).ExecuteUpdateAsync(u => u.SetProperty(c => c.UsesCount, 1));
         await PressCoAsync(e2, o2);
         var last = e2.H.Bot.Messages.Last();
-        Assert.Equal(ChatTemplates.CouponUnavailable, last.Text);
+        Assert.Equal(ChatTemplates.CouponUnavailable("uk"), last.Text);
         Assert.Equal(["📅 Записатися"], Kb(last).Select(b => b.Text).ToArray());
         Assert.Null((await ConvAsync(e2)).OfferCouponId);
         Assert.Null((await RecipientAsync(e2, o2)).ClickedAt);
@@ -658,13 +658,13 @@ public sealed class ChatMarketingPipelineTests : IClassFixture<PostgresRlsFixtur
         await using (var ctx = _db.CreateContext(e.Tenant))
             await ctx.Coupons.Where(c => c.Id == o.Coupon).ExecuteUpdateAsync(u => u.SetProperty(c => c.Status, "revoked"));
         await e.H.PressAsync(e.S, Data(summary, "Так, записатися"), Ref(summary));
-        Assert.Equal(ChatTemplates.CouponUnavailable, e.H.Bot.Messages.Last().Text);
+        Assert.Equal(ChatTemplates.CouponUnavailable("uk"), e.H.Bot.Messages.Last().Text);
         Assert.Empty(await e.H.AppointmentsAsync(e.S));
         Assert.Null((await ConvAsync(e)).OfferCouponId);
         Assert.Equal("failed", (await e.H.ProposalsAsync(e.S)).Single().Status);
 
         await e.H.ShowSummaryAsync(e.S);
-        Assert.Contains("Ціна: 500 грн", e.H.Bot.Messages.Last(m => m.Markup is not null).Text);
+        Assert.Contains("Ціна: 500 ₴", e.H.Bot.Messages.Last(m => m.Markup is not null).Text);
     }
 
     // ======================================================================== код текстом
@@ -682,7 +682,7 @@ public sealed class ChatMarketingPipelineTests : IClassFixture<PostgresRlsFixtur
 
         // і запис за цим кодом - зі знижкою; код не світиться ніде
         await e.H.ShowSummaryAsync(e.S);
-        Assert.Contains("(замість 500 грн, купон «Осінній купон»)", e.H.Bot.Messages.Last(m => m.Markup is not null).Text);
+        Assert.Contains("(замість 500 ₴, купон «Осінній купон»)", e.H.Bot.Messages.Last(m => m.Markup is not null).Text);
         ScanForCode(e);
     }
 
@@ -721,10 +721,10 @@ public sealed class ChatMarketingPipelineTests : IClassFixture<PostgresRlsFixtur
         for (var i = 0; i < 5; i++)
         {
             await e.H.SayAsync(e.S, $"код ZZZZ{i}-ZZZZZ");
-            Assert.Equal(ChatTemplates.CouponInvalid, e.H.Bot.Messages.Last().Text);
+            Assert.Equal(ChatTemplates.CouponInvalid("uk"), e.H.Bot.Messages.Last().Text);
         }
         await e.H.SayAsync(e.S, "код ZZZZ9-ZZZZZ");
-        Assert.Equal(ChatTemplates.CouponLocked, e.H.Bot.Messages.Last().Text);
+        Assert.Equal(ChatTemplates.CouponLocked("uk"), e.H.Bot.Messages.Last().Text);
         var count = e.H.Bot.Messages.Count;
         await e.H.SayAsync(e.S, Code); // навіть правильний код не розбирається; повторної відповіді «locked» немає
         Assert.Equal(count, e.H.Bot.Messages.Count);
@@ -752,7 +752,7 @@ public sealed class ChatMarketingPipelineTests : IClassFixture<PostgresRlsFixtur
             await ctx.Coupons.ExecuteUpdateAsync(u => u.SetProperty(c => c.ClientId, (Guid?)other.Id));
         }
         await foreign.H.SayAsync(foreign.S, Code);
-        Assert.Equal(ChatTemplates.CouponInvalid, foreign.H.Bot.Messages.Last().Text);
+        Assert.Equal(ChatTemplates.CouponInvalid("uk"), foreign.H.Bot.Messages.Last().Text);
 
         var noClient = await NewAsync(withClient: false);
         await using (var ctx = _db.CreateContext(noClient.Tenant))
@@ -764,7 +764,7 @@ public sealed class ChatMarketingPipelineTests : IClassFixture<PostgresRlsFixtur
             await OfferAsync(noClient, clientId: other.Id, keyboard: false);
         }
         await noClient.H.SayAsync(noClient.S, Code);
-        Assert.Equal(ChatTemplates.CouponInvalid, noClient.H.Bot.Messages.Last().Text);
+        Assert.Equal(ChatTemplates.CouponInvalid("uk"), noClient.H.Bot.Messages.Last().Text);
     }
 
     [SkippableFact]
@@ -776,7 +776,7 @@ public sealed class ChatMarketingPipelineTests : IClassFixture<PostgresRlsFixtur
         await e.H.SayAsync(e.S, "hello");
         await e.H.SayAsync(e.S, "Хочу манікюр");
         Assert.Equal(3, e.H.Ai.Calls.Count);
-        Assert.DoesNotContain(e.H.Bot.Messages, m => m.Text == ChatTemplates.CouponInvalid);
+        Assert.DoesNotContain(e.H.Bot.Messages, m => m.Text == ChatTemplates.CouponInvalid("uk"));
     }
 
     [SkippableFact]
@@ -796,7 +796,7 @@ public sealed class ChatMarketingPipelineTests : IClassFixture<PostgresRlsFixtur
             await ctx.SaveChangesAsync();
         }
         await e.H.SayAsync(e.S, "sale2030");
-        Assert.StartsWith("Код прийнято: 100 грн на усі послуги", e.H.Bot.Messages.Last().Text);
+        Assert.StartsWith("Код прийнято: 100 ₴ на усі послуги", e.H.Bot.Messages.Last().Text);
 
         // два повідомлення підряд: код іде окремим ходом, решта - до моделі без коду
         var e2 = await NewAsync(opts: RoomyOpts());
@@ -831,10 +831,10 @@ public sealed class ChatMarketingPipelineTests : IClassFixture<PostgresRlsFixtur
         await SayCommandAsync(e, "/marketing");
         Assert.StartsWith("Зараз: розсилки вимкнено", e.H.Bot.Messages.Last().Text);
         await e.H.SayAsync(e.S, "не надсилати акції");
-        Assert.Equal(ChatTemplates.MarketingOff, e.H.Bot.Messages.Last().Text);
+        Assert.Equal(ChatTemplates.MarketingOff("uk"), e.H.Bot.Messages.Last().Text);
 
         await PressCoAsync(e, o);
-        Assert.Equal(ChatTemplates.ActionHandoff, e.H.Bot.Messages.Last().Text);
+        Assert.Equal(ChatTemplates.ActionHandoff("uk"), e.H.Bot.Messages.Last().Text);
         Assert.Null((await ConvAsync(e)).OfferCouponId);
         Assert.Null((await RecipientAsync(e, o)).ClickedAt);
         // код текстом у handoff не розбирається (текст тримається для менеджера)
@@ -854,7 +854,7 @@ public sealed class ChatMarketingPipelineTests : IClassFixture<PostgresRlsFixtur
         Assert.StartsWith("Готово: надсилатимемо лише акції", e.H.Bot.Messages.Last().Text);
         Assert.Equal("selective", (await ConsentAsync(e))!.Level);
         await e.H.PressAsync(e.S, "i:mkoff", "500");
-        Assert.Equal(ChatTemplates.MarketingOff, e.H.Bot.Messages.Last().Text);
+        Assert.Equal(ChatTemplates.MarketingOff("uk"), e.H.Bot.Messages.Last().Text);
 
         var before = e.H.Bot.Messages.Count;
         await PressCoAsync(e, o);
@@ -916,16 +916,16 @@ public sealed class ChatMarketingPipelineTests : IClassFixture<PostgresRlsFixtur
         await BookAsync(e);
         e.ClientId = (await ConvAsync(e)).ClientId!.Value;
         await PressAsync(e, e.H.Bot.Messages.Last(m => m.Markup is not null && Kb(m).Any(b => b.Text.Contains("За 1 год"))), "За 1 год");
-        Assert.Single(e.H.Bot.Messages, m => m.Text == ChatTemplates.MarketingOffer);
+        Assert.Single(e.H.Bot.Messages, m => m.Text == ChatTemplates.MarketingOffer("uk"));
         Assert.Null(await ConsentAsync(e)); // рядка згоди немає
 
         await SetOfferedAtAsync(e, DateTimeOffset.UtcNow.AddDays(-30));
         await BookAsync(e, e.S.Start.AddHours(3));
-        Assert.Single(e.H.Bot.Messages, m => m.Text == ChatTemplates.MarketingOffer); // 30 днів < 90: нової пропозиції немає
+        Assert.Single(e.H.Bot.Messages, m => m.Text == ChatTemplates.MarketingOffer("uk")); // 30 днів < 90: нової пропозиції немає
 
         await SetOfferedAtAsync(e, DateTimeOffset.UtcNow.AddDays(-91));
         await BookAsync(e, e.S.Start.AddHours(5));
-        Assert.Equal(2, e.H.Bot.Messages.Count(m => m.Text == ChatTemplates.MarketingOffer)); // 91 день: знову
+        Assert.Equal(2, e.H.Bot.Messages.Count(m => m.Text == ChatTemplates.MarketingOffer("uk"))); // 91 день: знову
     }
 
     /// <summary>

@@ -94,7 +94,7 @@ public sealed class MarketingButtonsUnitTests
     public void marketing_layouts_are_valid_and_carry_server_built_callback_data()
     {
         var created = new CreatedKeyboard(Guid.NewGuid(), Tok, DateTimeOffset.UtcNow.AddHours(1), []);
-        var consent = MarketingKeyboards.ConsentOptions("mc-v1");
+        var consent = MarketingKeyboards.ConsentOptions("uk", "mc-v1");
         var rows = MarketingKeyboards.ConsentRows(created, consent);
         Assert.Null(ChatKeyboardLayout.Validate(rows));
         Assert.Equal([$"mc:{Tok}:0", $"mc:{Tok}:1", $"mc:{Tok}:2"], rows.Select(r => r[0].Data).ToArray());
@@ -103,7 +103,7 @@ public sealed class MarketingButtonsUnitTests
 
         foreach (var withCoupon in new[] { true, false })
         {
-            var offer = MarketingKeyboards.OfferOptions(withCoupon);
+            var offer = MarketingKeyboards.OfferOptions("uk", withCoupon);
             var offerRows = MarketingKeyboards.OfferRows(created, offer);
             Assert.Null(ChatKeyboardLayout.Validate(offerRows));
             Assert.Equal([$"co:{Tok}", "i:mkoff"], offerRows.Select(r => r[0].Data).ToArray());
@@ -114,10 +114,10 @@ public sealed class MarketingButtonsUnitTests
     [Fact]
     public void text_fallback_for_channels_without_buttons_has_unsubscribe_and_code_only_when_given()
     {
-        var withCode = MarketingKeyboards.OfferFallback("ABCDE-FGHJK");
+        var withCode = MarketingKeyboards.OfferFallback("uk", "ABCDE-FGHJK");
         Assert.Contains("ABCDE-FGHJK", withCode);
         Assert.Contains("не надсилати акції", withCode);
-        var plain = MarketingKeyboards.OfferFallback(null);
+        var plain = MarketingKeyboards.OfferFallback("uk", null);
         Assert.Contains("«Записатися»", plain);
         Assert.DoesNotContain("код", plain);
     }
@@ -125,7 +125,7 @@ public sealed class MarketingButtonsUnitTests
     [Fact]
     public async Task setMyCommands_has_marketing_after_stop_for_default_and_uk_menu()
     {
-        Assert.Equal(["start", "book", "my", "cancel", "stop", "reminders", "settings", "marketing", "help"], TelegramAdapter.BotCommands.Select(c => c.Command).ToArray());
+        Assert.Equal(["start", "book", "my", "cancel", "stop", "reminders", "settings", "language", "marketing", "help"], TelegramAdapter.BotCommands.Select(c => c.Command).ToArray());
         var rec = new TgRecorder();
         await new TelegramAdapter(new HttpClient(rec), new ChCreds()).SyncCommandsAsync(default);
         var calls = rec.Of("setMyCommands");
@@ -134,8 +134,9 @@ public sealed class MarketingButtonsUnitTests
         {
             using var d = JsonDocument.Parse(c.Body);
             var cmds = d.RootElement.GetProperty("commands").EnumerateArray().ToList();
-            Assert.Equal("marketing", cmds[7].GetProperty("command").GetString());
-            Assert.Equal("Новини й акції", cmds[7].GetProperty("description").GetString());
+            var uk = d.RootElement.TryGetProperty("language_code", out _); // без language_code - англійська (типова), з uk - українська
+            Assert.Equal("marketing", cmds[8].GetProperty("command").GetString());
+            Assert.Equal(uk ? "Новини й акції" : "Offers and news", cmds[8].GetProperty("description").GetString());
             Assert.All(cmds, x => Assert.True(x.GetProperty("description").GetString()!.Length <= 256));
         }
     }
@@ -144,7 +145,7 @@ public sealed class MarketingButtonsUnitTests
     public async Task marketing_keyboards_are_sent_as_inline_markup_and_a_callback_with_the_new_verb_is_parsed()
     {
         var created = new CreatedKeyboard(Guid.NewGuid(), Tok, DateTimeOffset.UtcNow.AddHours(1), []);
-        var rows = MarketingKeyboards.OfferRows(created, MarketingKeyboards.OfferOptions(true));
+        var rows = MarketingKeyboards.OfferRows(created, MarketingKeyboards.OfferOptions("uk", true));
         var layout = ChatActionLayout.TryParse(ChatKeyboardLayout.ToActionsJson(rows));
         Assert.NotNull(layout);
         var rec = new TgRecorder();
@@ -265,14 +266,14 @@ public sealed class MarketingButtonsDbTests : IClassFixture<PostgresRlsFixture>
 
     private async Task<CreatedKeyboard> ConsentKbAsync(Env e, Guid? conv = null, string ext = "500", string version = "mc-v1")
     {
-        var (code, kb) = await CreateAsync(e, KeyboardKinds.MarketingConsent, MarketingKeyboards.ConsentOptions(version), conv: conv, ext: ext);
+        var (code, kb) = await CreateAsync(e, KeyboardKinds.MarketingConsent, MarketingKeyboards.ConsentOptions("uk", version), conv: conv, ext: ext);
         Assert.Null(code);
         return kb!;
     }
 
     private async Task<CreatedKeyboard> OfferKbAsync(Env e, Guid recipient, bool withCoupon = true, string ext = "500")
     {
-        var (code, kb) = await CreateAsync(e, KeyboardKinds.CampaignOffer, MarketingKeyboards.OfferOptions(withCoupon), recipient, ext: ext);
+        var (code, kb) = await CreateAsync(e, KeyboardKinds.CampaignOffer, MarketingKeyboards.OfferOptions("uk", withCoupon), recipient, ext: ext);
         Assert.Null(code);
         return kb!;
     }
@@ -330,7 +331,7 @@ public sealed class MarketingButtonsDbTests : IClassFixture<PostgresRlsFixture>
     {
         var e = await NewAsync();
         var rec = await RecipientAsync(e);
-        var ok = MarketingKeyboards.ConsentOptions("mc-v1");
+        var ok = MarketingKeyboards.ConsentOptions("uk", "mc-v1");
         Assert.Equal("keyboard_invalid", (await CreateAsync(e, KeyboardKinds.MarketingConsent, ok.Take(2).ToList())).Code);
         Assert.Equal("keyboard_invalid", (await CreateAsync(e, KeyboardKinds.MarketingConsent, [ok[0], ok[0], ok[2]])).Code);          // два full
         Assert.Equal("keyboard_invalid", (await CreateAsync(e, KeyboardKinds.MarketingConsent, [ok[0], ok[1], ok[2] with { Level = "all" }])).Code);
@@ -339,7 +340,7 @@ public sealed class MarketingButtonsDbTests : IClassFixture<PostgresRlsFixture>
         Assert.Equal("keyboard_invalid", (await CreateAsync(e, KeyboardKinds.MarketingConsent, [ok[0], ok[1] with { TextVersion = "mc-v2" }, ok[2]])).Code);
         Assert.Equal("keyboard_invalid", (await CreateAsync(e, KeyboardKinds.BookingConfirm, ok)).Code);                              // mc не в чужому виді
         Assert.Equal("keyboard_invalid", (await CreateAsync(e, KeyboardKinds.MarketingConsent, ok, recipient: rec)).Code);             // recipient лише в campaign_offer
-        Assert.Equal("keyboard_invalid", (await CreateAsync(e, KeyboardKinds.CampaignOffer, MarketingKeyboards.OfferOptions(true))).Code); // без recipient
+        Assert.Equal("keyboard_invalid", (await CreateAsync(e, KeyboardKinds.CampaignOffer, MarketingKeyboards.OfferOptions("uk", true))).Code); // без recipient
         Assert.Equal("keyboard_invalid", (await CreateAsync(e, KeyboardKinds.CampaignOffer, [new("i:mkoff", "Не надсилати")], rec)).Code); // без co
         Assert.Equal("keyboard_invalid", (await CreateAsync(e, KeyboardKinds.CampaignOffer, [new("co", "A"), new("co", "B")], rec)).Code);
         Assert.Equal("keyboard_invalid", (await CreateAsync(e, KeyboardKinds.CampaignOffer, [new("co", "A", Level: "full")], rec)).Code);   // level лише в mc
@@ -351,11 +352,11 @@ public sealed class MarketingButtonsDbTests : IClassFixture<PostgresRlsFixture>
         var e = await NewAsync();
         var other = await NewAsyncSameTenant(e, "200", "Інна");
         var foreignConvRecipient = await RecipientAsync(e, conv: other.Conv, client: other.ClientId);
-        Assert.Equal("recipient_not_found", (await CreateAsync(e, KeyboardKinds.CampaignOffer, MarketingKeyboards.OfferOptions(true), foreignConvRecipient)).Code);
-        Assert.Equal("recipient_not_found", (await CreateAsync(e, KeyboardKinds.CampaignOffer, MarketingKeyboards.OfferOptions(true), Guid.NewGuid())).Code);
+        Assert.Equal("recipient_not_found", (await CreateAsync(e, KeyboardKinds.CampaignOffer, MarketingKeyboards.OfferOptions("uk", true), foreignConvRecipient)).Code);
+        Assert.Equal("recipient_not_found", (await CreateAsync(e, KeyboardKinds.CampaignOffer, MarketingKeyboards.OfferOptions("uk", true), Guid.NewGuid())).Code);
         // розмова збігається, а клієнт - ні
         var wrongClient = await RecipientAsync(e, conv: e.Conv, client: other.ClientId);
-        Assert.Equal("recipient_not_found", (await CreateAsync(e, KeyboardKinds.CampaignOffer, MarketingKeyboards.OfferOptions(true), wrongClient)).Code);
+        Assert.Equal("recipient_not_found", (await CreateAsync(e, KeyboardKinds.CampaignOffer, MarketingKeyboards.OfferOptions("uk", true), wrongClient)).Code);
         var good = await RecipientAsync(e);
         var kb = await OfferKbAsync(e, good);
         var row = await LoadAsync(e, kb.Id);
@@ -447,7 +448,7 @@ public sealed class MarketingButtonsDbTests : IClassFixture<PostgresRlsFixture>
     public async Task mc_expires_after_ttl_and_old_keyboards_are_marked_expired()
     {
         var e = await NewAsync();
-        var (code, kb) = await CreateAsync(e, KeyboardKinds.MarketingConsent, MarketingKeyboards.ConsentOptions("mc-v1"), exp: DateTimeOffset.UtcNow.AddMinutes(5));
+        var (code, kb) = await CreateAsync(e, KeyboardKinds.MarketingConsent, MarketingKeyboards.ConsentOptions("uk", "mc-v1"), exp: DateTimeOffset.UtcNow.AddMinutes(5));
         Assert.Null(code);
         Assert.True((await ResolveAsync(e, kb!.Data("mc", 0))).IsValid);
         e.H.Clock.Advance(TimeSpan.FromMinutes(6));

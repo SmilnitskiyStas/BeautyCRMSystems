@@ -32,12 +32,12 @@ public sealed record PhoneParseResult(PhoneParseKind Kind, string? E164 = null)
 public static partial class ChatPhoneParser
 {
     private static readonly HashSet<string> DeclineWords = new(StringComparer.Ordinal)
-        { "не треба", "ні", "не хочу", "не потрібно", "відміна" };
+        { "не треба", "ні", "не хочу", "не потрібно", "відміна", "no need", "no", "no thanks", "dont want", "cancel" };
 
     private static readonly HashSet<string> ChangeWords = new(StringComparer.Ordinal)
-        { "змінити номер", "змінити спосіб", "мій номер" };
+        { "змінити номер", "змінити спосіб", "мій номер", "change number", "change method", "my number" };
 
-    [GeneratedRegex(@"^(?:мій\s+номер|номер|телефон|тел\.?|ось)\s*:?\s*", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^(?:мій\s+номер|номер|телефон|тел\.?|ось|my\s+number|number|phone|tel\.?|here)\s*:?\s*", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex PrefixRx();
 
     [GeneratedRegex(@"\p{Nd}+", RegexOptions.CultureInvariant)]

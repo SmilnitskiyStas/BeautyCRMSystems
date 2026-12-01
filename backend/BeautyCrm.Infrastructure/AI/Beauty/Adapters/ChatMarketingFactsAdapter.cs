@@ -23,10 +23,10 @@ public sealed class ChatMarketingFactsAdapter(
         if (buttons.MarketingEnabled) lines.Add("- Розсилки акцій — лише за згодою клієнта; керувати — /marketing.");
         if (conversationId is not { } cid || await offers.GetActiveAsync(cid, ct) is not { CouponId: { } couponId } offer) return lines;
 
-        var clientId = await db.Conversations.AsNoTracking().Where(c => c.Id == cid).Select(c => c.ClientId).FirstOrDefaultAsync(ct);
-        var resolved = await coupons.ResolveAsync(new CouponUse(CouponScope.Chat, CouponId: couponId, CampaignId: offer.CampaignId), clientId, clock.GetUtcNow(), ct);
+        var conv = await db.Conversations.AsNoTracking().Where(c => c.Id == cid).Select(c => new { c.ClientId, c.Language }).FirstOrDefaultAsync(ct);
+        var resolved = await coupons.ResolveAsync(new CouponUse(CouponScope.Chat, CouponId: couponId, CampaignId: offer.CampaignId), conv?.ClientId, clock.GetUtcNow(), ct);
         if (!resolved.IsOk) return lines;
-        var view = await offers.DescribeAsync(resolved.Value!, locationId, ct);
+        var view = await offers.DescribeAsync(conv?.Language, resolved.Value!, locationId, ct);
         lines.Add($"- У клієнта активна знижка за купоном: {view.Discount} на {view.Services} до {view.Until}; ціну з купоном рахує система в підсумку.");
         return lines;
     }

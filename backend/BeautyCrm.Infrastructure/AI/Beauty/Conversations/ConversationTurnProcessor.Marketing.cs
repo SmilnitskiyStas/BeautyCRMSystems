@@ -24,13 +24,13 @@ public sealed partial class ConversationTurnProcessor
     private bool MarketingOn => ButtonsOpts.MarketingEnabled && _marketingModule;
 
     /// <summary>Текст /help: з рядком про /marketing лише коли маркетинг увімкнено.</summary>
-    private string HelpText => MarketingOn ? ChatTemplates.HelpWithMarketing : ChatTemplates.Help;
+    private string HelpText(string lang) => MarketingOn ? ChatTemplates.HelpWithMarketing(lang) : ChatTemplates.Help(lang);
 
     /// <summary>TASK-790 (L4): модуль <c>beauty_marketing</c> tenant-а (читається на початку <c>RunAsync</c>); без модуля маркетингові функції чату вимкнені.</summary>
     private bool _marketingModule;
 
     /// <summary>T-stop за §22.7 (Зміна TASK-782): з маркетингом «Стоп» вимикає й акції.</summary>
-    private string StopText => MarketingOn ? ChatTemplates.StopMarketing : ChatTemplates.Stop;
+    private string StopText(string lang) => MarketingOn ? ChatTemplates.StopMarketing(lang) : ChatTemplates.Stop(lang);
 
     private AiActionRecord MarketingJournal(Turn t, string tool, object payload) =>
         new(Guid.NewGuid(), t.Conv.TenantId, tool, $"conversation:{t.Conv.Id}", t.Now, AiActionStatus.Done, false, t.Mode,
@@ -47,12 +47,12 @@ public sealed partial class ConversationTurnProcessor
     /// <summary>T-marketing-menu (поточний рівень) + клавіатура <c>marketing_consent</c>; клієнта немає - T-marketing-no-client.</summary>
     private async Task<Reply> MarketingMenuReplyAsync(Turn t, CancellationToken ct)
     {
-        if (t.Conv.ClientId is not { } clientId) return new Reply(ChatTemplates.MarketingNoClient, MessageSenderType.System);
+        if (t.Conv.ClientId is not { } clientId) return new Reply(ChatTemplates.MarketingNoClient(t.Lang), MessageSenderType.System);
         var buttons = ButtonsAvailable(t.Conv);
         var level = await db.MarketingConsents.AsNoTracking()
             .Where(m => m.ClientId == clientId && m.Channel == MarketingConsentChannels.Telegram).Select(m => m.Level).FirstOrDefaultAsync(ct);
-        return new Reply(ChatTemplates.MarketingMenu(level ?? MarketingConsentLevels.None, level is not null, buttons), MessageSenderType.System,
-            Keyboard: buttons ? KeyboardBuilder.MarketingConsent(opts.MarketingConsentTextVersion) : null);
+        return new Reply(ChatTemplates.MarketingMenu(t.Lang, level ?? MarketingConsentLevels.None, level is not null, buttons), MessageSenderType.System,
+            Keyboard: buttons ? KeyboardBuilder.MarketingConsent(t.Lang, opts.MarketingConsentTextVersion) : null);
     }
 
     /// <summary>Крок 4c: текстові аліаси меню («акції», «розсилки», «новини й акції» - лише за Marketing:Enabled) і відписка («не надсилати акції», «без акцій» - завжди).</summary>
@@ -97,7 +97,7 @@ public sealed partial class ConversationTurnProcessor
         if (!limiter.IsTemplateLimited(t.Conv.Id, opts.MaxTemplateRepliesPerConversationPerMinute))
         {
             limiter.RecordTemplate(t.Conv.Id);
-            reply = new Reply(ChatTemplates.MarketingOff, MessageSenderType.System);
+            reply = new Reply(ChatTemplates.MarketingOff(t.Lang), MessageSenderType.System);
         }
         await CommitManyAsync(t, new CommitSpec(reply is null ? [] : [reply]) { TxWork = c => ApplyMarketingOffAsync(t, MarketingConsentVias.Text, null, c) }, ct);
     }
@@ -126,12 +126,12 @@ public sealed partial class ConversationTurnProcessor
     {
         if (t.Conv.ClientId is not { } clientId)
         {
-            await CommitManyAsync(t, CbSpec(t, res, new Reply(ChatTemplates.MarketingNoClient, MessageSenderType.System)), ct);
+            await CommitManyAsync(t, CbSpec(t, res, new Reply(ChatTemplates.MarketingNoClient(t.Lang), MessageSenderType.System)), ct);
             return;
         }
         var level = r.ConsentLevel!;
         var version = r.ConsentTextVersion;
-        await CommitManyAsync(t, CbSpec(t, res, new Reply(ChatTemplates.MarketingSet(level), MessageSenderType.System)) with
+        await CommitManyAsync(t, CbSpec(t, res, new Reply(ChatTemplates.MarketingSet(t.Lang, level), MessageSenderType.System)) with
         {
             TxWork = c => SetChatConsentAsync(t, clientId, level, version, MarketingConsentVias.Button, null, c),
         }, ct);
@@ -151,7 +151,7 @@ public sealed partial class ConversationTurnProcessor
         if (client.MarketingOfferedAt is { } at && at > t.Now.AddDays(-opts.MarketingOfferCooldownDays)) return null;
         if (await db.MarketingConsents.AsNoTracking().AnyAsync(m => m.ClientId == cid && m.Channel == MarketingConsentChannels.Telegram, ct)) return null;
         var version = opts.MarketingConsentTextVersion;
-        return (new Reply(ChatTemplates.MarketingOffer, MessageSenderType.System, Keyboard: KeyboardBuilder.MarketingConsent(version), KeySuffix: ":m"),
+        return (new Reply(ChatTemplates.MarketingOffer(t.Lang), MessageSenderType.System, Keyboard: KeyboardBuilder.MarketingConsent(t.Lang, version), KeySuffix: ":m"),
             MarketingJournal(t, ChatJournal.MarketingOffer, new { textVersion = version }), cid);
     }
 
@@ -210,7 +210,7 @@ public sealed partial class ConversationTurnProcessor
             if (!resolved.IsOk)
             {
                 Reply? unavailable = t.AutoReplies && !limiter.IsTemplateLimited(conv.Id, opts.MaxTemplateRepliesPerConversationPerMinute)
-                    ? new Reply(ChatTemplates.CouponUnavailable, MessageSenderType.System, Keyboard: ButtonsAvailable(conv) ? KeyboardBuilder.BookOnly() : null) : null;
+                    ? new Reply(ChatTemplates.CouponUnavailable(t.Lang), MessageSenderType.System, Keyboard: ButtonsAvailable(conv) ? KeyboardBuilder.BookOnly(t.Lang) : null) : null;
                 if (unavailable is not null) limiter.RecordTemplate(conv.Id);
                 await CommitManyAsync(t, CbSpec(t, res, unavailable), ct);
                 return;
@@ -223,11 +223,11 @@ public sealed partial class ConversationTurnProcessor
         if (!same) await SupersedeActiveProposalAsync(t, ct);
         var until = Offers.HoldUntil(t.Now, candidate?.Rule.EndsAt);
         string body;
-        if (candidate is null) body = ChatTemplates.BookStart;
+        if (candidate is null) body = ChatTemplates.BookStart(t.Lang);
         else
         {
-            var view = await Offers.DescribeAsync(candidate, conv.Channel?.LocationId, ct);
-            body = ChatTemplates.CampaignBookStart(view.Discount, view.Services, view.Until);
+            var view = await Offers.DescribeAsync(t.Lang, candidate, conv.Channel?.LocationId, ct);
+            body = ChatTemplates.CampaignBookStart(t.Lang, view.Discount, view.Services, view.Until);
         }
 
         Reply? reply = null;
@@ -321,8 +321,8 @@ public sealed partial class ConversationTurnProcessor
             var candidate = resolved.Value!;
             await SupersedeActiveProposalAsync(t, ct);
             var until = Offers.HoldUntil(t.Now, candidate.Rule.EndsAt);
-            var view = await Offers.DescribeAsync(candidate, conv.Channel?.LocationId, ct);
-            body = ChatTemplates.CouponApplied(view.Discount, view.Services, view.Until);
+            var view = await Offers.DescribeAsync(t.Lang, candidate, conv.Channel?.LocationId, ct);
+            body = ChatTemplates.CouponApplied(t.Lang, view.Discount, view.Services, view.Until);
             var campaignId = candidate.CampaignId;
             txWork = async c =>
             {
@@ -331,16 +331,16 @@ public sealed partial class ConversationTurnProcessor
             };
         }
         else if (resolved.Error!.Code == CouponService.Locked)
-            body = await RecentTemplateAsync(conv.Id, ChatTemplates.CouponLocked, TimeSpan.FromHours(1), t.Now, ct) ? null : ChatTemplates.CouponLocked;
+            body = await RecentTemplateAsync(conv.Id, ChatTemplates.CouponLocked(t.Lang), TimeSpan.FromHours(1), t.Now, ct) ? null : ChatTemplates.CouponLocked(t.Lang);
         else
-            body = ChatTemplates.CouponInvalid;
+            body = ChatTemplates.CouponInvalid(t.Lang);
 
         var replies = new List<Reply>();
         if (body is not null && t.AutoReplies)
             switch (await TemplateGateAsync(t, true, ct))
             {
                 case TemplateGate.Allow: replies.Add(new Reply(body, MessageSenderType.System)); break;
-                case TemplateGate.Notice: replies.Add(new Reply(ChatTemplates.RateLimited, MessageSenderType.System)); break;
+                case TemplateGate.Notice: replies.Add(new Reply(ChatTemplates.RateLimited(t.Lang), MessageSenderType.System)); break;
             }
         await CommitManyAsync(t, new CommitSpec(replies) { RedactInboundBody = ChatMarketingParser.CodeBodyRedacted, TxWork = txWork }, ct);
         return true;

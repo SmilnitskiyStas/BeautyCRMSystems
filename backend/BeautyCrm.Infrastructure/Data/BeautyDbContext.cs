@@ -504,7 +504,9 @@ public class BeautyDbContext : DbContext
                     "offer_until IS NOT NULL OR (offer_campaign_id IS NULL AND offer_coupon_id IS NULL)");
                 t.HasCheckConstraint("ck_beauty_conversations_offer_until_set",
                     "offer_until IS NULL OR offer_campaign_id IS NOT NULL OR offer_coupon_id IS NOT NULL");
+                t.HasCheckConstraint("ck_beauty_conversations_language", "language IS NULL OR language IN ('en', 'uk')");
             });
+            b.Property(x => x.Language).HasMaxLength(5);
             TenantFk(b, x => x.OfferCampaign, x => new { x.TenantId, x.OfferCampaignId }, DeleteBehavior.Restrict);
             TenantFk(b, x => x.OfferCoupon, x => new { x.TenantId, x.OfferCouponId }, DeleteBehavior.Restrict);
             b.HasIndex(x => new { x.TenantId, x.OfferCampaignId }).HasFilter("offer_campaign_id IS NOT NULL");

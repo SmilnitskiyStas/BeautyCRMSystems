@@ -43,19 +43,19 @@ public sealed class ChatSecurity759Tests : IClassFixture<PostgresRlsFixture>
         var h = H(templates: 3);
         var s = await h.SeedAsync();
         for (var i = 0; i < 3; i++) await h.SayAsync(s, "/my", kind: InboundKinds.Command);
-        Assert.Equal(3, h.Bot.Messages.Count(m => m.Text == ChatTemplates.MyEmpty));
+        Assert.Equal(3, h.Bot.Messages.Count(m => m.Text == ChatTemplates.MyEmpty("uk")));
 
         await h.SayAsync(s, "/my", kind: InboundKinds.Command);
         await h.SayAsync(s, "/my", kind: InboundKinds.Command);
         await h.SayAsync(s, "/cancel", kind: InboundKinds.Command);
-        Assert.Equal(1, h.Bot.Messages.Count(m => m.Text == ChatTemplates.RateLimited));
-        Assert.Equal(3, h.Bot.Messages.Count(m => m.Text == ChatTemplates.MyEmpty));
+        Assert.Equal(1, h.Bot.Messages.Count(m => m.Text == ChatTemplates.RateLimited("uk")));
+        Assert.Equal(3, h.Bot.Messages.Count(m => m.Text == ChatTemplates.MyEmpty("uk")));
         Assert.Equal(4, h.Bot.Messages.Count);
         Assert.Equal(2, await InboundCountAsync(h, s, "skipped"));
 
         h.Clock.Advance(TimeSpan.FromSeconds(61));
         await h.SayAsync(s, "/my", kind: InboundKinds.Command);
-        Assert.Equal(4, h.Bot.Messages.Count(m => m.Text == ChatTemplates.MyEmpty));
+        Assert.Equal(4, h.Bot.Messages.Count(m => m.Text == ChatTemplates.MyEmpty("uk")));
         Assert.Equal(0, h.Ai.Calls.Count);
     }
 
@@ -70,15 +70,15 @@ public sealed class ChatSecurity759Tests : IClassFixture<PostgresRlsFixture>
         await h.SayAsync(s, "/start", kind: InboundKinds.Command);
         await h.SayAsync(s, "/book", kind: InboundKinds.Command);
         await h.SayAsync(s, "/book", kind: InboundKinds.Command);
-        Assert.Equal(1, h.Bot.Messages.Count(m => m.Text == ChatTemplates.Help));
-        Assert.Equal(1, h.Bot.Messages.Count(m => m.Text == ChatTemplates.Greeting));
-        Assert.Equal(1, h.Bot.Messages.Count(m => m.Text == ChatTemplates.BookStart));
+        Assert.Equal(1, h.Bot.Messages.Count(m => m.Text == ChatTemplates.Help("uk")));
+        Assert.Equal(1, h.Bot.Messages.Count(m => m.Text == ChatTemplates.Greeting("uk")));
+        Assert.Equal(1, h.Bot.Messages.Count(m => m.Text == ChatTemplates.BookStart("uk")));
         Assert.Equal(6, await InboundCountAsync(h, s, "processed")); // 3 з відповіддю + 3 тихо
         Assert.Equal(0, await InboundCountAsync(h, s, "received"));
 
         h.Clock.Advance(TimeSpan.FromSeconds(31));
         await h.SayAsync(s, "/help", kind: InboundKinds.Command);
-        Assert.Equal(2, h.Bot.Messages.Count(m => m.Text == ChatTemplates.Help));
+        Assert.Equal(2, h.Bot.Messages.Count(m => m.Text == ChatTemplates.Help("uk")));
     }
 
     [SkippableFact]
@@ -89,7 +89,7 @@ public sealed class ChatSecurity759Tests : IClassFixture<PostgresRlsFixture>
         await h.SayAsync(s, "/my", kind: InboundKinds.Command); // бюджет вичерпано
         await h.SayAsync(s, "/my", kind: InboundKinds.Command); // T-rate-limited
         var before = h.Bot.Messages.Count;
-        Assert.Equal(1, h.Bot.Messages.Count(m => m.Text == ChatTemplates.RateLimited));
+        Assert.Equal(1, h.Bot.Messages.Count(m => m.Text == ChatTemplates.RateLimited("uk")));
 
         var conv = await h.SayAsync(s, "/stop", kind: InboundKinds.Command);
         Assert.Equal(before, h.Bot.Messages.Count); // без відповіді
@@ -121,13 +121,13 @@ public sealed class ChatSecurity759Tests : IClassFixture<PostgresRlsFixture>
         var s = await h.SeedAsync();
         await h.PressAsync(s, "i:help", "500");
         await h.PressAsync(s, "i:help", "500"); // та сама довідка: тихо, бюджет не витрачено
-        Assert.Equal(1, h.Bot.Messages.Count(m => m.Text == ChatTemplates.Help));
+        Assert.Equal(1, h.Bot.Messages.Count(m => m.Text == ChatTemplates.Help("uk")));
         await h.PressAsync(s, "i:my", "500");
         await h.PressAsync(s, "i:my", "500"); // ліміт 2 вичерпано
-        Assert.Equal(1, h.Bot.Messages.Count(m => m.Text == ChatTemplates.MyEmpty));
-        Assert.Equal(1, h.Bot.Messages.Count(m => m.Text == ChatTemplates.RateLimited));
+        Assert.Equal(1, h.Bot.Messages.Count(m => m.Text == ChatTemplates.MyEmpty("uk")));
+        Assert.Equal(1, h.Bot.Messages.Count(m => m.Text == ChatTemplates.RateLimited("uk")));
         await h.PressAsync(s, "i:my", "500");
-        Assert.Equal(1, h.Bot.Messages.Count(m => m.Text == ChatTemplates.RateLimited)); // далі тиша
+        Assert.Equal(1, h.Bot.Messages.Count(m => m.Text == ChatTemplates.RateLimited("uk"))); // далі тиша
         Assert.Equal(0, await InboundCountAsync(h, s, "received"));
     }
 
@@ -137,10 +137,10 @@ public sealed class ChatSecurity759Tests : IClassFixture<PostgresRlsFixture>
         var h = H(newConversations: 1);
         var s = await h.SeedAsync();
         await h.SayAsync(s, "/start", chat: "100", kind: InboundKinds.Command);
-        Assert.Equal(ChatTemplates.Greeting, h.Bot.Messages.Last().Text);
+        Assert.Equal(ChatTemplates.Greeting("uk"), h.Bot.Messages.Last().Text);
 
         await h.SayAsync(s, "/start", chat: "101", kind: InboundKinds.Command);
-        Assert.Equal(ChatTemplates.Busy, h.Bot.Messages.Last().Text);
+        Assert.Equal(ChatTemplates.Busy("uk"), h.Bot.Messages.Last().Text);
         var count = h.Bot.Messages.Count;
         await h.SayAsync(s, "/help", chat: "101", kind: InboundKinds.Command);
         await h.SayAsync(s, "/my", chat: "101", kind: InboundKinds.Command);
@@ -195,12 +195,12 @@ public sealed class ChatSecurity759Tests : IClassFixture<PostgresRlsFixture>
         await h.PressAsync(s, "by:" + token, summary.MessageId.ToString());
 
         Assert.Empty(await h.AppointmentsAsync(s)); // «Так, записатися» не створила запис
-        Assert.Equal(ChatTemplates.ActionStale, h.Bot.Messages.Last().Text); // дружня відповідь
+        Assert.Equal(ChatTemplates.ActionStale("uk"), h.Bot.Messages.Last().Text); // дружня відповідь
         Assert.Contains(h.Bot.Edits, e => e.MessageId == summary.MessageId.ToString() && e.Empty); // клавіатуру прибрано
 
         // «Стоп» лишається чинним
         await h.PressAsync(s, "i:stop", "500");
-        Assert.Equal(ChatTemplates.Stop, h.Bot.Messages.Last().Text);
+        Assert.Equal(ChatTemplates.Stop("uk"), h.Bot.Messages.Last().Text);
         Assert.NotNull((await h.ConversationAsync(s)).RemindersStopAt);
     }
 

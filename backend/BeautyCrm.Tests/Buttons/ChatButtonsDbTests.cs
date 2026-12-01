@@ -1090,7 +1090,7 @@ public sealed class ChatButtonsDbTests : IClassFixture<PostgresRlsFixture>
 
         var policy = ask.Act!.Policy!;
         Assert.Equal((expected.Percent, expected.Amount, expected.FeePercent), (policy.RefundPercent, policy.RefundAmount, policy.FeePercent));
-        Assert.StartsWith($"Повернемо {expected.Percent}% передоплати ({expected.Amount.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture)} грн)", policy.Text);
+        Assert.StartsWith($"Повернемо {expected.Percent}% передоплати ({expected.Amount.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture)} ₴)", policy.Text);
         Assert.True(expected.Amount > 0);
 
         var yes = await PressAsync(e, await ConfirmKbAsync(e, appt.Id), "cy");

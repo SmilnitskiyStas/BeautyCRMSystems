@@ -307,12 +307,17 @@ public static class ChatFallbackText
     private const int MaxVariants = 6;
     private static readonly string[] Weekdays = ["неділя", "понеділок", "вівторок", "середа", "четвер", "п'ятниця", "субота"];
 
-    public static string Build(ChatOfferedSlots? slots)
+    /// <summary>Прохання уточнити мовою чату (<see cref="NeedClarification"/> - її українська редакція).</summary>
+    public static string NeedClarificationFor(string? lang) => Conversations.ChatStrings.Get(lang, "fallback.need");
+
+    public static string Build(ChatOfferedSlots? slots, string? lang = "uk")
     {
-        if (slots is null || slots.Labels.Count == 0) return NeedClarification;
+        if (slots is null || slots.Labels.Count == 0) return NeedClarificationFor(lang);
         var labels = slots.Labels.Count <= MaxVariants ? slots.Labels : Spread(slots.Labels, MaxVariants);
-        var day = $"{Weekdays[(int)slots.Date.DayOfWeek]}, {slots.Date.ToString("dd.MM", CultureInfo.InvariantCulture)}";
-        return $"На {day} є вільний час: {string.Join(", ", labels)}. Який час вам підходить? Напишіть, будь ласка, і я підготую запис.";
+        var l = Conversations.ChatLanguages.Normalize(lang);
+        var d = slots.Date.ToDateTime(TimeOnly.MinValue);
+        var day = $"{Conversations.ChatFormat.Weekday(l, slots.Date.DayOfWeek)}, {Conversations.ChatFormat.ShortDate(l, d)}";
+        return Conversations.ChatStrings.Format(l, "fallback.slots", day, string.Join(", ", labels));
     }
 
     /// <summary>Рівномірна вибірка з відсортованого списку (перший і останній входять).</summary>

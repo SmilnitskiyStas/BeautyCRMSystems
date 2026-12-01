@@ -101,6 +101,9 @@ public sealed partial class ConversationTurnProcessor(
 
         /// <summary>suggest не надсилає клієнту нічого автоматично (§21.5 п. 3).</summary>
         public bool AutoReplies => Mode != AiMode.Suggest;
+
+        /// <summary>Мова відповідей коду в цьому чаті (<c>beauty_conversations.language</c>; NULL -> англійська).</summary>
+        public string Lang => ChatLanguages.Normalize(Conv.Language);
     }
 
     /// <param name="Keyboard">План клавіатури, яку КОД прикріплює до цього повідомлення (TASK-753); null - без кнопок.</param>
@@ -311,12 +314,12 @@ public sealed partial class ConversationTurnProcessor(
         if (limiter.IsTurnLimited(conv.Id, opts.MaxTurnsPerConversationPerMinute)
             || limiter.IsLimited(conv.Id, opts.MaxCallsPerConversationPerMinute))
         {
-            await ReplyRateLimitedAsync(t, TimeSpan.FromMinutes(1), ChatTemplates.RateLimited, ct);
+            await ReplyRateLimitedAsync(t, TimeSpan.FromMinutes(1), ChatTemplates.RateLimited(t.Lang), ct);
             return false;
         }
         if (await DailyLimitReachedAsync(conv.Id, now, ct))
         {
-            await ReplyRateLimitedAsync(t, TimeSpan.FromHours(1), ChatTemplates.RateLimited, ct);
+            await ReplyRateLimitedAsync(t, TimeSpan.FromHours(1), ChatTemplates.RateLimited(t.Lang), ct);
             return false;
         }
 
@@ -333,18 +336,18 @@ public sealed partial class ConversationTurnProcessor(
         // 7a. бюджет чату (M2): нові розмови каналу за годину, власний ключ без лімітів, частка місячного ліміту tenant
         if (await NewConversationOverLimitAsync(conv, now, ct))
         {
-            await ReplyRateLimitedAsync(t, TimeSpan.FromHours(1), ChatTemplates.Busy, ct);
+            await ReplyRateLimitedAsync(t, TimeSpan.FromHours(1), ChatTemplates.Busy(t.Lang), ct);
             return false;
         }
         var gate = await runtime.GetChatGateAsync(conv.TenantId, ct);
         if (gate.State == ChatAssistantGate.LimitsRequired)
         {
-            await HandoffAsync(t, "limits_required", ChatTemplates.AiUnavailable, ct);
+            await HandoffAsync(t, "limits_required", ChatTemplates.AiUnavailable(t.Lang), ct);
             return false;
         }
         if (gate.State == ChatAssistantGate.Ready && gate.RequestLimit is { } requestLimit && await ChatBudgetExhaustedAsync(requestLimit, now, ct))
         {
-            await HandoffAsync(t, "chat_budget", ChatTemplates.AiUnavailable, ct);
+            await HandoffAsync(t, "chat_budget", ChatTemplates.AiUnavailable(t.Lang), ct);
             return false;
         }
 
@@ -393,7 +396,7 @@ public sealed partial class ConversationTurnProcessor(
         if ((t.AutoReplies || viaCommand) && !limiter.IsTemplateLimited(t.Conv.Id, opts.MaxTemplateRepliesPerConversationPerMinute))
         {
             limiter.RecordTemplate(t.Conv.Id);
-            reply = new Reply(StopText, MessageSenderType.System);
+            reply = new Reply(StopText(t.Lang), MessageSenderType.System);
         }
         await CommitAsync(t, reply, null, null, ct, txWork: c => ReminderStop.StopAsync(t.Conv.Id, c, viaCommand ? "command" : "text"));
     }
@@ -407,6 +410,16 @@ public sealed partial class ConversationTurnProcessor(
         var conv = t.Conv;
         var single = texts[0];
 
+        if (ChatLanguageParser.Parse(single.Body) is { } chosenLang)
+        {
+            await HandleLanguageTextAsync(t, chosenLang, ct);
+            return true;
+        }
+        if (ChatLanguageParser.IsMenuText(single.Body))
+        {
+            await ShowLanguageMenuAsync(t, ct);
+            return true;
+        }
         if (ReminderCommands.IsShowMenu(single.Body)) return await ShowReminderMenuAsync(t, ct);
         if (conv.PendingPrompt != ReminderChoiceMenu.PromptKind) return false;
 
@@ -424,7 +437,7 @@ public sealed partial class ConversationTurnProcessor(
                 return false;
             case ReminderParseKind.Invalid:
                 if (await PassTemplateGateAsync(t, ct))
-                    await CommitAsync(t, new Reply(ChatTemplates.ReminderInvalid, MessageSenderType.System), null, null, ct);
+                    await CommitAsync(t, new Reply(ChatTemplates.ReminderInvalid(t.Lang), MessageSenderType.System), null, null, ct);
                 return true;
         }
 
@@ -438,13 +451,13 @@ public sealed partial class ConversationTurnProcessor(
                 return true;
             }
             if (await PassTemplateGateAsync(t, ct))
-                await CommitAsync(t, new Reply(ChatTemplates.ReminderCallUnavailable, MessageSenderType.System), null, null, ct);
+                await CommitAsync(t, new Reply(ChatTemplates.ReminderCallUnavailable(t.Lang), MessageSenderType.System), null, null, ct);
             return true;
         }
         try
         {
             // §26.9.2: після T-reminder-set (вибір зроблено) - пропозиція згоди окремим повідомленням
-            var setSpec = await WithMarketingOfferAsync(t, new CommitSpec([new Reply(ChatTemplates.ReminderSet(choice), MessageSenderType.System)])
+            var setSpec = await WithMarketingOfferAsync(t, new CommitSpec([new Reply(ChatTemplates.ReminderSet(t.Lang, choice), MessageSenderType.System)])
             {
                 TxWork = async c =>
                 {
@@ -475,15 +488,15 @@ public sealed partial class ConversationTurnProcessor(
             .Select(a => new { a.Id, a.StartsAt, ServiceName = a.Service!.Name, a.Location!.Timezone }).FirstOrDefaultAsync(ct);
         if (next is null)
         {
-            await CommitAsync(t, new Reply(ChatTemplates.ReminderNoAppointments, MessageSenderType.System), null, null, ct);
+            await CommitAsync(t, new Reply(ChatTemplates.ReminderNoAppointments(t.Lang), MessageSenderType.System), null, null, ct);
             return true;
         }
         var offer = await CallOfferAsync(conv.ClientId, ct);
         var options = ReminderChoiceMenu.Options(offer);
         var prompt = NewPrompt(next.Id, next.StartsAt, t.Now);
         var buttons = ButtonsAvailable(conv);
-        await CommitAsync(t, new Reply(ChatTemplates.ReminderOfferFor(next.ServiceName, next.StartsAt, next.Timezone, options, buttons, offer), MessageSenderType.System,
-                Keyboard: buttons ? KeyboardBuilder.ReminderChoice(next.Id, options, prompt.ExpiresAt, offer) : null),
+        await CommitAsync(t, new Reply(ChatTemplates.ReminderOfferFor(t.Lang, next.ServiceName, next.StartsAt, next.Timezone, options, buttons, offer), MessageSenderType.System,
+                Keyboard: buttons ? KeyboardBuilder.ReminderChoice(t.Lang, next.Id, options, prompt.ExpiresAt, offer) : null),
             null, null, ct, prompt: prompt);
         return true;
     }
@@ -506,17 +519,17 @@ public sealed partial class ConversationTurnProcessor(
         Turn t, AppointmentDto appt, bool reminderChoiceNeeded, CancellationToken ct)
     {
         var buttons = ButtonsAvailable(t.Conv);
-        var body = ChatTemplates.Confirmed(appt, promptOpts.CurrencyLabel, buttons);
+        var body = ChatTemplates.Confirmed(t.Lang, appt, promptOpts.CurrencyLabel, buttons);
         if (reminderChoiceNeeded)
         {
             var offer = await CallOfferAsync(appt.ClientId, ct);
             var options = ReminderChoiceMenu.Options(offer);
             var prompt = NewPrompt(appt.Id, appt.StartsAt, t.Now);
-            return (body + "\n\n" + ChatTemplates.ReminderOffer(options, buttons, offer), prompt,
-                buttons ? KeyboardBuilder.ReminderChoice(appt.Id, options, prompt.ExpiresAt, offer) : null);
+            return (body + "\n\n" + ChatTemplates.ReminderOffer(t.Lang, options, buttons, offer), prompt,
+                buttons ? KeyboardBuilder.ReminderChoice(t.Lang, appt.Id, options, prompt.ExpiresAt, offer) : null);
         }
-        var line = appt.Reminders is null ? body : body + "\n" + ChatTemplates.ReminderLine(appt.Reminders);
-        return (line, null, buttons && ButtonsOpts.CancelEnabled ? KeyboardBuilder.AppointmentActions(appt.Id) : null);
+        var line = appt.Reminders is null ? body : body + "\n" + ChatTemplates.ReminderLine(t.Lang, appt.Reminders);
+        return (line, null, buttons && ButtonsOpts.CancelEnabled ? KeyboardBuilder.AppointmentActions(t.Lang, appt.Id) : null);
     }
 
     // ---------------------------------------------------------------- крок 4
@@ -526,7 +539,7 @@ public sealed partial class ConversationTurnProcessor(
         // M3: команди й медіа нової розмови понад ліміт нових розмов каналу за годину - як і шлях LLM (один T-busy на годину, далі тиша).
         if (await NewConversationOverLimitAsync(t.Conv, t.Now, ct))
         {
-            await ReplyRateLimitedAsync(t, TimeSpan.FromHours(1), ChatTemplates.Busy, ct);
+            await ReplyRateLimitedAsync(t, TimeSpan.FromHours(1), ChatTemplates.Busy(t.Lang), ct);
             return;
         }
 
@@ -539,13 +552,13 @@ public sealed partial class ConversationTurnProcessor(
             return;
         }
         if (!t.AutoReplies) { await SetStatusAsync(t.Batch, Processed, ct); return; }
-        if (await RecentTemplateAsync(t.Conv.Id, ChatTemplates.TextOnly, opts.TextOnlyThrottle, t.Now, ct))
+        if (await RecentTemplateAsync(t.Conv.Id, ChatTemplates.TextOnly(t.Lang), opts.TextOnlyThrottle, t.Now, ct))
         {
             await SetStatusAsync(t.Batch, Processed, ct);
             return;
         }
         if (!await PassTemplateGateAsync(t, ct)) return;
-        await CommitAsync(t, new Reply(ChatTemplates.TextOnly, MessageSenderType.System), null, null, ct);
+        await CommitAsync(t, new Reply(ChatTemplates.TextOnly(t.Lang), MessageSenderType.System), null, null, ct);
     }
 
     // ---------------------------------------------------------------- M3: ліміт шаблонних відповідей (TASK-759)
@@ -564,7 +577,7 @@ public sealed partial class ConversationTurnProcessor(
             if (record) limiter.RecordTemplate(id);
             return TemplateGate.Allow;
         }
-        return !t.AutoReplies || await RecentTemplateAsync(id, ChatTemplates.RateLimited, TimeSpan.FromMinutes(1), t.Now, ct)
+        return !t.AutoReplies || await RecentTemplateAsync(id, ChatTemplates.RateLimited(t.Lang), TimeSpan.FromMinutes(1), t.Now, ct)
             ? TemplateGate.Silent : TemplateGate.Notice;
     }
 
@@ -576,7 +589,7 @@ public sealed partial class ConversationTurnProcessor(
             case TemplateGate.Allow:
                 return true;
             case TemplateGate.Notice:
-                await CommitAsync(t, new Reply(ChatTemplates.RateLimited, MessageSenderType.System), null, null, ct);
+                await CommitAsync(t, new Reply(ChatTemplates.RateLimited(t.Lang), MessageSenderType.System), null, null, ct);
                 return false;
             default:
                 await SetStatusAsync(t.Batch, Skipped, ct);
@@ -628,7 +641,7 @@ public sealed partial class ConversationTurnProcessor(
                 {
                     await Booking.ExpireAsync(conv.Id, active.Id, ct);
                     await RevokeProposalKeyboardsAsync(t, active.Id, ct);
-                    await CommitAsync(t, new Reply(ChatTemplates.Expired, MessageSenderType.System), null, null, ct);
+                    await CommitAsync(t, new Reply(ChatTemplates.Expired(t.Lang), MessageSenderType.System), null, null, ct);
                     return true;
                 }
                 if (await ConfirmAsync(t, active.Id, ct)) return true;
@@ -638,7 +651,7 @@ public sealed partial class ConversationTurnProcessor(
                 await Booking.DeclineAsync(conv.Id, active.Id, ct);
                 await FlowProposalTextEndedAsync(t, active.Id, "declined", ct);
                 await RevokeProposalKeyboardsAsync(t, active.Id, ct);
-                await CommitAsync(t, new Reply(ChatTemplates.Declined, MessageSenderType.System), null, null, ct);
+                await CommitAsync(t, new Reply(ChatTemplates.Declined(t.Lang), MessageSenderType.System), null, null, ct);
                 return true;
             }
         }
@@ -678,7 +691,7 @@ public sealed partial class ConversationTurnProcessor(
             var confirmed = r.Value!;
             await FlowProposalTextEndedAsync(t, proposalId, "completed", ct);
             if (confirmed.AlreadyConfirmed)
-                await CommitAsync(t, new Reply(IsCancelled(confirmed.Appointment) ? ChatTemplates.AppointmentCancelled : ChatTemplates.AlreadyConfirmed,
+                await CommitAsync(t, new Reply(IsCancelled(confirmed.Appointment) ? ChatTemplates.AppointmentCancelled(t.Lang) : ChatTemplates.AlreadyConfirmed(t.Lang),
                     MessageSenderType.System), null, null, ct);
             else
             {
@@ -693,22 +706,22 @@ public sealed partial class ConversationTurnProcessor(
         {
             case "coupon_unavailable" or "coupon_invalid":
                 // §26.9.3: купон на підтвердженні недійсний -> пропозиція розмови знімається, наступний підсумок - за звичайною ціною
-                await CommitAsync(t, new Reply(ChatTemplates.CouponUnavailable, MessageSenderType.System), null, null, ct, txWork: c => Offers.ClearAsync(t.Conv.Id, c));
+                await CommitAsync(t, new Reply(ChatTemplates.CouponUnavailable(t.Lang), MessageSenderType.System), null, null, ct, txWork: c => Offers.ClearAsync(t.Conv.Id, c));
                 return true;
             case "slot_unavailable" or "slot_in_past" or "invalid_start":
-                await CommitAsync(t, new Reply(ChatTemplates.SlotTaken, MessageSenderType.System), null, null, ct);
+                await CommitAsync(t, new Reply(ChatTemplates.SlotTaken(t.Lang), MessageSenderType.System), null, null, ct);
                 return true;
             case "price_changed":
-                await CommitAsync(t, new Reply(ChatTemplates.PriceChanged, MessageSenderType.System), null, null, ct);
+                await CommitAsync(t, new Reply(ChatTemplates.PriceChanged(t.Lang), MessageSenderType.System), null, null, ct);
                 return true;
             case "proposal_expired":
-                await CommitAsync(t, new Reply(ChatTemplates.Expired, MessageSenderType.System), null, null, ct);
+                await CommitAsync(t, new Reply(ChatTemplates.Expired(t.Lang), MessageSenderType.System), null, null, ct);
                 return true;
             case "confirmation_in_progress":
-                await CommitAsync(t, new Reply(ChatTemplates.InProgress, MessageSenderType.System), null, null, ct);
+                await CommitAsync(t, new Reply(ChatTemplates.InProgress(t.Lang), MessageSenderType.System), null, null, ct);
                 return true;
             case "booking_limit_reached":
-                await HandoffAsync(t, "booking_limit", ChatTemplates.Limit, ct);
+                await HandoffAsync(t, "booking_limit", ChatTemplates.Limit(t.Lang), ct);
                 return true;
             case "proposal_not_found" or "proposal_not_shown" or "proposal_not_active":
                 return false;
@@ -739,15 +752,15 @@ public sealed partial class ConversationTurnProcessor(
         if (await Bookings.GetAppointmentAsync(p.AppointmentId!.Value, ct) is not { } appt) return false;
         if (IsCancelled(appt))
         {
-            await CommitAsync(t, new Reply(ChatTemplates.AppointmentCancelled, MessageSenderType.System), null, null, ct);
+            await CommitAsync(t, new Reply(ChatTemplates.AppointmentCancelled(t.Lang), MessageSenderType.System), null, null, ct);
             return true;
         }
 
         var confirmationSent = await db.Messages.AsNoTracking().AnyAsync(m => m.ConversationId == t.Conv.Id && m.Direction == MessageDirection.Outbound
-            && m.SenderType == MessageSenderType.System && m.Body.StartsWith(ChatTemplates.ConfirmedHeader) && m.CreatedAt > summaryAt, ct);
+            && m.SenderType == MessageSenderType.System && m.Body.StartsWith(ChatTemplates.ConfirmedHeader(t.Lang)) && m.CreatedAt > summaryAt, ct);
         if (confirmationSent)
         {
-            await CommitAsync(t, new Reply(ChatTemplates.AlreadyConfirmed, MessageSenderType.System), null, null, ct);
+            await CommitAsync(t, new Reply(ChatTemplates.AlreadyConfirmed(t.Lang), MessageSenderType.System), null, null, ct);
             return true;
         }
         // Підтвердження клієнту не пішло (падіння): надсилаємо T-confirmed; запис журналу confirm_booking не дублюємо (його могли відкотити).
@@ -860,7 +873,7 @@ public sealed partial class ConversationTurnProcessor(
         var flowCtx = await FlowModelContextAsync(t, ct);
         var request = new AssistantRequest(
             conv.TenantId, conv.ClientId, last.Body, Mode: null, Scope: AiScope.ClientChat, ConversationId: conv.Id,
-            History: history, DefaultLocationId: conv.Channel!.LocationId, Flow: flowCtx?.Info, FlowStateBlock: flowCtx?.StateBlock);
+            History: history, DefaultLocationId: conv.Channel!.LocationId, Flow: flowCtx?.Info, FlowStateBlock: flowCtx?.StateBlock, Language: t.Lang);
         var result = await assistant.HandleAsync(request, ct);
         await RenewLeaseAsync(conv.Id, ct);
         if (result.LlmCalls > 1) limiter.Record(conv.Id, result.LlmCalls - 1); // ітерації tools теж запити (M2)
@@ -889,7 +902,7 @@ public sealed partial class ConversationTurnProcessor(
         if (result.HandedOff)
         {
             var reason = result.HandoffReason ?? "other";
-            await HandoffAsync(t, reason, reason == BeautyAssistant.HandoffAiUnavailable ? ChatTemplates.AiUnavailable : null, ct, extra, journalHandoff: false);
+            await HandoffAsync(t, reason, reason == BeautyAssistant.HandoffAiUnavailable ? ChatTemplates.AiUnavailable(t.Lang) : null, ct, extra, journalHandoff: false);
             return false;
         }
         if (result.Chat is { ToolErrors: >= 3 })
@@ -940,14 +953,14 @@ public sealed partial class ConversationTurnProcessor(
         {
             extra.Add(new AiActionRecord(Guid.NewGuid(), conv.TenantId, ChatJournal.OutputFlagged, $"conversation:{conv.Id}", t.Now,
                 AiActionStatus.Flagged, false, t.Mode, JsonSerializer.Serialize(new { reason = ChatOutputGuard.FlagPolicyClaim, rule = policyRule }), conv.Id));
-            await HandoffAsync(t, ClientChatToolNames.PolicyUnknown, ChatTemplates.PolicyCheck, ct, extra);
+            await HandoffAsync(t, ClientChatToolNames.PolicyUnknown, ChatTemplates.PolicyCheck(t.Lang), ct, extra);
             return false;
         }
         var noText = text is null && check.FlagReason is null; // порожньо навіть після повтору -> T-clarify, не «не вдалося»
         if (result.Chat is { DraftOnly: true })
         {
             // suggest: нічого клієнту; чернетка для менеджера (його підтвердження надсилає її через /ai/actions/{id}/approve)
-            await CommitAsync(t, new Reply(text ?? (noText ? ChatTemplates.Clarify : ChatTemplates.Fallback), MessageSenderType.Ai, Draft: true), null, extra, ct);
+            await CommitAsync(t, new Reply(text ?? (noText ? ChatTemplates.Clarify(t.Lang) : ChatTemplates.Fallback(t.Lang)), MessageSenderType.Ai, Draft: true), null, extra, ct);
             return false;
         }
 
@@ -967,7 +980,7 @@ public sealed partial class ConversationTurnProcessor(
             var tail = flowCtx is null ? null : await FlowTailAsync(t, started, ct);
             var replies = new List<Reply>();
             if (text is not null) replies.Add(new Reply(text, MessageSenderType.Ai));
-            else if (started is null) replies.Add(new Reply(noText ? ChatTemplates.Clarify : ChatTemplates.Fallback, MessageSenderType.System));
+            else if (started is null) replies.Add(new Reply(noText ? ChatTemplates.Clarify(t.Lang) : ChatTemplates.Fallback(t.Lang), MessageSenderType.System));
             if (tail is not null) replies.AddRange(tail.Replies);
             // L3: запис start_booking_flow - у Journal транзакції відповіді, разом зі збереженням потоку
             IEnumerable<AiActionRecord> journal = tail?.Journal is { } fj ? extra.Append(fj) : extra;
@@ -981,8 +994,8 @@ public sealed partial class ConversationTurnProcessor(
             // §23.6 «Підсумок з кнопками»: текст моделі і T-summary - ДВА повідомлення в одній транзакції; підсумок і кнопки лише від коду.
             var replies = new List<Reply>();
             if (text is not null) replies.Add(new Reply(text, MessageSenderType.Ai));
-            replies.Add(new Reply(ChatSummaryText.Format(prepared.Summary, prepared.TtlMinutes, promptOpts.CurrencyLabel, buttons: true), MessageSenderType.System,
-                ShowProposalId: prepared.ProposalId, Keyboard: KeyboardBuilder.BookingConfirm(prepared.ProposalId), KeySuffix: ":s"));
+            replies.Add(new Reply(ChatSummaryText.Format(t.Lang, prepared.Summary, prepared.TtlMinutes, promptOpts.CurrencyLabel, buttons: true), MessageSenderType.System,
+                ShowProposalId: prepared.ProposalId, Keyboard: KeyboardBuilder.BookingConfirm(t.Lang, prepared.ProposalId), KeySuffix: ":s"));
             await CommitManyAsync(t, new CommitSpec(replies) { Journal = extra }, ct);
             return false;
         }
@@ -1019,7 +1032,7 @@ public sealed partial class ConversationTurnProcessor(
         if (attempts >= opts.MaxDeferrals)
         {
             if (!t.AutoReplies) await SetStatusAsync(t.Batch, Skipped, ct);
-            else await CommitAsync(t, new Reply(ChatTemplates.Busy, MessageSenderType.System), null, null, ct);
+            else await CommitAsync(t, new Reply(ChatTemplates.Busy(t.Lang), MessageSenderType.System), null, null, ct);
             return;
         }
         var ids = t.Batch.Select(m => m.Id).ToList();
@@ -1084,7 +1097,7 @@ public sealed partial class ConversationTurnProcessor(
         if (journalHandoff)
             records.Add(new AiActionRecord(Guid.NewGuid(), t.Conv.TenantId, "handoff", $"conversation:{t.Conv.Id}", t.Now, AiActionStatus.HandedOff,
                 false, t.Mode, JsonSerializer.Serialize(new { reason, source = "pipeline" }), t.Conv.Id));
-        var reply = t.AutoReplies ? new Reply(template ?? ChatTemplates.Handoff, MessageSenderType.System) : null;
+        var reply = t.AutoReplies ? new Reply(template ?? ChatTemplates.Handoff(t.Lang), MessageSenderType.System) : null;
         await CommitAsync(t, reply, reason, records, ct);
     }
 

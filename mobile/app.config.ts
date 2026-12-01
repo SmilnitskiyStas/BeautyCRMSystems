@@ -46,14 +46,16 @@ const config: ExpoConfig = {
       {
         // Дозвіл запитується лише на кроці «заклади поблизу» (ADR-022 §4); координати не зберігаються.
         locationWhenInUsePermission:
-          "Геолокація потрібна лише щоб один раз знайти найближчі заклади. Ми не зберігаємо ваші координати.",
+          "Location is only used once to find venues near you. We don't store your coordinates.",
       },
     ],
     [
       "expo-camera",
-      { cameraPermission: "Камера потрібна лише щоб відсканувати QR-код закладу." },
+      { cameraPermission: "The camera is only used to scan a venue's QR code." },
     ],
   ],
+  // системні тексти дозволів: англійська за замовчуванням, українська - за мовою пристрою (iOS InfoPlist)
+  locales: { uk: "./locales/uk.json" },
   experiments: { typedRoutes: true },
   extra: {
     apiBaseUrl: API_URL,

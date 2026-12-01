@@ -84,7 +84,7 @@ const s = StyleSheet.create({
   field: { minHeight: TOUCH, flexDirection: "row", alignItems: "center", justifyContent: "space-between", borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, backgroundColor: colors.surface, paddingHorizontal: space.md },
   value: { flex: 1, fontFamily: fonts.body, fontSize: 16, color: colors.text },
   chevron: { fontSize: 16, color: colors.primary, marginLeft: space.sm },
-  overlay: { flex: 1, justifyContent: "flex-end", backgroundColor: "rgba(30,27,46,0.45)" },
+  overlay: { flex: 1, justifyContent: "flex-end", backgroundColor: colors.scrim },
   sheet: { backgroundColor: colors.surface, borderTopLeftRadius: radius.lg, borderTopRightRadius: radius.lg, padding: space.lg, gap: space.xs },
   sheetTitle: { fontFamily: fonts.heading, fontSize: 16, color: colors.text, marginBottom: space.sm },
   option: { minHeight: TOUCH, flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: space.md, borderRadius: radius.md },

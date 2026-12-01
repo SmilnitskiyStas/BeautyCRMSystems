@@ -1,4 +1,5 @@
 import type { BeautyDeps } from "../ports";
+import { tr } from "../i18n";
 import { withUnsubscribe } from "./beauty-common";
 import { campaignOptions, greetingName } from "./beauty-campaign";
 
@@ -18,7 +19,7 @@ export async function processWinback(deps: BeautyDeps, inactiveDays = WINBACK_IN
     // Keyed by last visit: one nudge per lapse, repeat runs do not duplicate.
     const r = await deps.data.enqueueWinbackMessage({
       tenantId: c.tenantId, clientId: c.id, channel: c.channel, address: c.address,
-      text: withUnsubscribe(`${greetingName(c.name)}, ми давно вас не бачили! Запишіться на візит.`),
+      text: withUnsubscribe(tr(c.language, "winback.text", greetingName(c.name, c.language)), c.language),
       idempotencyKey: `winback:${c.id}:${c.lastVisitAt.toISOString().slice(0, 10)}`, kind: "winback",
     }, deps.now(), opts);
     if (r.result === "queued") {

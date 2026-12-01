@@ -44,7 +44,7 @@ async function seedMessage(status: string): Promise<{ tenantId: string; messageI
   await q("INSERT INTO beauty_clients (id, tenant_id, full_name) VALUES ($1,$2,'Anna')", [client, tenantId]);
   await q("INSERT INTO beauty_channels (id, tenant_id, type, name, credentials_encrypted, is_active) VALUES ($1,$2,'telegram','ch',$3,true)",
     [channel, tenantId, writeCredentials(randomBytes(32), { token: "TG-TOKEN-123", webhookSecret: "s" })]);
-  await q("INSERT INTO beauty_conversations (id, tenant_id, channel_id, client_id, external_chat_id) VALUES ($1,$2,$3,$4,'555')",
+  await q("INSERT INTO beauty_conversations (language, id, tenant_id, channel_id, client_id, external_chat_id) VALUES ('uk', $1,$2,$3,$4,'555')",
     [conv, tenantId, channel, client]);
   await q(`INSERT INTO beauty_messages (id, tenant_id, conversation_id, direction, sender_type, body, status, idempotency_key, sent_at)
            VALUES ($1,$2,$3,'outbound','ai','hello',$4,$5,$6)`, [messageId, tenantId, conv, status, `ai-reply:${conv}:${messageId}`, NOW]);

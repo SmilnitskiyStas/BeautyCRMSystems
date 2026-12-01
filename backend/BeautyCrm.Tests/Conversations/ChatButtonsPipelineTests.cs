@@ -40,10 +40,10 @@ public sealed class ChatButtonsUnitTests753
     {
         var dto = new BeautyCrm.Infrastructure.AI.Beauty.ChatBookingSummaryDto("Стрижка", "Марина", "Салон", "вул. 1", new DateOnly(2030, 1, 4),
             new TimeOnly(14, 30), "Europe/Kyiv", 60, 600m, 500m, "Будні");
-        var withButtons = BeautyCrm.Infrastructure.AI.Beauty.ChatSummaryText.Format(dto, 15, "грн", buttons: true);
-        var text = BeautyCrm.Infrastructure.AI.Beauty.ChatSummaryText.Format(dto, 15, "грн");
+        var withButtons = BeautyCrm.Infrastructure.AI.Beauty.ChatSummaryText.Format("uk", dto, 15, "грн", buttons: true);
+        var text = BeautyCrm.Infrastructure.AI.Beauty.ChatSummaryText.Format("uk", dto, 15, "грн");
         Assert.DoesNotContain("~", withButtons);
-        Assert.Contains("500 грн (замість 600 грн, акція «Будні»)", withButtons);
+        Assert.Contains("500 ₴ (замість 600 ₴, акція «Будні»)", withButtons);
         Assert.Contains("Натисніть «Так, записатися» або напишіть «Так»", withButtons);
         Assert.Contains("Відповідайте «Так»", text);
         Assert.DoesNotContain("кнопк", text);
@@ -58,21 +58,21 @@ public sealed class ChatButtonsUnitTests753
         var slots = Enumerable.Range(0, 20).Select(i => new BeautyCrm.Infrastructure.AI.Beauty.ChatOfferedSlot(spec, day.AddHours(8).AddMinutes(30 * i))).ToList();
         var offered = new BeautyCrm.Infrastructure.AI.Beauty.ChatOfferedSlots(new DateOnly(2030, 1, 4), "Europe/Kyiv", [], slots, Guid.NewGuid(), Guid.NewGuid(),
             new TimeOnly(14, 0));
-        var plan = b.SlotPick(offered, new Dictionary<Guid, string>(), DateTimeOffset.UtcNow)!;
+        var plan = b.SlotPick("uk", offered, new Dictionary<Guid, string>(), DateTimeOffset.UtcNow)!;
         Assert.True(plan.IsValid());
         Assert.Equal(4, plan.Options.Count);
         Assert.Contains(plan.Options, o => o.StartsAt!.Value.Hour == 14 && o.StartsAt.Value.Minute == 0);
         Assert.All(plan.Options, o => Assert.Equal("sp", o.Verb));
 
-        Assert.True(b.BookingConfirm(Guid.NewGuid()).IsValid());
-        Assert.True(b.CancelConfirm(Guid.NewGuid()).IsValid());
-        Assert.True(b.MainMenu().IsValid());
-        Assert.True(b.HumanOnly().IsValid());
+        Assert.True(b.BookingConfirm("uk", Guid.NewGuid()).IsValid());
+        Assert.True(b.CancelConfirm("uk", Guid.NewGuid()).IsValid());
+        Assert.True(b.MainMenu("uk").IsValid());
+        Assert.True(b.HumanOnly("uk").IsValid());
         var menu = BeautyCrm.Infrastructure.AI.Beauty.Conversations.ReminderChoiceMenu.Options(true);
-        var rc = b.ReminderChoice(Guid.NewGuid(), menu, DateTimeOffset.UtcNow.AddHours(5));
+        var rc = b.ReminderChoice("uk", Guid.NewGuid(), menu, DateTimeOffset.UtcNow.AddHours(5));
         Assert.True(rc.IsValid());
         Assert.Equal(5, rc.Options.Count);
-        Assert.Null(b.SlotPick(null, new Dictionary<Guid, string>(), DateTimeOffset.UtcNow));
+        Assert.Null(b.SlotPick("uk", null, new Dictionary<Guid, string>(), DateTimeOffset.UtcNow));
     }
 
     [Fact]
@@ -158,13 +158,13 @@ public sealed class ChatButtonsPipelineTests : IClassFixture<PostgresRlsFixture>
 
         await h.SayAsync(s, "/start", kind: InboundKinds.Command);
         var menu = LastWithButtons(h);
-        Assert.Equal(ChatTemplates.Greeting, menu.Text);
+        Assert.Equal(ChatTemplates.Greeting("uk"), menu.Text);
         Assert.Contains(Kb(menu), b => b.Data == "i:book");
         Assert.Contains(Kb(menu), b => b.Data == "i:my");
         Assert.Contains(Kb(menu), b => b.Data == "i:human");
 
         await h.PressAsync(s, "i:book", Ref(menu));
-        Assert.Equal(ChatTemplates.BookStart, h.Bot.Messages.Last().Text);
+        Assert.Equal(ChatTemplates.BookStart("uk"), h.Bot.Messages.Last().Text);
 
         // вибір послуги -> модель шукає слоти -> кнопки слотів на повідомленні моделі
         h.Ai.Enqueue(Tool("find_slots", new { serviceId = s.ServiceId, specialistId = s.SpecialistId, date = LocalDate(s), preferredTime = "10:00" }),
@@ -172,7 +172,7 @@ public sealed class ChatButtonsPipelineTests : IClassFixture<PostgresRlsFixture>
         await h.SayAsync(s, "Стрижка в цей день");
         var slots = LastWithButtons(h);
         Assert.Contains("Ось вільний час.", slots.Text);
-        Assert.Contains(ChatTemplates.SlotsLine, slots.Text);
+        Assert.Contains(ChatTemplates.SlotsLine("uk"), slots.Text);
         Assert.InRange(Kb(slots).Count, 1, 6);
         var llm = h.Ai.Calls.Count;
 
@@ -190,7 +190,7 @@ public sealed class ChatButtonsPipelineTests : IClassFixture<PostgresRlsFixture>
         Assert.Equal(AppointmentSource.Telegram, appt.Source);
         Assert.Equal(llm, h.Ai.Calls.Count);
         var confirmed = h.Bot.Messages.Last();
-        Assert.StartsWith(ChatTemplates.ConfirmedHeader, confirmed.Text);
+        Assert.StartsWith(ChatTemplates.ConfirmedHeader("uk"), confirmed.Text);
         Assert.Contains("Оберіть кнопкою", confirmed.Text);
         Assert.Contains(Kb(confirmed), b => b.Text.Contains("За 24 год"));
 
@@ -243,7 +243,7 @@ public sealed class ChatButtonsPipelineTests : IClassFixture<PostgresRlsFixture>
         var (_, summary) = await SummaryAsync(h, s);
         await PressAsync(h, s, summary, "Ні");
 
-        Assert.Equal(ChatTemplates.Declined, h.Bot.Messages.Last().Text);
+        Assert.Equal(ChatTemplates.Declined("uk"), h.Bot.Messages.Last().Text);
         Assert.Equal("rejected", Assert.Single(await h.ProposalsAsync(s)).Status);
         Assert.Empty(await h.AppointmentsAsync(s));
         Assert.Contains(h.Bot.Edits, e => e.MessageId == Ref(summary));
@@ -252,7 +252,7 @@ public sealed class ChatButtonsPipelineTests : IClassFixture<PostgresRlsFixture>
         // «Інший час»: теж відхилення + прохання написати зручний час
         var (_, summary2) = await SummaryAsync(h, s);
         await PressAsync(h, s, summary2, "Інший час");
-        Assert.Equal(ChatTemplates.OtherTime, h.Bot.Messages.Last().Text);
+        Assert.Equal(ChatTemplates.OtherTime("uk"), h.Bot.Messages.Last().Text);
     }
 
     // ================================================================ скасування і «Мої записи»
@@ -267,7 +267,7 @@ public sealed class ChatButtonsPipelineTests : IClassFixture<PostgresRlsFixture>
         var llmBefore = h.Ai.Calls.Count;
         await h.SayAsync(s, "/my", kind: InboundKinds.Command);
         var list = h.Bot.Messages.Last();
-        Assert.StartsWith(ChatTemplates.MyListHeader, list.Text);
+        Assert.StartsWith(ChatTemplates.MyListHeader("uk"), list.Text);
         Assert.Contains("Стрижка", list.Text);
         Assert.Contains(Kb(list), b => b.Data == "i:book");
 
@@ -310,11 +310,11 @@ public sealed class ChatButtonsPipelineTests : IClassFixture<PostgresRlsFixture>
     {
         var h = H(); var s = await h.SeedAsync();
         await h.SayAsync(s, "/my", kind: InboundKinds.Command);
-        Assert.Equal(ChatTemplates.MyEmpty, h.Bot.Messages.Last().Text);
+        Assert.Equal(ChatTemplates.MyEmpty("uk"), h.Bot.Messages.Last().Text);
         Assert.Contains(Kb(h.Bot.Messages.Last()), b => b.Data == "i:book");
 
         await h.SayAsync(s, "/cancel", kind: InboundKinds.Command);
-        Assert.Equal(ChatTemplates.MyEmpty, h.Bot.Messages.Last().Text);
+        Assert.Equal(ChatTemplates.MyEmpty("uk"), h.Bot.Messages.Last().Text);
         Assert.Empty(h.Ai.Calls);
     }
 
@@ -327,10 +327,10 @@ public sealed class ChatButtonsPipelineTests : IClassFixture<PostgresRlsFixture>
         var menu = LastWithButtons(h);
         await PressAsync(h, s, menu, "Мої записи");
         var list = h.Bot.Messages.Last();
-        Assert.StartsWith(ChatTemplates.MyListHeader, list.Text);
+        Assert.StartsWith(ChatTemplates.MyListHeader("uk"), list.Text);
 
         await PressAsync(h, s, list, "Змінити час");
-        Assert.Equal(ChatTemplates.RescheduleHandoff, h.Bot.Messages.Last().Text);
+        Assert.Equal(ChatTemplates.RescheduleHandoff("uk"), h.Bot.Messages.Last().Text);
         var conv = await h.ConversationAsync(s);
         Assert.Equal(("handoff", "reschedule_request"), (conv.AiState, conv.HandoffReason));
         Assert.NotNull(conv.AwaitingStaffSince);
@@ -352,7 +352,7 @@ public sealed class ChatButtonsPipelineTests : IClassFixture<PostgresRlsFixture>
 
         h.Clock.Advance(TimeSpan.FromMinutes(1));
         await PressAsync(h, s, summary, "Так, записатися");
-        Assert.Equal(ChatTemplates.ActionStale, h.Bot.Messages.Last().Text);
+        Assert.Equal(ChatTemplates.ActionStale("uk"), h.Bot.Messages.Last().Text);
         Assert.Single(await h.AppointmentsAsync(s));
         Assert.Single((await h.ActionsAsync(s)).Where(a => a.ToolName == "confirm_booking"));
     }
@@ -368,7 +368,7 @@ public sealed class ChatButtonsPipelineTests : IClassFixture<PostgresRlsFixture>
         await h.TurnAsync(s.TenantId, conv);
 
         Assert.Single(await h.AppointmentsAsync(s));
-        Assert.Single(h.Bot.Messages.Where(m => m.Text.StartsWith(ChatTemplates.ConfirmedHeader)));
+        Assert.Single(h.Bot.Messages.Where(m => m.Text.StartsWith(ChatTemplates.ConfirmedHeader("uk"))));
         Assert.Equal(0, await InboundCountAsync(h, s, "received"));
     }
 
@@ -380,7 +380,7 @@ public sealed class ChatButtonsPipelineTests : IClassFixture<PostgresRlsFixture>
         h.Clock.Advance(TimeSpan.FromMinutes(20));
         await PressAsync(h, s, summary, "Так, записатися");
 
-        Assert.Equal(ChatTemplates.Expired, h.Bot.Messages.Last().Text);
+        Assert.Equal(ChatTemplates.Expired("uk"), h.Bot.Messages.Last().Text);
         Assert.Equal("expired", Assert.Single(await h.ProposalsAsync(s)).Status);
         Assert.Empty(await h.AppointmentsAsync(s));
         Assert.Contains(h.Bot.Edits, e => e.MessageId == Ref(summary));
@@ -398,7 +398,7 @@ public sealed class ChatButtonsPipelineTests : IClassFixture<PostgresRlsFixture>
         Assert.Contains(h.Bot.Edits, e => e.MessageId == Ref(summary)); // кнопки з підсумку прибрано
 
         await PressAsync(h, s, summary, "Так, записатися");
-        Assert.Equal(ChatTemplates.ActionStale, h.Bot.Messages.Last().Text);
+        Assert.Equal(ChatTemplates.ActionStale("uk"), h.Bot.Messages.Last().Text);
         Assert.Empty(await h.AppointmentsAsync(s));
     }
 
@@ -427,7 +427,7 @@ public sealed class ChatButtonsPipelineTests : IClassFixture<PostgresRlsFixture>
         var (conv, summary) = await SummaryAsync(h, s);
 
         await h.PressAsync(s, "by:AAAAAAAAAAAAAAAAAAAAAA", "999"); // випадковий токен
-        Assert.Equal(ChatTemplates.ActionStale, h.Bot.Messages.Last().Text);
+        Assert.Equal(ChatTemplates.ActionStale("uk"), h.Bot.Messages.Last().Text);
 
         // інший користувач (інший чат того ж бота) натискає кнопку з чужого підсумку
         await h.SayAsync(s, "привіт", chat: "200");
@@ -453,7 +453,7 @@ public sealed class ChatButtonsPipelineTests : IClassFixture<PostgresRlsFixture>
         await SetHandoffAsync(s, conv);
 
         await PressAsync(h, s, summary, "Так, записатися");
-        Assert.Equal(ChatTemplates.ActionHandoff, h.Bot.Messages.Last().Text);
+        Assert.Equal(ChatTemplates.ActionHandoff("uk"), h.Bot.Messages.Last().Text);
         Assert.Empty(await h.AppointmentsAsync(s));
         Assert.Equal(1, await InboundCountAsync(h, s, "held"));
         Assert.NotNull((await h.ConversationAsync(s)).AwaitingStaffSince);
@@ -464,7 +464,7 @@ public sealed class ChatButtonsPipelineTests : IClassFixture<PostgresRlsFixture>
         Assert.Equal(count, h.Bot.Messages.Count);
 
         await h.PressAsync(s, "i:stop", Ref(summary)); // дозволено
-        Assert.Equal(ChatTemplates.Stop, h.Bot.Messages.Last().Text);
+        Assert.Equal(ChatTemplates.Stop("uk"), h.Bot.Messages.Last().Text);
         Assert.Equal("handoff", (await h.ConversationAsync(s)).AiState);
     }
 
@@ -488,13 +488,13 @@ public sealed class ChatButtonsPipelineTests : IClassFixture<PostgresRlsFixture>
         await PressAsync(h, s, LastWithButtons(h), "Адміністратор");
         var conv = await h.ConversationAsync(s);
         Assert.Equal(("handoff", "human_requested"), (conv.AiState, conv.HandoffReason));
-        Assert.Equal(ChatTemplates.Handoff, h.Bot.Messages.Last().Text);
+        Assert.Equal(ChatTemplates.Handoff("uk"), h.Bot.Messages.Last().Text);
         Assert.Contains(await h.ActionsAsync(s), a => a.ToolName == "handoff" && Field(a, "source") == "button");
 
         await h.SayAsync(s, "/my", kind: InboundKinds.Command);
-        Assert.Equal(ChatTemplates.ActionHandoff, h.Bot.Messages.Last().Text);
+        Assert.Equal(ChatTemplates.ActionHandoff("uk"), h.Bot.Messages.Last().Text);
         await h.SayAsync(s, "/stop", kind: InboundKinds.Command);
-        Assert.Equal(ChatTemplates.Stop, h.Bot.Messages.Last().Text);
+        Assert.Equal(ChatTemplates.Stop("uk"), h.Bot.Messages.Last().Text);
         Assert.Empty(h.Ai.Calls);
     }
 
@@ -516,9 +516,9 @@ public sealed class ChatButtonsPipelineTests : IClassFixture<PostgresRlsFixture>
         Assert.Empty(h.Bot.Messages); // без шаблону у suggest
 
         await h.SayAsync(s, "/my", kind: InboundKinds.Command);
-        Assert.Equal(ChatTemplates.MyEmpty, h.Bot.Messages.Last().Text);
+        Assert.Equal(ChatTemplates.MyEmpty("uk"), h.Bot.Messages.Last().Text);
         await h.SayAsync(s, "/stop", kind: InboundKinds.Command);
-        Assert.Equal(ChatTemplates.Stop, h.Bot.Messages.Last().Text);
+        Assert.Equal(ChatTemplates.Stop("uk"), h.Bot.Messages.Last().Text);
         Assert.Empty(await KeyboardsAsync(s));
     }
 
@@ -541,7 +541,7 @@ public sealed class ChatButtonsPipelineTests : IClassFixture<PostgresRlsFixture>
         Assert.DoesNotContain("кнопк", confirmed.Text);
 
         await h.SayAsync(s, "/help", kind: InboundKinds.Command);
-        Assert.Equal(ChatTemplates.Help, h.Bot.Messages.Last().Text);
+        Assert.Equal(ChatTemplates.Help("uk"), h.Bot.Messages.Last().Text);
         Assert.Null(h.Bot.Messages.Last().Markup);
         await h.SayAsync(s, "/cancel", kind: InboundKinds.Command); // без кнопок скасування - через адміністратора
         Assert.Equal("cancel_request", (await h.ConversationAsync(s)).HandoffReason);
@@ -570,18 +570,18 @@ public sealed class ChatButtonsPipelineTests : IClassFixture<PostgresRlsFixture>
     {
         var h = H(); var s = await h.SeedAsync();
         await h.SayAsync(s, "/book", kind: InboundKinds.Command);
-        Assert.Equal(ChatTemplates.BookStart, h.Bot.Messages.Last().Text);
+        Assert.Equal(ChatTemplates.BookStart("uk"), h.Bot.Messages.Last().Text);
         h.Clock.Advance(TimeSpan.FromSeconds(31)); // TASK-759 (M3): однакова довідкова відповідь не частіше за IdenticalTemplateThrottle
         await h.SayAsync(s, "/zapys@MyBot", kind: InboundKinds.Command);
-        Assert.Equal(2, h.Bot.Messages.Count(m => m.Text == ChatTemplates.BookStart));
+        Assert.Equal(2, h.Bot.Messages.Count(m => m.Text == ChatTemplates.BookStart("uk")));
         await h.SayAsync(s, "/HELP", kind: InboundKinds.Command);
-        Assert.Equal(ChatTemplates.Help, h.Bot.Messages.Last().Text);
+        Assert.Equal(ChatTemplates.Help("uk"), h.Bot.Messages.Last().Text);
         Assert.Contains(Kb(h.Bot.Messages.Last()), b => b.Data == "i:human");
         await h.SayAsync(s, "/stop", kind: InboundKinds.Command);
-        Assert.Equal(ChatTemplates.Stop, h.Bot.Messages.Last().Text);
+        Assert.Equal(ChatTemplates.Stop("uk"), h.Bot.Messages.Last().Text);
         Assert.NotNull((await h.ConversationAsync(s)).RemindersStopAt);
         await h.SayAsync(s, "/nonsense", kind: InboundKinds.Command);
-        Assert.Equal(ChatTemplates.TextOnly, h.Bot.Messages.Last().Text);
+        Assert.Equal(ChatTemplates.TextOnly("uk"), h.Bot.Messages.Last().Text);
 
         Assert.Empty(h.Ai.Calls);
         Assert.Empty(await h.UsageAsync(s));
@@ -595,7 +595,7 @@ public sealed class ChatButtonsPipelineTests : IClassFixture<PostgresRlsFixture>
         await h.SayAsync(s, "привіт", kind: InboundKinds.Command);
         await h.SayAsync(s, "/start", kind: InboundKinds.Command);
         await h.PressAsync(s, "i:stop", "500");
-        Assert.Equal(ChatTemplates.Stop, h.Bot.Messages.Last().Text);
+        Assert.Equal(ChatTemplates.Stop("uk"), h.Bot.Messages.Last().Text);
         Assert.NotNull((await h.ConversationAsync(s)).RemindersStopAt);
         Assert.Contains(await h.ActionsAsync(s), a => a.ToolName == "reminder_stop" && Field(a, "via") == "button");
     }
@@ -614,7 +614,7 @@ public sealed class ChatButtonsPipelineTests : IClassFixture<PostgresRlsFixture>
         Assert.Equal("revoked", (await KeyboardsAsync(s)).Single(k => k.Kind == "reminder_choice").Status);
 
         await h.PressAsync(s, data, Ref(confirmed));
-        Assert.Equal(ChatTemplates.ActionStale, h.Bot.Messages.Last().Text);
+        Assert.Equal(ChatTemplates.ActionStale("uk"), h.Bot.Messages.Last().Text);
         await using var ctx = _db.CreateContext(s.TenantId);
         Assert.Equal([(short)120], (await ctx.ClientContactPreferences.AsNoTracking().SingleAsync()).OffsetsMinutes);
     }
@@ -653,12 +653,12 @@ public sealed class ChatButtonsPipelineTests : IClassFixture<PostgresRlsFixture>
         var h = H(new Dictionary<string, string?> { ["ChatButtons:Enabled"] = "true", ["ChatButtons:MaxCallbacksPerConversationPerMinute"] = "5" });
         var s = await h.SeedAsync();
         for (var i = 0; i < 5; i++) await h.PressAsync(s, "i:my", "500");
-        Assert.Equal(5, h.Bot.Messages.Count(m => m.Text == ChatTemplates.MyEmpty));
+        Assert.Equal(5, h.Bot.Messages.Count(m => m.Text == ChatTemplates.MyEmpty("uk")));
 
         await h.PressAsync(s, "i:my", "500");
         await h.PressAsync(s, "i:my", "500");
-        Assert.Equal(1, h.Bot.Messages.Count(m => m.Text == ChatTemplates.RateLimited));
-        Assert.Equal(5, h.Bot.Messages.Count(m => m.Text == ChatTemplates.MyEmpty));
+        Assert.Equal(1, h.Bot.Messages.Count(m => m.Text == ChatTemplates.RateLimited("uk")));
+        Assert.Equal(5, h.Bot.Messages.Count(m => m.Text == ChatTemplates.MyEmpty("uk")));
         Assert.Equal(2, await InboundCountAsync(h, s, "skipped"));
     }
 

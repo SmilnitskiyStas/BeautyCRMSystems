@@ -22,7 +22,7 @@ public static class ChatEpisode
         if (c.Inbound)
             return (c.Kind == InboundKinds.Command && ChatCommands.Parse(c.Body) == ChatCommand.Book)
                 || (c.Kind == InboundKinds.Callback && c.CallbackData == ButtonVerbs.Book);
-        return c.System && (c.Body == ChatTemplates.BookStart || c.Body.StartsWith(ChatTemplates.ConfirmedHeader, StringComparison.Ordinal)
+        return c.System && (ChatTemplates.IsBookStartBody(c.Body) || ChatTemplates.IsConfirmedBody(c.Body)
             || ChatTemplates.IsCancelledBody(c.Body));
     }
 

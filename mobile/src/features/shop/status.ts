@@ -1,21 +1,22 @@
 import type { PublicProductOrder } from "@/api/productOrders";
-import { uk } from "@/i18n/uk";
+import { list, tr } from "@/i18n";
+import { clockLabel } from "@/lib/clock";
 import { formatPrice } from "@/lib/format";
 
 type T = (key: string, opts?: Record<string, unknown>) => string;
 
 const pad = (n: number) => String(n).padStart(2, "0");
 
-/** HH:MM за годинником пристрою (без Intl). Лише підказка «до HH:MM» - статус визначає сервер (§33.9). */
+/** Час за годинником пристрою (без Intl). Лише підказка «до HH:MM» - статус визначає сервер (§33.9). */
 export function formatClock(iso: string): string {
   const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? "" : `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  return Number.isNaN(d.getTime()) ? "" : clockLabel(d.getHours(), d.getMinutes());
 }
 
-/** Момент UTC (`...Z`) у часі пристрою: «20 листопада, 10:15». */
+/** Момент UTC (`...Z`) у часі пристрою: «20 листопада, 10:15» / «November 20, 10:15». */
 function formatLocalWhen(iso: string): string {
   const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? "" : `${d.getDate()} ${uk.months[d.getMonth()]}, ${formatClock(iso)}`;
+  return Number.isNaN(d.getTime()) ? "" : tr("dates.dayMonthTime", { day: d.getDate(), month: list("months")[d.getMonth()], time: formatClock(iso) });
 }
 
 /** «м:сс» до моменту `iso`; 0 після спливу. */
