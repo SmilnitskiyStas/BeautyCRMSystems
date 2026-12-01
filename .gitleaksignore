@@ -18,3 +18,5 @@ aa140d83f5338095a49c68e22efa9c91338832d2:backend/BeautyCrm.Tests/Security/Harden
 deebb1f30cd53d3db594552b09554301ea57d05d:mobile/src/storage/__tests__/orderStore.test.ts:generic-api-key:22
 # Той самий синтетичний рядок після squash-мерджу PR #18 (новий SHA коміту).
 1b539522f2160b62ab16c34f3798d2afe0b2ee7b:mobile/src/storage/__tests__/orderStore.test.ts:generic-api-key:22
+# Назва ключа локального сховища mobile (PREFS_KEY = "beauty.prefs.v1"), не секрет.
+907a39d4fdc5f1af797fe316efdb0eaafb53e008:mobile/src/settings/prefs.ts:generic-api-key:15
