@@ -218,12 +218,44 @@ public static class ChatTemplates
     public const string SlotsIntro = "Ось вільний час.";
     public const string Help =
         "Я допоможу записатися, переглянути чи скасувати запис.\n/book — записатися\n/my — мої записи\n/cancel — скасувати запис\n" +
-        "/stop — не надсилати нагадування\nАбо просто напишіть питання.";
+        "/stop — не надсилати нагадування\n/reminders — спосіб нагадування\n/settings — мої налаштування\nАбо просто напишіть питання.";
 
     /// <summary>T-help за увімкненого маркетингу (<c>Marketing:Enabled</c> + модуль): додає /marketing (§26.9.2). Інакше команда відповіла б T-text-only.</summary>
     public const string HelpWithMarketing =
         "Я допоможу записатися, переглянути чи скасувати запис.\n/book — записатися\n/my — мої записи\n/cancel — скасувати запис\n" +
-        "/stop — не надсилати нагадування\n/marketing — акції та розсилки: дати чи відкликати згоду\nАбо просто напишіть питання.";
+        "/stop — не надсилати нагадування\n/reminders — спосіб нагадування\n/settings — мої налаштування\n" +
+        "/marketing — акції та розсилки: дати чи відкликати згоду\nАбо просто напишіть питання.";
+
+    public const string SettingsNoClient = "Налаштування з'являться після першого запису. Записатися — /book.";
+
+    /// <summary>Рівень згоди на маркетинг словами (спільно з T-marketing-menu і /settings).</summary>
+    public static string MarketingLevelLabel(string level, bool hasRow) => level switch
+    {
+        "full" => "повна інформація",
+        "selective" => "лише акції на ваші послуги",
+        _ => hasRow ? "розсилки вимкнено" : "ви ще не обирали, тому нічого не надсилаємо",
+    };
+
+    /// <summary>/settings: лише для клієнта розмови. Номер не показується: лише «є» і дві останні цифри.</summary>
+    public static string Settings(string? method, IReadOnlyList<short> offsets, string? phone, (string Level, bool HasRow)? marketing)
+    {
+        var reminders = method switch
+        {
+            ReminderMethods.Call => "дзвінок адміністратора напередодні",
+            ReminderMethods.Telegram when offsets.Count > 0 => $"нагадаємо {OffsetsText(offsets)} у Telegram",
+            null => "ще не обрано",
+            _ => "нагадувань не буде",
+        };
+        var digits = new string((phone ?? "").Where(char.IsAsciiDigit).ToArray());
+        var phoneLine = string.IsNullOrWhiteSpace(phone) ? "немає" : digits.Length >= 4 ? $"є (…{digits[^2..]})" : "є";
+        var sb = new StringBuilder("Ваші налаштування:\n")
+            .Append("Нагадування: ").Append(reminders).Append('\n')
+            .Append("Телефон: ").Append(phoneLine);
+        if (marketing is { } m) sb.Append("\nАкції та новини: ").Append(MarketingLevelLabel(m.Level, m.HasRow));
+        sb.Append("\nЗмінити спосіб нагадування — /reminders.");
+        if (marketing is not null) sb.Append(" Акції та новини — /marketing.");
+        return sb.ToString();
+    }
 
     /// <summary>T-my-list: нумерований перелік найближчих записів (дані з БД, назви знешкоджено).</summary>
     public static string MyList(IReadOnlyList<(DateTimeOffset StartsAt, string Timezone, string Service, string Specialist, string Location)> items)
@@ -271,12 +303,7 @@ public static class ChatTemplates
     /// <summary>T-marketing-menu: поточний рівень (<c>full|selective|none</c>, <paramref name="hasRow"/>=false - клієнт ще не обирав) + запрошення обрати.</summary>
     public static string MarketingMenu(string level, bool hasRow, bool buttons)
     {
-        var label = level switch
-        {
-            "full" => "повна інформація",
-            "selective" => "лише акції на ваші послуги",
-            _ => hasRow ? "розсилки вимкнено" : "ви ще не обирали, тому нічого не надсилаємо",
-        };
+        var label = MarketingLevelLabel(level, hasRow);
         return buttons
             ? $"Зараз: {label}. Оберіть:"
             : $"Зараз: {label}. Щоб не отримувати акції, напишіть «не надсилати акції».";

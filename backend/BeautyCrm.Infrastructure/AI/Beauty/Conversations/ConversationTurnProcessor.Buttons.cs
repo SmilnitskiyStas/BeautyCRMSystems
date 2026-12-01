@@ -271,10 +271,38 @@ public sealed partial class ConversationTurnProcessor
                 if (!await PassTemplateGateAsync(t, ct)) return;
                 await CommitAsync(t, await MarketingMenuReplyAsync(t, ct), null, null, ct);
                 return;
+            case ChatCommand.Reminders: // те саме меню, що й текст «нагадування»
+                if (!t.AutoReplies) { await SetStatusAsync(t.Batch, Processed, ct); return; }
+                await ShowReminderMenuAsync(t, ct);
+                return;
+            case ChatCommand.Settings:
+                if (!t.AutoReplies) { await SetStatusAsync(t.Batch, Processed, ct); return; }
+                if (!await PassTemplateGateAsync(t, ct)) return;
+                await CommitAsync(t, new Reply(await SettingsTextAsync(conv, ct), MessageSenderType.System), null, null, ct);
+                return;
             default: // Stop обробляє розбиття пакета; сюди не доходить
                 await HandleStopAsync(t, ct);
                 return;
         }
+    }
+
+    /// <summary>/settings: лише дані клієнта цієї розмови (RLS + фільтр за ClientId); марка маркетингу - лише за MarketingOn.</summary>
+    private async Task<string> SettingsTextAsync(Conversation conv, CancellationToken ct)
+    {
+        if (conv.ClientId is not { } clientId) return ChatTemplates.SettingsNoClient;
+        var client = await db.Clients.AsNoTracking().Where(c => c.Id == clientId && c.DeletedAt == null).Select(c => new { c.Phone }).FirstOrDefaultAsync(ct);
+        if (client is null) return ChatTemplates.SettingsNoClient; // видалений клієнт: жодних його налаштувань
+        var phone = client.Phone;
+        var pref = await db.ClientContactPreferences.AsNoTracking().Where(p => p.ClientId == clientId)
+            .Select(p => new { p.Method, p.OffsetsMinutes }).FirstOrDefaultAsync(ct);
+        (string, bool)? marketing = null;
+        if (MarketingOn)
+        {
+            var level = await db.MarketingConsents.AsNoTracking()
+                .Where(m => m.ClientId == clientId && m.Channel == MarketingConsentChannels.Telegram).Select(m => m.Level).FirstOrDefaultAsync(ct);
+            marketing = (level ?? MarketingConsentLevels.None, level is not null);
+        }
+        return ChatTemplates.Settings(pref?.Method, pref?.OffsetsMinutes ?? [], phone, marketing);
     }
 
     private Reply MyListReply(IReadOnlyList<ChatAppointmentInfo> items, bool buttons)
