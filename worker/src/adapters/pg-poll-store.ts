@@ -112,17 +112,17 @@ export class PgPollStore {
   }
 
   /** Telegram address (§22.5 step 6): the preference's conversation, else the client's latest one, in an active Telegram channel. */
-  async findTelegramConversation(clientId: string, preferredConversationId: string | null): Promise<string | null> {
+  async findTelegramConversation(clientId: string, preferredConversationId: string | null): Promise<{ id: string; language: string | null } | null> {
     return this.db.tx(async (c) => {
-      const sql = `SELECT c.id FROM beauty_conversations c
+      const sql = `SELECT c.id, c.language FROM beauty_conversations c
                    JOIN beauty_channels ch ON ch.tenant_id = c.tenant_id AND ch.id = c.channel_id
                    WHERE c.client_id = $1 AND ch.is_active AND lower(ch.type) = 'telegram'`;
       if (preferredConversationId) {
-        const pref = await c.query<{ id: string }>(`${sql} AND c.id = $2 LIMIT 1`, [clientId, preferredConversationId]);
-        if (pref.rows[0]) return pref.rows[0].id;
+        const pref = await c.query<{ id: string; language: string | null }>(`${sql} AND c.id = $2 LIMIT 1`, [clientId, preferredConversationId]);
+        if (pref.rows[0]) return pref.rows[0];
       }
-      const latest = await c.query<{ id: string }>(`${sql} ORDER BY c.last_message_at DESC NULLS LAST, c.created_at DESC LIMIT 1`, [clientId]);
-      return latest.rows[0]?.id ?? null;
+      const latest = await c.query<{ id: string; language: string | null }>(`${sql} ORDER BY c.last_message_at DESC NULLS LAST, c.created_at DESC LIMIT 1`, [clientId]);
+      return latest.rows[0] ?? null;
     });
   }
 

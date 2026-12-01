@@ -1,3 +1,4 @@
+import { tr } from "../i18n";
 import type { BeautyDeps, CampaignEnqueueOptions } from "../ports";
 import { DEFAULT_CLIENT_INTERVAL_DAYS, DEFAULT_MARKETING_DAILY_LIMIT, UNSUBSCRIBE_NOTE, UNSUBSCRIBE_NOTE_BUTTONS } from "./beauty-common";
 import { formatCode } from "./coupon-code";
@@ -81,10 +82,11 @@ export function formatServices(names: string[]): string {
 }
 
 /** First word of the full name, sanitized, <= 30 chars; empty / «Клієнт Telegram» -> «Вітаємо». */
-export function greetingName(fullName: string | null | undefined): string {
+export function greetingName(fullName: string | null | undefined, lang: unknown = "uk"): string {
   const clean = sanitizeLine(fullName, 80);
-  if (!clean || /^клієнт telegram$/i.test(clean)) return "Вітаємо";
-  return [...(clean.split(" ")[0] ?? "")].slice(0, 30).join("") || "Вітаємо";
+  const fallback = tr(lang, "winback.greeting");
+  if (!clean || /^(клієнт telegram|telegram client)$/i.test(clean)) return fallback;
+  return [...(clean.split(" ")[0] ?? "")].slice(0, 30).join("") || fallback;
 }
 
 /** §26.10 message: manager template + conditions (promo) + code + opt-out line, <= 3500 code points. No `parse_mode`. */

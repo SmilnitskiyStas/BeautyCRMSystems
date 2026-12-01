@@ -1,4 +1,5 @@
 import type { BeautyDeps } from "../ports";
+import { tr } from "../i18n";
 import { enqueueMessage } from "./beauty-common";
 
 export interface ReviewJobData { appointmentId: string }
@@ -11,7 +12,7 @@ export async function processReviewRequest(deps: BeautyDeps, data: ReviewJobData
   if (!client || client.optedOut) return "skipped"; // unsubscribed / preference none (TASK-760)
   const created = await enqueueMessage(deps, {
     tenantId: appt.tenantId, clientId: client.id, channel: client.channel, address: client.address,
-    text: "Дякуємо за візит! Залиште, будь ласка, відгук.",
+    text: tr(client.language, "review.ask"),
     idempotencyKey: `review:${appt.id}`, kind: "review",
   });
   return created ? "queued" : "skipped";

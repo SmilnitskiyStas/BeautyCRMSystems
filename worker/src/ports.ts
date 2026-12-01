@@ -32,6 +32,8 @@ export interface ClientInfo {
   /** Client unsubscribed (STOP) or has contact preference `none`: no review request / winback / campaign (TASK-760). Absent = false. */
   optedOut?: boolean;
   name?: string;
+  /** Мова останнього чату клієнта (beauty_conversations.language: en|uk); відсутня/невідома = en. */
+  language?: string | null;
 }
 
 export interface OutboundMessage {

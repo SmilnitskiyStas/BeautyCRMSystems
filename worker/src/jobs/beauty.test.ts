@@ -8,7 +8,7 @@ import { processWinback } from "./beauty-winback";
 import { processReviewRequest } from "./beauty-review";
 import { UNSUBSCRIBE_NOTE } from "./beauty-common";
 
-const client: ClientInfo = { id: "c1", tenantId: "t1", channel: "telegram", address: "42", marketingConsent: true };
+const client: ClientInfo = { id: "c1", tenantId: "t1", channel: "telegram", address: "42", marketingConsent: true, language: "uk" };
 const noConsent: ClientInfo = { ...client, id: "c2", marketingConsent: false };
 const NOW = new Date("2026-01-10T10:00:00Z");
 const appt = (over: Partial<AppointmentInfo> = {}): AppointmentInfo => ({
@@ -176,7 +176,7 @@ describe("marketing safeguards (unsubscribe, daily limit)", () => {
 });
 
 describe("confirmation", () => {
-  const emailClient: ClientInfo = { id: "c1", tenantId: "t1", channel: "email", address: "anna@example.com", marketingConsent: false, name: "Анна" };
+  const emailClient: ClientInfo = { id: "c1", tenantId: "t1", channel: "email", address: "anna@example.com", marketingConsent: false, name: "Анна", language: "uk" };
   const details = { locationName: "Салон Центр", locationAddress: "вул. Хрещатик, 1", timezone: "Europe/Kyiv", serviceName: "Манікюр", specialistName: "Олена" };
   const future = appt({ startsAt: new Date("2026-01-12T12:30:00Z"), reminderOption: "none" });
 

@@ -8,16 +8,16 @@ const Q = { startMinutes: parseClock("22:00"), endMinutes: parseClock("08:00") }
 
 describe("formatVisitTime (venue zone, never UTC)", () => {
   it("formatVisitTime_returns-local-weekday-date-time_for-kyiv", () => {
-    expect(formatVisitTime(new Date("2026-10-30T12:30:00Z"), KYIV)).toBe("пт, 30.10 о 14:30"); // EET (UTC+2) after the 25.10 switch
+    expect(formatVisitTime(new Date("2026-10-30T12:30:00Z"), KYIV, "uk")).toBe("пт, 30.10 о 14:30"); // EET (UTC+2) after the 25.10 switch
   });
   it("formatVisitTime_differs-by-zone_for-the-same-instant", () => {
     const t = new Date("2026-10-31T11:30:00Z");
-    expect(formatVisitTime(t, KYIV)).toBe("сб, 31.10 о 13:30");
-    expect(formatVisitTime(t, "America/New_York")).toBe("сб, 31.10 о 07:30");
+    expect(formatVisitTime(t, KYIV, "uk")).toBe("сб, 31.10 о 13:30");
+    expect(formatVisitTime(t, "America/New_York", "uk")).toBe("сб, 31.10 о 07:30");
   });
   it("formatVisitTime_follows-dst_summer-and-winter-offsets", () => {
-    expect(formatVisitTime(new Date("2026-07-10T11:00:00Z"), KYIV)).toBe("пт, 10.07 о 14:00"); // EEST UTC+3
-    expect(formatVisitTime(new Date("2026-01-09T11:00:00Z"), KYIV)).toBe("пт, 09.01 о 13:00"); // EET UTC+2
+    expect(formatVisitTime(new Date("2026-07-10T11:00:00Z"), KYIV, "uk")).toBe("пт, 10.07 о 14:00"); // EEST UTC+3
+    expect(formatVisitTime(new Date("2026-01-09T11:00:00Z"), KYIV, "uk")).toBe("пт, 09.01 о 13:00"); // EET UTC+2
   });
 });
 
@@ -64,7 +64,7 @@ describe("zonedTimeToUtc", () => {
 });
 
 describe("buildReminderText", () => {
-  const base = { service: "Манікюр", startsAt: new Date("2026-10-30T12:30:00Z"), timeZone: KYIV, locationName: "Салон", locationAddress: "вул. Хрещатик, 1" };
+  const base = { service: "Манікюр", startsAt: new Date("2026-10-30T12:30:00Z"), timeZone: KYIV, locationName: "Салон", locationAddress: "вул. Хрещатик, 1", lang: "uk" };
   it("contains-local-time_venue_and-stop-line_and-no-utc-marker", () => {
     const text = buildReminderText(base);
     expect(text).toContain("Нагадуємо про ваш візит: Манікюр, пт, 30.10 о 14:30.");
@@ -116,7 +116,7 @@ describe("buildEmailReminderText (канал email)", () => {
     expect(t).not.toContain("Адреса:");
   });
   it("telegram-text_is-unchanged_still-has-write-here-and-stop", () => {
-    const t = buildReminderText(base);
+    const t = buildReminderText({ ...base, lang: "uk" });
     expect(t).toContain("напишіть сюди");
     expect(t).toContain(STOP_LINE);
   });
