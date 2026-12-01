@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { usePrefs } from "@/settings/prefs";
 import { Alert, View } from "react-native";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -49,6 +50,7 @@ export default function AppointmentsScreen() {
 
 function AppointmentCard({ record }: { record: AppointmentRecord }) {
   const { t } = useTranslation();
+  usePrefs((p) => p.timeFormat); // перемальовка при зміні формату часу
   const qc = useQueryClient();
   const [result, setResult] = useState<CancelResult | null>(null);
   const [error, setError] = useState<string | null>(null);

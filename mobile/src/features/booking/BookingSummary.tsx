@@ -1,4 +1,5 @@
 import { Pressable, StyleSheet, Text, View } from "react-native";
+import { usePrefs } from "@/settings/prefs";
 import type { Service, Specialist } from "@beauty/booking-core";
 import { useTranslation } from "react-i18next";
 import type { ResolvedLocation } from "@/lib/locationSource";
@@ -24,6 +25,7 @@ export function BookingSummary({
   onChangeTime?: () => void;
 }) {
   const { t } = useTranslation();
+  usePrefs((p) => p.timeFormat); // перемальовка при зміні формату часу
   const address = locationAddress(location.address, location.city);
   const date = shortDateLabel(startsAt) ?? startsAt;
   const time = timeLabel(startsAt);

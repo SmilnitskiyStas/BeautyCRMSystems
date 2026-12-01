@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
+import { usePrefs } from "@/settings/prefs";
 import { StyleSheet, Text, View } from "react-native";
 import { useRouter } from "expo-router";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { ANY_SPECIALIST_ID } from "@beauty/booking-core";
 import { bookingErrorText } from "@/lib/bookingErrors";
-import { longDate, todayIn } from "@/lib/dates";
+import { longDate, timeLabel, todayIn } from "@/lib/dates";
 import { firstAvailable, monthOf } from "@/lib/calendar";
 import { bookingApi } from "@/services";
 import { useDraft } from "@/state/draft";
@@ -19,6 +20,7 @@ const HORIZON_DAYS = 62;
 /** Крок 4: дата (місячний календар за доступністю) і час. Майстра обирають на попередньому кроці. */
 export default function TimeScreen() {
   const { t } = useTranslation();
+  usePrefs((p) => p.timeFormat); // перемальовка при зміні формату часу
   const router = useRouter();
   const { location, service, specialist, specialistId, date } = useDraft();
   const { setDate, setSlot } = useDraft.getState();
@@ -113,7 +115,7 @@ export default function TimeScreen() {
           ? slots.data?.map((sl) => (
               <Chip
                 key={sl.startsAt}
-                label={sl.label}
+                label={timeLabel(sl.startsAt) ?? sl.label}
                 onPress={() => {
                   setSlot(sl);
                   router.push("/checkout");

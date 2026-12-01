@@ -1,5 +1,6 @@
 import { isClosedDate, type ClosedRules, type DateOption } from "@beauty/booking-core";
 import { list, tr } from "@/i18n";
+import { clockLabel } from "@/lib/clock";
 
 /**
  * Дати БЕЗ локалізованого Intl (ризик Hermes Intl: uk-UA може мовчки віддати en-US).
@@ -57,7 +58,7 @@ export function shortDateLabel(iso: string): string | null {
 /** «10:00» із ISO; не-ISO -> null. */
 export function timeLabel(iso: string): string | null {
   const m = /T(\d{2}):(\d{2})/.exec(iso);
-  return m ? `${m[1]}:${m[2]}` : null;
+  return m ? clockLabel(Number(m[1]), Number(m[2])) : null;
 }
 
 /** «ср, 13 листопада · 10:00» / «Wed, November 13 · 10:00». */

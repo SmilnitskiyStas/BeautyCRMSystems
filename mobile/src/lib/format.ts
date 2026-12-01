@@ -1,5 +1,6 @@
 import type { CancellationTerms } from "@beauty/booking-core";
 import { list, tr } from "@/i18n";
+import { clockLabel } from "@/lib/clock";
 
 /**
  * Форматування БЕЗ Intl (ризик Hermes Intl/uk-UA): `startsAt` - ISO зі зсувом закладу
@@ -9,7 +10,7 @@ export function formatWhen(iso: string): string {
   const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(iso);
   if (!m) return iso;
   const month = list("months")[Number(m[2]) - 1] ?? "";
-  return tr("dates.dayMonthTime", { day: Number(m[3]), month, time: `${m[4]}:${m[5]}` });
+  return tr("dates.dayMonthTime", { day: Number(m[3]), month, time: clockLabel(Number(m[4]), Number(m[5])) });
 }
 
 /** «900 ₴» (uk) / «₴900» (en); копійки лише коли вони є. */

@@ -1,4 +1,5 @@
 import { useCallback, useState } from "react";
+import { usePrefs } from "@/settings/prefs";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { useFocusEffect, useRouter } from "expo-router";
 import { useTranslation } from "react-i18next";
@@ -14,6 +15,7 @@ import { activeOrdersCount, nextAppointment } from "./shortcuts";
  */
 export function MyShortcuts() {
   const { t } = useTranslation();
+  usePrefs((p) => p.timeFormat); // перемальовка при зміні формату часу
   const router = useRouter();
   const [appts, setAppts] = useState<AppointmentRecord[] | null>(null);
   const [orders, setOrders] = useState<OrderRecord[] | null>(null);
