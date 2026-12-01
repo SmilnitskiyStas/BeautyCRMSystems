@@ -23,8 +23,12 @@ namespace BeautyCrm.Infrastructure.Data.Migrations
                 sql: "language IS NULL OR language IN ('en', 'uk')");
 
             // Наявні чати досі отримували лише українські тексти: фіксуємо це, щоб новий дефолт (en) торкався тільки нових розмов.
-            // Колонка в існуючій tenant-таблиці: RLS/FORCE та політика tenant_isolation лишаються без змін.
+            // Міграція виконується роллю-власником без app.tenant_id, а таблиця під FORCE RLS: без цього UPDATE зачепить 0 рядків.
+            // FORCE знімаємо лише на час UPDATE (як у beauty_chat_buttons / TASK-736); RLS лишається ENABLE, політика tenant_isolation не змінюється.
+            // Ідемпотентно: чіпає лише language IS NULL (на staging дані вже виправлено вручну).
+            migrationBuilder.Sql("ALTER TABLE beauty_conversations NO FORCE ROW LEVEL SECURITY;");
             migrationBuilder.Sql("UPDATE beauty_conversations SET language = 'uk' WHERE language IS NULL;");
+            migrationBuilder.Sql("ALTER TABLE beauty_conversations FORCE ROW LEVEL SECURITY;");
         }
 
         /// <inheritdoc />
