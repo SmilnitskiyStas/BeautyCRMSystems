@@ -110,7 +110,7 @@ async function addClient(s: Seed, o: { name?: string; lastVisit?: Date; channelT
     await q("INSERT INTO beauty_channels (id, tenant_id, type, name, credentials_encrypted, is_active, settings) VALUES ($1,$2,$3,'ch2',$4,true,'{}'::jsonb)",
       [channelId, s.tenantId, o.channelType, writeCredentials(KEY, { token: "T", webhookSecret: "s" })]);
   }
-  await q("INSERT INTO beauty_conversations (id, tenant_id, channel_id, client_id, external_chat_id) VALUES ($1,$2,$3,$4,$5)", [convId, s.tenantId, channelId, clientId, `777${clientId.slice(0, 6)}`]);
+  await q("INSERT INTO beauty_conversations (language, id, tenant_id, channel_id, client_id, external_chat_id) VALUES ('uk', $1,$2,$3,$4,$5)", [convId, s.tenantId, channelId, clientId, `777${clientId.slice(0, 6)}`]);
   await q("INSERT INTO beauty_marketing_consents (tenant_id, client_id, channel, level, source, text_version) VALUES ($1,$2,'telegram','full','chat','mc-v1')", [s.tenantId, clientId]);
   if (o.lastVisit) {
     await q(`INSERT INTO beauty_appointments (tenant_id, location_id, specialist_id, service_id, client_id, starts_at, duration_minutes, status, source, price_original, price_final, reminder_option)

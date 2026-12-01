@@ -32,8 +32,8 @@ describe("worker i18n", () => {
   it("formatVisitShort_uk-24h_en-12h", () => {
     const d = new Date("2026-10-30T12:30:00Z");
     expect(formatVisitShort(d, KYIV, "uk")).toBe("пт, 30.10 о 14:30");
-    expect(formatVisitShort(d, KYIV, "en")).toBe("Fri, 10/30 at 2:30 PM");
-    expect(formatVisitShort(d, KYIV)).toBe("Fri, 10/30 at 2:30 PM");
+    expect(formatVisitShort(d, KYIV, "en")).toBe("Fri, Oct 30 at 2:30 PM");
+    expect(formatVisitShort(d, KYIV)).toBe("Fri, Oct 30 at 2:30 PM");
   });
   it("formatVisitLong_localizes-month_and-survives-bad-zone", () => {
     const d = new Date("2026-01-12T12:30:00Z");
@@ -49,7 +49,7 @@ describe("worker i18n", () => {
   });
   it("buildReminderText_follows-language", () => {
     const base = { service: "Manicure", startsAt: new Date("2026-10-30T12:30:00Z"), timeZone: KYIV, locationName: "Salon", locationAddress: null };
-    expect(buildReminderText({ ...base, lang: null })).toContain("Reminder about your visit: Manicure, Fri, 10/30 at 2:30 PM.");
+    expect(buildReminderText({ ...base, lang: null })).toContain("Reminder about your visit: Manicure, Fri, Oct 30 at 2:30 PM.");
     expect(buildReminderText({ ...base, lang: "en" })).toContain("write “Stop”");
     expect(buildReminderText({ ...base, lang: "uk" })).toContain("Нагадуємо про ваш візит");
   });

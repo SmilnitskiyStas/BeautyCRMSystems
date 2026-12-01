@@ -72,7 +72,7 @@ async function seed(o: {
   const creds = writeCredentials(KEY, { token: o.token ?? "TG-TOKEN-123", webhookSecret: "s" });
   await q("INSERT INTO beauty_channels (id, tenant_id, type, name, credentials_encrypted, is_active) VALUES ($1,$2,$3,'ch',$4,true)",
     [channel, tenantId, o.channelType ?? "telegram", creds]);
-  await q("INSERT INTO beauty_conversations (id, tenant_id, channel_id, client_id, external_chat_id) VALUES ($1,$2,$3,$4,'555')",
+  await q("INSERT INTO beauty_conversations (language, id, tenant_id, channel_id, client_id, external_chat_id) VALUES ('uk', $1,$2,$3,$4,'555')",
     [conv, tenantId, channel, client]);
   const reminderId = randomUUID();
   const reminderAt = o.reminderAt === undefined ? new Date(starts.getTime() - 2 * 3_600_000) : o.reminderAt;

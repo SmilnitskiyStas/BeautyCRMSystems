@@ -23,7 +23,7 @@ export async function processConfirmation(deps: BeautyDeps, data: ConfirmationJo
   if (!d) return "skipped";
   const lang = client.language;
   const lines = [
-    `${client.name ? tr(lang, "confirm.hello_name", client.name) : tr(lang, "confirm.hello")} ${tr(lang, "confirm.booked")}`,
+    `${client.name && !/^(клієнт telegram|telegram client)$/i.test(client.name.trim()) ? tr(lang, "confirm.hello_name", client.name) : tr(lang, "confirm.hello")} ${tr(lang, "confirm.booked")}`,
     "",
     tr(lang, "confirm.location", d.locationName),
     ...(d.locationAddress ? [tr(lang, "confirm.address", d.locationAddress)] : []),

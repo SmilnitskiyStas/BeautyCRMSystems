@@ -170,7 +170,7 @@ public sealed class BeautyAssistant
         {
             await LogAsync(req, "chat_iterations_exhausted", target, AiActionStatus.Flagged, mode,
                 JsonSerializer.Serialize(new { iterations = maxIterations, hadSlots = turn.LastSlots is not null }), ct);
-            lastText = ChatFallbackText.Build(turn.LastSlots);
+            lastText = ChatFallbackText.Build(turn.LastSlots, turn.Language);
         }
         return new AssistantResult(lastText, false, null, suspicious, mode, Outcome(turn, mode), calls);
     }

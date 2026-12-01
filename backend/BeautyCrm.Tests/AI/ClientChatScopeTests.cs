@@ -692,7 +692,7 @@ public class ClientChatScopeTests
     public void prompt_uses_the_client_language_rule_and_chat_rules_only_for_client_chat()
     {
         var chat = PromptComposer.Compose(AiMode.Confirm, null, AiScope.ClientChat);
-        Assert.Contains("Відповідай мовою клієнта; якщо мову не визначено — українською", chat);
+        Assert.Contains("Відповідай мовою клієнта; якщо мову не визначено — мовою чату", chat);
         Assert.DoesNotContain("Відповідай українською,", chat);
         Assert.Contains("prepare_booking", chat);
         Assert.Contains("Ніколи не кажи, що запис створено", chat);

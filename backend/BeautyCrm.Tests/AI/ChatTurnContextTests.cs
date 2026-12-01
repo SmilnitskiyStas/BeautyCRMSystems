@@ -170,7 +170,7 @@ public class ChatTurnContextTests
         var r = await rig.Assistant(new ScriptedAiClient([.. script])).HandleAsync(rig.Req("Запиши"), default);
         Assert.Equal(6, r.LlmCalls);
         Assert.Contains("вільний час: 10:00", r.ReplyText);
-        Assert.Contains("вівторок, 08.01", r.ReplyText);
+        Assert.Contains("вт, 08.01", r.ReplyText);
         Assert.Contains(rig.Journal.Items, a => a.Action == "chat_iterations_exhausted");
 
         var rig2 = new Rig();

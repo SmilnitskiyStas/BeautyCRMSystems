@@ -211,6 +211,8 @@ public static partial class ChatStrings
         ["btn.no_need"] = "No need",
 
         // ---- button booking flow (T-flow-*) ----
+        ["fallback.need"] = "To find a slot, please tell me which service you are interested in, on which day and at what time.",
+        ["fallback.slots"] = "On {0} these times are free: {1}. Which time suits you? Reply and I will prepare the booking.",
         ["flow.continue"] = "Let's continue: ",
         ["flow.no_services"] = "There are no services available for online booking right now. I can pass your question to the administrator.",
         ["flow.no_days"] = "There are no free days in the near future.",

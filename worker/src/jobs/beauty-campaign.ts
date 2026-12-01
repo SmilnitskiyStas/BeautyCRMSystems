@@ -1,6 +1,6 @@
 import { tr } from "../i18n";
 import type { BeautyDeps, CampaignEnqueueOptions } from "../ports";
-import { DEFAULT_CLIENT_INTERVAL_DAYS, DEFAULT_MARKETING_DAILY_LIMIT, UNSUBSCRIBE_NOTE, UNSUBSCRIBE_NOTE_BUTTONS } from "./beauty-common";
+import { DEFAULT_CLIENT_INTERVAL_DAYS, DEFAULT_MARKETING_DAILY_LIMIT, unsubscribeNote } from "./beauty-common";
 import { formatCode } from "./coupon-code";
 import { localParts, sanitizeLine, stripFormatChars, zonedTimeToUtc } from "./reminder-time";
 
@@ -62,6 +62,8 @@ export interface CampaignTextInput {
   /** Plain (unformatted) code, only when the campaign carries a coupon. */
   code?: string;
   buttons: boolean;
+  /** Мова чату клієнта (en|uk) для службових рядків тексту; без неї - uk (як раніше). */
+  lang?: string | null;
 }
 
 const dateOf = (d: Date, tz: string): string => {
@@ -75,8 +77,8 @@ export function formatDiscount(type: "percent" | "fixed" | undefined, value: num
   return type === "percent" ? `${n}%` : `${n} ${currency}`;
 }
 
-export function formatServices(names: string[]): string {
-  if (names.length === 0) return "усі послуги";
+export function formatServices(names: string[], lang: unknown = "uk"): string {
+  if (names.length === 0) return tr(lang, "campaign.all_services");
   const shown = names.slice(0, 3).map((n) => sanitizeLine(n)).join(", ");
   return names.length > 3 ? `${shown} та ще ${names.length - 3}` : shown;
 }
@@ -92,22 +94,23 @@ export function greetingName(fullName: string | null | undefined, lang: unknown 
 /** §26.10 message: manager template + conditions (promo) + code + opt-out line, <= 3500 code points. No `parse_mode`. */
 export function renderCampaignText(i: CampaignTextInput): string {
   const discount = formatDiscount(i.discountType, i.discountValue, i.currencyLabel);
-  const service = formatServices(i.serviceNames);
+  const service = formatServices(i.serviceNames, i.lang ?? "uk");
   const from = i.validFrom ? dateOf(i.validFrom, i.timeZone) : "";
-  const to = i.validTo ? dateOf(new Date(i.validTo.getTime() - 1000), i.timeZone) : "без обмеження строку";
+  const lang = i.lang ?? "uk";
+  const to = i.validTo ? dateOf(new Date(i.validTo.getTime() - 1000), i.timeZone) : tr(lang, "campaign.no_end");
   const code = i.code ? formatCode(i.code) : "";
   const values: Record<string, string> = {
-    name: greetingName(i.clientName), discount, service, valid_from: from || "сьогодні", valid_to: to, code,
+    name: greetingName(i.clientName, lang), discount, service, valid_from: from || tr(lang, "campaign.today"), valid_to: to, code,
   };
   const body = stripFormatChars(i.template).replace(/\{(name|discount|service|valid_from|valid_to|code)\}/g, (_m, k: string) => sanitizeLine(values[k]!));
   const tail: string[] = [];
   if (i.type === "promo") {
-    const period = i.validTo ? `діє з ${values.valid_from} по ${to}` : `діє з ${values.valid_from}, ${to}`;
-    tail.push(`Умови: знижка ${discount} на ${service}, ${period}. Одна знижка на запис, не сумується з іншими акціями.`);
+    const period = i.validTo ? tr(lang, "campaign.period", values.valid_from!, to) : tr(lang, "campaign.period_open", values.valid_from!, to);
+    tail.push(tr(lang, "campaign.terms", discount, service, period));
   }
-  if (code && !i.template.includes("{code}")) tail.push(`Ваш код: ${code}`);
-  if (!i.buttons) tail.push(code ? `Щоб записатися зі знижкою, напишіть сюди код ${code}` : "Щоб записатися, напишіть «Записатися».");
-  tail.push(i.buttons ? UNSUBSCRIBE_NOTE_BUTTONS : UNSUBSCRIBE_NOTE);
+  if (code && !i.template.includes("{code}")) tail.push(tr(lang, "campaign.your_code", code));
+  if (!i.buttons) tail.push(code ? tr(lang, "campaign.book_with_code", code) : tr(lang, "campaign.book_plain"));
+  tail.push(unsubscribeNote(lang, i.buttons));
   const tailText = `\n\n${tail.join("\n")}`;
   const room = Math.max(0, MAX_TEXT_CODEPOINTS - [...tailText].length);
   const head = [...body].length > room ? [...body].slice(0, room).join("").trimEnd() : body;
@@ -115,9 +118,9 @@ export function renderCampaignText(i: CampaignTextInput): string {
 }
 
 /** Keyboard layout for `campaign_offer`: [🎟 Записатися зі знижкою | 📅 Записатися] (`co`), [🔕 Не надсилати акції] (`i:mkoff`). */
-export function buildCampaignKeyboard(token: string, withCoupon: boolean) {
-  const book = withCoupon ? "🎟 Записатися зі знижкою" : "📅 Записатися";
-  const off = "🔕 Не надсилати акції";
+export function buildCampaignKeyboard(token: string, withCoupon: boolean, lang: unknown = "uk") {
+  const book = tr(lang, withCoupon ? "campaign.btn_book_discount" : "campaign.btn_book");
+  const off = tr(lang, "campaign.btn_off");
   return {
     actions: { rows: [[{ label: book, data: `co:${token}` }], [{ label: off, data: "i:mkoff" }]] },
     options: [{ verb: "co", label: book }, { verb: "i:mkoff", label: off }],
