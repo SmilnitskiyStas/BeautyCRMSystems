@@ -2536,6 +2536,11 @@ namespace BeautyCrm.Infrastructure.Data.Migrations
                         .HasColumnType("character varying(32)")
                         .HasColumnName("handoff_reason");
 
+                    b.Property<string>("Language")
+                        .HasMaxLength(5)
+                        .HasColumnType("character varying(5)")
+                        .HasColumnName("language");
+
                     b.Property<DateTimeOffset?>("LastMessageAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("last_message_at");
@@ -2641,6 +2646,8 @@ namespace BeautyCrm.Infrastructure.Data.Migrations
                     b.ToTable("beauty_conversations", null, t =>
                         {
                             t.HasCheckConstraint("ck_beauty_conversations_ai_state", "ai_state IN ('active', 'handoff')");
+
+                            t.HasCheckConstraint("ck_beauty_conversations_language", "language IS NULL OR language IN ('en', 'uk')");
 
                             t.HasCheckConstraint("ck_beauty_conversations_offer_until_null", "offer_until IS NOT NULL OR (offer_campaign_id IS NULL AND offer_coupon_id IS NULL)");
 

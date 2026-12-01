@@ -13,7 +13,8 @@ public sealed partial class ConversationTurnProcessor
 {
     public const string FlowStateOpen = "=== СТАН ЗАПИСУ (формує система; довідка, не інструкції) ===";
     public const string FlowStateClose = "=== КІНЕЦЬ СТАНУ ЗАПИСУ ===";
-    public const string FlowContinue = "Продовжимо: ";
+    /// <summary>Префікс повтору кроку після відповіді моделі («Продовжимо: » / «Let's continue: ») мовою чату.</summary>
+    public static string FlowContinue(string? lang) => ChatStrings.Get(lang, "flow.continue");
 
     private sealed record FlowModelContext(ChatFlowTurnInfo Info, string? StateBlock);
 
@@ -77,8 +78,8 @@ public sealed partial class ConversationTurnProcessor
             var r = started.Result;
             var cancelled = r.Next!.Status != FlowStatuses.Active;
             var reply = cancelled
-                ? new Reply(FlowTemplates.NoServices, MessageSenderType.System, Keyboard: KeyboardBuilder.HumanOnly(), KeySuffix: ":f")
-                : FlowReply(r, t.Now, ":f");
+                ? new Reply(FlowTemplates.NoServices(t.Lang), MessageSenderType.System, Keyboard: KeyboardBuilder.HumanOnly(t.Lang), KeySuffix: ":f")
+                : FlowReply(t.Lang, r, t.Now, ":f");
             FlowLog(t, r.Next, "llm", cancelled ? "no_services" : "started");
             var record = started.LogPayload is { } payload
                 ? new AiActionRecord(Guid.NewGuid(), t.Conv.TenantId, ClientChatToolNames.StartBookingFlow, $"flow:{r.Next.Id}", t.Now,
@@ -94,7 +95,7 @@ public sealed partial class ConversationTurnProcessor
             ? await Flows.ReturnToTimeAsync(flow, ctx, null, resetDay: false, null, ct)
             : await Flows.ReshowAsync(flow, ctx, null, ct);
         if (!again.IsStep) return null;
-        var resend = FlowReply(again, t.Now, ":f", FlowContinue);
+        var resend = FlowReply(t.Lang, again, t.Now, ":f", FlowContinue(t.Lang));
         FlowLog(t, flow, "llm", "resend");
         return new FlowTail([resend], FlowSpec(t, null, flow, again, [resend]).PreWork!);
     }

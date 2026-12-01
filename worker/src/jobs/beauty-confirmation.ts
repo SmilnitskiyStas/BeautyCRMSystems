@@ -1,14 +1,12 @@
 import type { BeautyDeps } from "../ports";
+import { formatVisitLong, tr } from "../i18n";
 import { enqueueMessage } from "./beauty-common";
 
 export interface ConfirmationJobData { appointmentId: string }
 
-/** Дата й час візиту у часовій зоні закладу, напр. «12 січня 2026 р. о 14:30». */
-export function formatVisitTime(startsAt: Date, timezone: string): string {
-  const fmt = (o: Intl.DateTimeFormatOptions, tz: string) => new Intl.DateTimeFormat("uk-UA", { timeZone: tz, ...o }).format(startsAt);
-  let tz = timezone;
-  try { fmt({}, tz); } catch { tz = "UTC"; } // невалідна зона в даних не має валити лист
-  return `${fmt({ day: "numeric", month: "long", year: "numeric" }, tz)} о ${fmt({ hour: "2-digit", minute: "2-digit", hourCycle: "h23" }, tz)}`;
+/** Дата й час візиту у зоні закладу: «12 січня 2026 р. о 14:30» (uk) / «January 12, 2026 at 2:30 PM» (en). */
+export function formatVisitTime(startsAt: Date, timezone: string, lang?: unknown): string {
+  return formatVisitLong(startsAt, timezone, lang);
 }
 
 /**
@@ -23,16 +21,17 @@ export async function processConfirmation(deps: BeautyDeps, data: ConfirmationJo
   if (!client || !client.address) return "skipped";
   const d = await deps.data.getAppointmentDetails(appt.id);
   if (!d) return "skipped";
+  const lang = client.language;
   const lines = [
-    `${client.name ? `Вітаємо, ${client.name}!` : "Вітаємо!"} Ваш запис підтверджено.`,
+    `${client.name && !/^(клієнт telegram|telegram client)$/i.test(client.name.trim()) ? tr(lang, "confirm.hello_name", client.name) : tr(lang, "confirm.hello")} ${tr(lang, "confirm.booked")}`,
     "",
-    `Заклад: ${d.locationName}`,
-    ...(d.locationAddress ? [`Адреса: ${d.locationAddress}`] : []),
-    `Послуга: ${d.serviceName}`,
-    `Майстер: ${d.specialistName}`,
-    `Дата й час: ${formatVisitTime(appt.startsAt, d.timezone)}`,
+    tr(lang, "confirm.location", d.locationName),
+    ...(d.locationAddress ? [tr(lang, "confirm.address", d.locationAddress)] : []),
+    tr(lang, "confirm.service", d.serviceName),
+    tr(lang, "confirm.specialist", d.specialistName),
+    tr(lang, "confirm.datetime", formatVisitTime(appt.startsAt, d.timezone, lang)),
     "",
-    "Чекаємо на вас!",
+    tr(lang, "confirm.bye"),
   ];
   const created = await enqueueMessage(deps, {
     tenantId: appt.tenantId, clientId: client.id, channel: client.channel, address: client.address,

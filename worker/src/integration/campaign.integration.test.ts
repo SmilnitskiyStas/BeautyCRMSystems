@@ -79,7 +79,7 @@ async function seed(o: { type?: "promo" | "news"; coupon?: "none" | "personal" |
 async function addClient(s: Seed, o: { level?: "full" | "selective" | "none" | null; visited?: boolean; oldFlag?: boolean; lastVisit?: Date } = {}): Promise<ClientSeed> {
   const [clientId, convId, recipientId] = [randomUUID(), randomUUID(), randomUUID()];
   await q("INSERT INTO beauty_clients (id, tenant_id, full_name, phone, marketing_consent) VALUES ($1,$2,$3,$4,$5)", [clientId, s.tenantId, NAME, PHONE, o.oldFlag ?? false]);
-  await q("INSERT INTO beauty_conversations (id, tenant_id, channel_id, client_id, external_chat_id) VALUES ($1,$2,$3,$4,$5)", [convId, s.tenantId, s.channelId, clientId, `${CHAT}${clientId.slice(0, 6)}`]);
+  await q("INSERT INTO beauty_conversations (language, id, tenant_id, channel_id, client_id, external_chat_id) VALUES ('uk', $1,$2,$3,$4,$5)", [convId, s.tenantId, s.channelId, clientId, `${CHAT}${clientId.slice(0, 6)}`]);
   if (o.level !== null) {
     await q("INSERT INTO beauty_marketing_consents (tenant_id, client_id, channel, level, source, text_version) VALUES ($1,$2,'telegram',$3,'chat','mc-v1')", [s.tenantId, clientId, o.level ?? "full"]);
   }

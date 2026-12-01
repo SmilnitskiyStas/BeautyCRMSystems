@@ -14,6 +14,8 @@ public sealed record ChatPreparedBooking(
 public sealed class ChatTurnState
 {
     public ChatPreparedBooking? Prepared { get; set; }
+    /// <summary>Мова чату: підсумок запису (T-summary) формується нею. Типова - англійська.</summary>
+    public string Language { get; init; } = BeautyCrm.Infrastructure.AI.Beauty.Conversations.ChatLanguages.Default;
     public string? HandoffReason { get; set; }
     public int ToolErrors { get; set; }
     /// <summary>Остання відповідь find_slots цього ходу з вільними слотами (те, що побачила модель). Для коду-fallback при вичерпанні ітерацій (TASK-735).</summary>
@@ -270,7 +272,7 @@ public sealed partial class ClientChatToolbox(
         var p = r.Value!;
         var ttl = Math.Max(1, (int)Math.Round((p.ExpiresAt - time.GetUtcNow()).TotalMinutes));
         ctx.Turn!.Prepared = new ChatPreparedBooking(p.ProposalId, p.Summary, p.ExpiresAt, ttl,
-            ChatSummaryText.Format(p.Summary, ttl, options.CurrencyLabel));
+            ChatSummaryText.Format(ctx.Turn.Language, p.Summary, ttl, options.CurrencyLabel));
         await LogAsync(ctx, tool, $"proposal:{p.ProposalId}", AiActionStatus.Done, payload, ct);
 
         // Моделі: лише підсумок. Ні proposalId, ні токена, ні expiresAt.

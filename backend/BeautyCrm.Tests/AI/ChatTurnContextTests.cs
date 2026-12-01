@@ -28,8 +28,8 @@ public class ChatTurnContextTests
             new ClientChatToolbox(Port, Ports, Journal, Clock, Opts));
         public ChatContextBuilder Context => new(Port, Clock, Opts);
         public BeautyAssistant Assistant(ScriptedAiClient ai) => new(ai, Tools, Journal, Settings, Clock, null, Opts, Context);
-        public AiToolContext Ctx() => new(Tenant, null, AiMode.Confirm, AiScope.ClientChat, Conv, Port.Loc, new ChatTurnState());
-        public AssistantRequest Req(string t) => new(Tenant, null, t, null, AiScope.ClientChat, Conv, null, Port.Loc);
+        public AiToolContext Ctx() => new(Tenant, null, AiMode.Confirm, AiScope.ClientChat, Conv, Port.Loc, new ChatTurnState { Language = "uk" });
+        public AssistantRequest Req(string t) => new(Tenant, null, t, null, AiScope.ClientChat, Conv, null, Port.Loc, Language: "uk");
     }
 
     private static JsonElement J(object o) => JsonSerializer.SerializeToElement(o);
@@ -170,7 +170,7 @@ public class ChatTurnContextTests
         var r = await rig.Assistant(new ScriptedAiClient([.. script])).HandleAsync(rig.Req("Запиши"), default);
         Assert.Equal(6, r.LlmCalls);
         Assert.Contains("вільний час: 10:00", r.ReplyText);
-        Assert.Contains("вівторок, 08.01", r.ReplyText);
+        Assert.Contains("вт, 08.01", r.ReplyText);
         Assert.Contains(rig.Journal.Items, a => a.Action == "chat_iterations_exhausted");
 
         var rig2 = new Rig();

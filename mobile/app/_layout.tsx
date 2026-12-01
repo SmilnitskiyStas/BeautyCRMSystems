@@ -4,8 +4,8 @@ import { Stack } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import * as SplashScreen from "expo-splash-screen";
 import { useFonts } from "expo-font";
-import { Onest_400Regular, Onest_600SemiBold } from "@expo-google-fonts/onest";
-import { Unbounded_600SemiBold } from "@expo-google-fonts/unbounded";
+import { Onest_600SemiBold } from "@expo-google-fonts/onest";
+import { Inter_400Regular, Inter_600SemiBold } from "@expo-google-fonts/inter";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { useTranslation } from "react-i18next";
@@ -23,7 +23,7 @@ const queryClient = new QueryClient({
 
 export default function RootLayout() {
   const { t } = useTranslation();
-  const [loaded, error] = useFonts({ Onest_400Regular, Onest_600SemiBold, Unbounded_600SemiBold });
+  const [loaded, error] = useFonts({ Inter_400Regular, Inter_600SemiBold, Onest_600SemiBold });
 
   const upgradeRequired = useUpgrade((u) => u.required);
   const [cleaned, setCleaned] = useState(false);

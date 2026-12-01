@@ -90,9 +90,9 @@ public sealed class ChatGeoTransportUnitTests
     public async Task location_request_keyboard_is_sent_as_reply_keyboard_with_request_location()
     {
         var bot = new FakeBotApi();
-        var layout = ChatActionLayout.ForReply(ChatReplyKeyboard.LocationRequest());
+        var layout = ChatActionLayout.ForReply(ChatReplyKeyboard.LocationRequest("uk"));
         Assert.True(layout.IsValid());
-        await Adapter(bot).SendAsync(new OutboundMessage(Guid.NewGuid(), "telegram", "100", FlowTemplates.GeoOffer, null, layout), default);
+        await Adapter(bot).SendAsync(new OutboundMessage(Guid.NewGuid(), "telegram", "100", FlowTemplates.GeoOffer("uk"), null, layout), default);
         var markup = JsonDocument.Parse(Assert.Single(bot.Messages).Markup!).RootElement;
         Assert.True(markup.GetProperty("one_time_keyboard").GetBoolean());
         Assert.True(markup.GetProperty("resize_keyboard").GetBoolean());
@@ -106,7 +106,7 @@ public sealed class ChatGeoTransportUnitTests
     [Fact]
     public void location_request_actions_json_round_trips()
     {
-        var parsed = ChatActionLayout.TryParse(ChatReplyKeyboard.LocationRequest().ToActionsJson());
+        var parsed = ChatActionLayout.TryParse(ChatReplyKeyboard.LocationRequest("uk").ToActionsJson());
         Assert.NotNull(parsed?.Reply);
         Assert.True(parsed!.Reply!.Rows[0][0].RequestLocation);
         Assert.False(parsed.Reply.Rows[1][0].RequestLocation);
@@ -135,15 +135,15 @@ public sealed class ChatGeoTransportUnitTests
     [InlineData(100.4, "100 км")]
     [InlineData(468.7, "469 км")]
     public void distance_is_formatted_with_comma_and_whole_km_from_100(double km, string expected) =>
-        Assert.Equal(expected, FlowTemplates.Distance(km));
+        Assert.Equal(expected, FlowTemplates.Distance("uk", km));
 
     [Fact]
     public void near_label_fits_the_button_limit_and_keeps_the_distance()
     {
-        var label = FlowTemplates.NearLabel(new string('Ж', 60), 12.34);
+        var label = FlowTemplates.NearLabel("uk", new string('Ж', 60), 12.34);
         Assert.True(label.EnumerateRunes().Count() <= ChatKeyboardLayout.MaxLabel);
         Assert.EndsWith(" · 12,3 км", label);
-        Assert.Equal("Центр", FlowTemplates.NearLabel("Центр", null));
+        Assert.Equal("Центр", FlowTemplates.NearLabel("uk", "Центр", null));
     }
 
     [Fact]
@@ -330,8 +330,8 @@ public sealed class ChatGeoTransportTests : IClassFixture<PostgresRlsFixture>
 
         for (var i = 0; i < 8; i++) await SendLocationAsync(h, s, ClientLat, ClientLon);
 
-        Assert.Equal(1, h.Bot.Messages.Count(m => m.Text == ChatTemplates.RateLimited));
-        var near = h.Bot.Messages.Count(m => m.Text == FlowTemplates.LocationNear);
+        Assert.Equal(1, h.Bot.Messages.Count(m => m.Text == ChatTemplates.RateLimited("uk")));
+        var near = h.Bot.Messages.Count(m => m.Text == FlowTemplates.LocationNear("uk"));
         Assert.InRange(near, 1, 4); // решта понад ліміт - без ReshowAsync і без вихідних
         Assert.Empty(h.Ai.Calls);
     }
@@ -349,7 +349,7 @@ public sealed class ChatGeoTransportTests : IClassFixture<PostgresRlsFixture>
         Assert.Equal(4, Inline(list).Count(b => b.Data.StartsWith("fl:", StringComparison.Ordinal)));
 
         var offer = Assert.Single(h.Bot.Messages, IsReplyMarkup);
-        Assert.Equal(FlowTemplates.GeoOffer, offer.Text);
+        Assert.Equal(FlowTemplates.GeoOffer("uk"), offer.Text);
         Assert.True(JsonDocument.Parse(offer.Markup!).RootElement.GetProperty("keyboard")[0][0].GetProperty("request_location").GetBoolean());
         Assert.True(h.Bot.Messages.ToList().IndexOf(list) < h.Bot.Messages.ToList().IndexOf(offer)); // inline-список першим
         Assert.Empty(Inline(offer)); // inline і reply не змішуються на одному повідомленні
@@ -402,9 +402,9 @@ public sealed class ChatGeoTransportTests : IClassFixture<PostgresRlsFixture>
 
         var sent = h.Bot.Messages.Skip(before).ToList();
         Assert.Equal(2, sent.Count);
-        Assert.Equal(FlowTemplates.LocationThanks, sent[0].Text);
+        Assert.Equal(FlowTemplates.LocationThanks("uk"), sent[0].Text);
         Assert.True(IsRemoveKeyboard(sent[0])); // reply-клавіатуру прибрано окремим повідомленням
-        Assert.Equal(FlowTemplates.LocationNear, sent[1].Text);
+        Assert.Equal(FlowTemplates.LocationNear("uk"), sent[1].Text);
         Assert.DoesNotContain("Подол", sent[1].Text); // перелік закладів у тіло не потрапляє
 
         // inline-версія: найближчі першими, відстані в підписах, заклад без координат - в кінці без відстані
@@ -414,11 +414,11 @@ public sealed class ChatGeoTransportTests : IClassFixture<PostgresRlsFixture>
         Assert.StartsWith("Подол · ", labels[1]);
         Assert.StartsWith("Салон Центр · ", labels[2]);
         Assert.Equal("Без координат", labels[3]);
-        Assert.Contains(Inline(sent[1]), b => b.Text == FlowTemplates.NavLabel(FlowNav.Cancel, false));
+        Assert.Contains(Inline(sent[1]), b => b.Text == FlowTemplates.NavLabel("uk", FlowNav.Cancel, false));
 
         // збережена версія: порядок назви, без відстаней
         var outbound = await h.OutboundAsync(s);
-        var near = Assert.Single(outbound, m => m.Body == FlowTemplates.LocationNear);
+        var near = Assert.Single(outbound, m => m.Body == FlowTemplates.LocationNear("uk"));
         Assert.DoesNotContain("км", near.Actions!);
         var stored = ChatKeyboardLayout.ReadLabels(near.Actions).Where(l => !l.StartsWith("✖") && !l.StartsWith("⬅")).ToList();
         Assert.Equal(["Без координат", "Оболонь", "Подол", "Салон Центр"], stored);
@@ -469,11 +469,11 @@ public sealed class ChatGeoTransportTests : IClassFixture<PostgresRlsFixture>
         var near = h.Bot.Messages.Skip(before).Last();
         var inline = Inline(near);
         Assert.Equal(5, inline.Count(b => b.Data.StartsWith("fl:", StringComparison.Ordinal)));
-        var all = inline.First(b => b.Text == FlowTemplates.AllLocationsLabel);
+        var all = inline.First(b => b.Text == FlowTemplates.AllLocationsLabel("uk"));
 
         await h.PressAsync(s, all.Data, Ref(near));
         var plain = LastInline(h); // після списку, за контрактом (reply_keyboard_open_at = NULL), може йти повторна пропозиція гео
-        Assert.StartsWith(FlowTemplates.GeoReset, plain.Text);
+        Assert.StartsWith(FlowTemplates.GeoReset("uk"), plain.Text);
         Assert.Contains("Оберіть заклад", plain.Text);
         Assert.DoesNotContain(" км", string.Join("|", Inline(plain).Select(b => b.Text)));
         Assert.Equal("location", (await FlowsAsync(s)).Single().Step);
@@ -496,7 +496,7 @@ public sealed class ChatGeoTransportTests : IClassFixture<PostgresRlsFixture>
 
         var sent = h.Bot.Messages.Skip(before).ToList();
         Assert.Equal(2, sent.Count);
-        Assert.Equal(FlowTemplates.LocationRetry, sent[0].Text);
+        Assert.Equal(FlowTemplates.LocationRetry("uk"), sent[0].Text);
         Assert.True(IsRemoveKeyboard(sent[0]));
         Assert.Contains("Оберіть заклад", sent[1].Text);
         Assert.Equal(4, Inline(sent[1]).Count(b => b.Data.StartsWith("fl:", StringComparison.Ordinal)));
@@ -515,10 +515,10 @@ public sealed class ChatGeoTransportTests : IClassFixture<PostgresRlsFixture>
         var version = (await FlowsAsync(s)).Single().Version;
         var before = h.Bot.Messages.Count;
 
-        await h.SayAsync(s, ChatReplyKeyboard.DeclineLocationLabel);
+        await h.SayAsync(s, ChatReplyKeyboard.DeclineLocationLabel("uk"));
 
         var reply = Assert.Single(h.Bot.Messages.Skip(before));
-        Assert.Equal(FlowTemplates.GeoDeclined, reply.Text);
+        Assert.Equal(FlowTemplates.GeoDeclined("uk"), reply.Text);
         Assert.True(IsRemoveKeyboard(reply));
         Assert.Equal(version, (await FlowsAsync(s)).Single().Version); // список без змін
         Assert.Null((await h.ConversationAsync(s)).ReplyKeyboardOpenAt);
@@ -556,7 +556,7 @@ public sealed class ChatGeoTransportTests : IClassFixture<PostgresRlsFixture>
         await SendLocationAsync(h, s, ClientLat, ClientLon); // повтор у межах 10 хв - тиша
 
         Assert.Single(h.Bot.Messages);
-        Assert.Equal(FlowTemplates.LocationUnused, h.Bot.Messages[0].Text);
+        Assert.Equal(FlowTemplates.LocationUnused("en"), h.Bot.Messages[0].Text);
         Assert.Contains("result=geo_unused", h.Logs.All);
         Assert.Equal(0, h.Signals.TransientLocationCount); // координати забрано й відкинуто
         Assert.Empty(await TablesContainingAsync(s.TenantId, ClientNumbers[0], ClientNumbers[1]));
@@ -577,7 +577,7 @@ public sealed class ChatGeoTransportTests : IClassFixture<PostgresRlsFixture>
         var inbound = (await h.MessagesAsync(s)).Single(m => m.Direction == MessageDirection.Inbound && m.Body == "[location]");
         Assert.Equal(InboundKinds.Unsupported, inbound.Kind);
         Assert.Equal(version, (await FlowsAsync(s)).Single().Version); // пересортування не було
-        Assert.DoesNotContain(h.Bot.Messages, m => m.Text == FlowTemplates.LocationThanks);
+        Assert.DoesNotContain(h.Bot.Messages, m => m.Text == FlowTemplates.LocationThanks("uk"));
         Assert.Equal(0, h.Signals.TransientLocationCount);
         Assert.Empty(await TablesContainingAsync(s.TenantId, ClientNumbers[0], ClientNumbers[1]));
     }

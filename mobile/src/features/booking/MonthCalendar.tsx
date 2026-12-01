@@ -8,7 +8,6 @@ import { longDate } from "@/lib/dates";
 import { colors, fonts, radius, space, TOUCH } from "@/theme";
 
 const WEEK_HEAD = [1, 2, 3, 4, 5, 6, 0].map((i) => uk.weekdaysShort[i]); // пн..нд
-const TINT = "#EBDDE7";
 
 /** Місячна сітка (пн-нд) зі станами доступності; навігація місяців у межах завантажених даних. */
 export function MonthCalendar({
@@ -149,7 +148,7 @@ const s = StyleSheet.create({
   head: { flex: 1, textAlign: "center", fontFamily: fonts.bodyMedium, fontSize: 12, color: colors.muted, paddingVertical: space.xs },
   cellBox: { flex: 1, minHeight: TOUCH, alignItems: "center", justifyContent: "center", padding: 1 },
   cell: { width: "100%", minHeight: TOUCH - 2, borderRadius: radius.md, alignItems: "center", justifyContent: "center" },
-  cAvail: { backgroundColor: TINT, borderWidth: 1, borderColor: colors.primary },
+  cAvail: { backgroundColor: colors.tint, borderWidth: 1, borderColor: colors.primary },
   cOn: { backgroundColor: colors.primary },
   cFull: { backgroundColor: colors.bg },
   cClosed: { backgroundColor: "transparent" },

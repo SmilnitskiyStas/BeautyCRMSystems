@@ -27,12 +27,12 @@ const clientSql = (onlyTelegram: boolean) => `
   SELECT cl.id, cl.tenant_id, cl.full_name, coalesce(mc.level <> 'none', false) AS marketing_consent, cl.unsubscribed,
          coalesce(pref.method = 'none', false) AS pref_none,
          COALESCE(conv.external_chat_id, NULLIF(btrim(cl.email), '')) AS external_chat_id,
-         COALESCE(conv.type, 'email') AS type
+         COALESCE(conv.type, 'email') AS type, conv.language
   FROM beauty_clients cl
   LEFT JOIN beauty_marketing_consents mc ON mc.tenant_id = cl.tenant_id AND mc.client_id = cl.id AND mc.channel = 'telegram'
   LEFT JOIN beauty_client_contact_preferences pref ON pref.tenant_id = cl.tenant_id AND pref.client_id = cl.id
   LEFT JOIN LATERAL (
-    SELECT c.external_chat_id, ch.type FROM beauty_conversations c
+    SELECT c.external_chat_id, ch.type, c.language FROM beauty_conversations c
     JOIN beauty_channels ch ON ch.id = c.channel_id AND ch.is_active
     WHERE c.client_id = cl.id${onlyTelegram ? " AND lower(ch.type) = 'telegram'" : ""}
     ORDER BY c.last_message_at DESC NULLS LAST, c.created_at DESC LIMIT 1
@@ -45,12 +45,13 @@ const CLIENT_SQL_TELEGRAM = clientSql(true);
 
 interface ClientRow {
   id: string; tenant_id: string; full_name: string; marketing_consent: boolean; unsubscribed: boolean; pref_none: boolean;
-  external_chat_id: string; type: string;
+  external_chat_id: string; type: string; language: string | null;
 }
 const toClient = (r: ClientRow): ClientInfo => ({
   id: r.id, tenantId: r.tenant_id, channel: toAdapterId(r.type), address: r.external_chat_id,
   // Unsubscribed or preference `none` (STOP) overrides consent. Reminders do not look at these flags (they have their own checks).
   marketingConsent: r.marketing_consent && !r.unsubscribed && !r.pref_none, optedOut: r.unsubscribed || r.pref_none, name: r.full_name,
+  language: r.language,
 });
 
 /** beauty_messages.actions -> layout; tolerant to key casing (.NET `Rows/Label/Data`), anything malformed = no keyboard. */

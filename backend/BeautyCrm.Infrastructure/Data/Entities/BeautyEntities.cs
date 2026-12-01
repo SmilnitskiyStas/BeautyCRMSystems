@@ -363,6 +363,8 @@ public class Conversation : TenantEntity
     public Guid? OfferCampaignId { get; set; }
     public Guid? OfferCouponId { get; set; }
     public DateTimeOffset? OfferUntil { get; set; }
+    /// <summary>Мова спілкування бота в цьому чаті: <c>en</c> | <c>uk</c>. NULL - клієнт ще не обирав, діє типова (англійська).</summary>
+    public string? Language { get; set; }
 
     public Channel? Channel { get; set; }
     public Client? Client { get; set; }

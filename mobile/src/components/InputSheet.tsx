@@ -97,7 +97,7 @@ export function InputSheet({
 }
 
 const s = StyleSheet.create({
-  overlay: { flex: 1, justifyContent: "flex-end", backgroundColor: "rgba(30,27,46,0.45)" },
+  overlay: { flex: 1, justifyContent: "flex-end", backgroundColor: colors.scrim },
   panel: { backgroundColor: colors.surface, borderTopLeftRadius: radius.lg, borderTopRightRadius: radius.lg, padding: space.lg, gap: space.sm },
   label: { fontFamily: fonts.bodyMedium, fontSize: 14, color: colors.text },
   input: { minHeight: TOUCH, borderWidth: 1, borderColor: colors.primary, borderRadius: radius.md, backgroundColor: colors.surface, paddingHorizontal: space.md, fontFamily: fonts.body, fontSize: 16, color: colors.text },
