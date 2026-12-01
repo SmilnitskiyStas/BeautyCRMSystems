@@ -68,7 +68,8 @@ public sealed class TelegramAdapter(HttpClient http, IChannelCredentialsProvider
     public static readonly IReadOnlyList<(string Command, string Description)> BotCommands =
     [
         ("start", "Почати"), ("book", "Записатися"), ("my", "Мої записи"),
-        ("cancel", "Скасувати запис"), ("stop", "Вимкнути нагадування"), ("marketing", "Новини й акції"), ("help", "Допомога"),
+        ("cancel", "Скасувати запис"), ("stop", "Вимкнути нагадування"), ("reminders", "Спосіб нагадування"), ("settings", "Мої налаштування"),
+        ("marketing", "Новини й акції"), ("help", "Допомога"),
     ];
 
     public const string SecretHeader = "X-Telegram-Bot-Api-Secret-Token";

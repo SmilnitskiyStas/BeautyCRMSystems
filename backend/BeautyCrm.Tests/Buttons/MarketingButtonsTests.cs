@@ -125,7 +125,7 @@ public sealed class MarketingButtonsUnitTests
     [Fact]
     public async Task setMyCommands_has_marketing_after_stop_for_default_and_uk_menu()
     {
-        Assert.Equal(["start", "book", "my", "cancel", "stop", "marketing", "help"], TelegramAdapter.BotCommands.Select(c => c.Command).ToArray());
+        Assert.Equal(["start", "book", "my", "cancel", "stop", "reminders", "settings", "marketing", "help"], TelegramAdapter.BotCommands.Select(c => c.Command).ToArray());
         var rec = new TgRecorder();
         await new TelegramAdapter(new HttpClient(rec), new ChCreds()).SyncCommandsAsync(default);
         var calls = rec.Of("setMyCommands");
@@ -134,8 +134,8 @@ public sealed class MarketingButtonsUnitTests
         {
             using var d = JsonDocument.Parse(c.Body);
             var cmds = d.RootElement.GetProperty("commands").EnumerateArray().ToList();
-            Assert.Equal("marketing", cmds[5].GetProperty("command").GetString());
-            Assert.Equal("Новини й акції", cmds[5].GetProperty("description").GetString());
+            Assert.Equal("marketing", cmds[7].GetProperty("command").GetString());
+            Assert.Equal("Новини й акції", cmds[7].GetProperty("description").GetString());
             Assert.All(cmds, x => Assert.True(x.GetProperty("description").GetString()!.Length <= 256));
         }
     }
