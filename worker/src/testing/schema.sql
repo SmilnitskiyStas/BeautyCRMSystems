@@ -9463,4 +9463,32 @@ BEGIN
     VALUES ('20261124195020_beauty_service_categories', '8.0.11');
     END IF;
 END $EF$;
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261201192424_beauty_conversation_language') THEN
+    ALTER TABLE beauty_conversations ADD language character varying(5);
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261201192424_beauty_conversation_language') THEN
+    ALTER TABLE beauty_conversations ADD CONSTRAINT ck_beauty_conversations_language CHECK (language IS NULL OR language IN ('en', 'uk'));
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261201192424_beauty_conversation_language') THEN
+    UPDATE beauty_conversations SET language = 'uk' WHERE language IS NULL;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261201192424_beauty_conversation_language') THEN
+    INSERT INTO "__EFMigrationsHistory" (migration_id, product_version)
+    VALUES ('20261201192424_beauty_conversation_language', '8.0.11');
+    END IF;
+END $EF$;
 COMMIT;
