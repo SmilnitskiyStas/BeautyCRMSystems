@@ -236,6 +236,14 @@ public static class ChatTemplates
     public static string LanguageChoose(string? lang) =>
         $"{S(ChatLanguages.En, "language.choose")} / {S(ChatLanguages.Uk, "language.choose")}\n" + F(lang, "language.current", ChatLanguages.NativeName(L(lang)));
 
+    /// <summary>Перший /start (мову ще не обирали): двомовне запрошення обрати мову, без рядка «Current».</summary>
+    public static string LanguageFirst(bool buttons) =>
+        S(ChatLanguages.En, "language.welcome") + "\n" + S(ChatLanguages.Uk, "language.welcome")
+        + (buttons ? "" : "\n" + S(ChatLanguages.En, "language.text_hint"));
+
+    /// <summary>Перший вибір мови: підтвердження + привітання вже обраною мовою.</summary>
+    public static string LanguageSetFirst(string? newLang) => S(newLang, "language.set") + "\n\n" + Greeting(newLang);
+
     /// <summary>Те саме без кнопок (канал без клавіатур): підказка текстом.</summary>
     public static string LanguageChooseText(string? lang) => LanguageChoose(lang) + "\n" + S(lang, "language.text_hint");
 

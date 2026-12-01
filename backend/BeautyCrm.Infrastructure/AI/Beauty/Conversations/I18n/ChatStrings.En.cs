@@ -129,6 +129,7 @@ public static partial class ChatStrings
         ["cmd.marketing"] = "Offers and news",
         ["cmd.help"] = "Help",
         // ---- language ----
+        ["language.welcome"] = "👋 Welcome! Which language would you like to chat in? Choose below:",
         ["language.choose"] = "Choose your language:",
         ["language.current"] = "Current: {0}.",
         ["language.set"] = "Done, we'll continue in English.",

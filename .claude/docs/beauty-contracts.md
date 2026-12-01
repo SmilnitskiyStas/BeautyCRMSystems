@@ -6692,6 +6692,7 @@ EF: `ProductImage : TenantEntity` (`ProductId`, `StorageKey`, `Mime`, `SizeBytes
 
 ### §35.1. Правила
 - Мови: `en` (типова) і `uk`. Нова розмова без вибору й `NULL` у БД = `en`; невідоме значення читається як `en` (`ChatLanguages.Normalize`).
+- Перший `/start` у чаті без обраної мови (`language IS NULL`) не вітає, а показує двомовне запрошення з кнопками мови; після вибору приходить підтвердження + привітання обраною мовою. Наступні `/start` — лише привітання.
 - Вибір: команда `/language` (синоніми `/lang`, `/mova`) показує кнопки «🇬🇧 English / 🇺🇦 Українська» (stateless-дієслова `i:len` / `i:luk`, дозволені й у handoff); у каналі без кнопок працює текст «English» / «Українська» (також «language»/«мова» показують меню). Підтвердження приходить уже НОВОЮ мовою з головним меню новою мовою.
 - Мова зберігається на розмові (клієнт/чат): `beauty_conversations.language varchar(5) NULL`, CHECK `ck_beauty_conversations_language` (`NULL | en | uk`). Міграція `20261201192424_beauty_conversation_language`: існуючі розмови отримують `uk` (поведінка до зміни), нові — `NULL` (= en). RLS не змінювалась: колонка в таблиці з `tenant_isolation`; UPDATE іде в транзакції ходу під `app.tenant_id`.
 - Тексти: словники `ChatStrings.Uk` / `ChatStrings.En` (`backend/.../AI/Beauty/Conversations/I18n/`) з однаковим набором ключів і плейсхолдерів (перевіряє `ChatLanguageTests`). Нові тексти додаються лише парою. Форматування дат, місяців, 12/24-год часу, тривалості й цін — `ChatFormat` (uk: `31.10`, `14:30`, `900 ₴`; en: `Oct 31`, `2:30 PM`, `₴900`; інша валюта: `900 USD`).

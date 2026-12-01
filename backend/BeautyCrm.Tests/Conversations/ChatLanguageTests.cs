@@ -89,14 +89,32 @@ public sealed class ChatLanguageTests : IClassFixture<PostgresRlsFixture>
     private static string? Language(Infrastructure.Data.Entities.Conversation c) => c.Language;
 
     [SkippableFact]
-    public async Task new_conversation_defaults_to_english()
+    public async Task first_start_asks_for_the_language_and_greets_in_the_chosen_one()
     {
         var (h, seed) = New();
         var s = await seed;
         await h.SayAsync(s, "/start", kind: InboundKinds.Command);
 
-        Assert.Equal(ChatTemplates.Greeting("en"), h.Bot.Messages.First().Text);
-        Assert.Null(Language(await h.ConversationAsync(s))); // NULL = «ще не обирали», читається як en
+        var invite = h.Bot.Messages.First();
+        Assert.Equal(ChatTemplates.LanguageFirst(true), invite.Text);
+        Assert.Contains("\"i:len\"", invite.Markup);
+        Assert.Contains("\"i:luk\"", invite.Markup);
+        Assert.Null(Language(await h.ConversationAsync(s))); // ще не обирали: читається як en
+
+        await h.PressAsync(s, "i:luk", invite.MessageId.ToString());
+        Assert.Equal("uk", (await h.ConversationAsync(s)).Language);
+        Assert.Equal(ChatTemplates.LanguageSetFirst("uk"), h.Bot.Messages.Last().Text); // підтвердження + привітання українською
+        Assert.Contains(ChatTemplates.Greeting("uk"), h.Bot.Messages.Last().Text);
+    }
+
+    [SkippableFact]
+    public async Task start_after_the_choice_gives_only_the_greeting()
+    {
+        var (h, seed) = New();
+        var s = await seed;
+        await h.SayAsync(s, "English");
+        await h.SayAsync(s, "/start", kind: InboundKinds.Command);
+        Assert.Equal(ChatTemplates.Greeting("en"), h.Bot.Messages.Last().Text);
     }
 
     [SkippableFact]
@@ -122,7 +140,7 @@ public sealed class ChatLanguageTests : IClassFixture<PostgresRlsFixture>
 
         await h.PressAsync(s, "i:luk", menu.MessageId.ToString());
         Assert.Equal("uk", (await h.ConversationAsync(s)).Language);
-        Assert.Equal(ChatTemplates.LanguageSet("uk"), h.Bot.Messages.Last(m => m.Text == ChatTemplates.LanguageSet("uk")).Text);
+        Assert.Equal(ChatTemplates.LanguageSetFirst("uk"), h.Bot.Messages.Last().Text); // перший вибір: з привітанням
 
         await h.SayAsync(s, "/start", kind: InboundKinds.Command);
         Assert.Equal(ChatTemplates.Greeting("uk"), h.Bot.Messages.Last().Text);
@@ -144,7 +162,7 @@ public sealed class ChatLanguageTests : IClassFixture<PostgresRlsFixture>
         await h.SayAsync(s, text);
 
         Assert.Equal(expected, (await h.ConversationAsync(s)).Language);
-        Assert.Equal(ChatTemplates.LanguageSet(expected), h.Bot.Messages.Last().Text);
+        Assert.Equal(ChatTemplates.LanguageSetFirst(expected), h.Bot.Messages.Last().Text);
     }
 
     [SkippableFact]
@@ -153,7 +171,7 @@ public sealed class ChatLanguageTests : IClassFixture<PostgresRlsFixture>
         var (h, seed) = New();
         var s = await seed;
         await h.SayAsync(s, "Українська", chat: "100");
-        await h.SayAsync(s, "/start", chat: "200", kind: InboundKinds.Command); // інший чат: свій дефолт
+        await h.SayAsync(s, "/start", chat: "200", kind: InboundKinds.Command); // інший чат: ще питає мову
 
         Assert.Equal("uk", (await h.ConversationAsync(s, "100")).Language);
         Assert.Null((await h.ConversationAsync(s, "200")).Language);

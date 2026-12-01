@@ -241,6 +241,13 @@ public sealed partial class ConversationTurnProcessor
         {
             case ChatCommand.Start:
                 if (!t.AutoReplies) { await SetStatusAsync(t.Batch, Processed, ct); return; }
+                if (conv.Language is null) // перший контакт: спершу питаємо мову, привітання прийде після вибору
+                {
+                    var invite = ChatTemplates.LanguageFirst(buttons);
+                    if (await IdenticalRecentAsync(t, invite, ct) || !await PassTemplateGateAsync(t, ct)) return;
+                    await CommitAsync(t, new Reply(invite, MessageSenderType.System, Keyboard: buttons ? KeyboardBuilder.LanguageChoice() : null), null, null, ct);
+                    return;
+                }
                 if (await IdenticalRecentAsync(t, ChatTemplates.Greeting(t.Lang), ct) || !await PassTemplateGateAsync(t, ct)) return;
                 await CommitAsync(t, new Reply(ChatTemplates.Greeting(t.Lang), MessageSenderType.System, Keyboard: buttons ? KeyboardBuilder.MainMenu(t.Lang) : null), null, null, ct);
                 return;
@@ -302,8 +309,8 @@ public sealed partial class ConversationTurnProcessor
     }
 
     /// <summary>Підтвердження вибору мови (вже НОВОЮ мовою) + головне меню новою мовою.</summary>
-    private Reply LanguageSetReply(string newLang, bool buttons) =>
-        new(ChatTemplates.LanguageSet(newLang), MessageSenderType.System, Keyboard: buttons ? KeyboardBuilder.MainMenu(newLang) : null);
+    private Reply LanguageSetReply(string newLang, bool buttons, bool first = false) =>
+        new(first ? ChatTemplates.LanguageSetFirst(newLang) : ChatTemplates.LanguageSet(newLang), MessageSenderType.System, Keyboard: buttons ? KeyboardBuilder.MainMenu(newLang) : null);
 
     /// <summary>Зберігає мову на розмові (клієнт/чат) у транзакції ходу; RLS діє як для будь-якого UPDATE beauty_conversations.</summary>
     private Task SetLanguageAsync(Guid conversationId, string newLang, CancellationToken ct) =>
@@ -313,7 +320,7 @@ public sealed partial class ConversationTurnProcessor
     private async Task HandleLanguageTextAsync(Turn t, string newLang, CancellationToken ct)
     {
         var buttons = ButtonsAvailable(t.Conv);
-        await CommitAsync(t, LanguageSetReply(newLang, buttons), null, null, ct, txWork: c => SetLanguageAsync(t.Conv.Id, newLang, c));
+        await CommitAsync(t, LanguageSetReply(newLang, buttons, t.Conv.Language is null), null, null, ct, txWork: c => SetLanguageAsync(t.Conv.Id, newLang, c));
     }
 
     /// <summary>/settings: лише дані клієнта цієї розмови (RLS + фільтр за ClientId); марка маркетингу - лише за MarketingOn.</summary>
@@ -682,7 +689,7 @@ public sealed partial class ConversationTurnProcessor
             case ButtonResultCodes.LanguageEn or ButtonResultCodes.LanguageUk:
             {
                 var newLang = r.Code == ButtonResultCodes.LanguageUk ? ChatLanguages.Uk : ChatLanguages.En;
-                await Commit(CbSpec(t, res, LanguageSetReply(newLang, buttons)) with { TxWork = c => SetLanguageAsync(conv.Id, newLang, c) });
+                await Commit(CbSpec(t, res, LanguageSetReply(newLang, buttons, conv.Language is null)) with { TxWork = c => SetLanguageAsync(conv.Id, newLang, c) });
                 return;
             }
             case ButtonResultCodes.Used: // програно CAS у гонці двох натискань: переможець уже відповів

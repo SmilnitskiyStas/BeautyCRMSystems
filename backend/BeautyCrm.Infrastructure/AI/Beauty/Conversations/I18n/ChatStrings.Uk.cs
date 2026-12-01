@@ -129,6 +129,7 @@ public static partial class ChatStrings
         ["cmd.marketing"] = "Новини й акції",
         ["cmd.help"] = "Допомога",
         // ---- мова ----
+        ["language.welcome"] = "👋 Вітаємо! Якою мовою вам зручно спілкуватися? Оберіть нижче:",
         ["language.choose"] = "Оберіть мову спілкування:",
         ["language.current"] = "Зараз: {0}.",
         ["language.set"] = "Готово, спілкуватимемося українською.",
