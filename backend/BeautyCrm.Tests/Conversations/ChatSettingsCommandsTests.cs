@@ -85,14 +85,14 @@ public sealed class ChatSettingsCommandsTests : IClassFixture<PostgresRlsFixture
     public async Task reminders_command_without_appointments_says_so()
     {
         var (h, s, _) = await NewAsync();
-        Assert.Equal(ChatTemplates.ReminderNoAppointments, await CommandAsync(h, s, "/reminders"));
+        Assert.Equal(ChatTemplates.ReminderNoAppointments("uk"), await CommandAsync(h, s, "/reminders"));
     }
 
     [SkippableFact]
     public async Task settings_without_client_explains_the_first_booking()
     {
         var (h, s, _) = await NewAsync(withClient: false);
-        Assert.Equal(ChatTemplates.SettingsNoClient, await CommandAsync(h, s, "/settings"));
+        Assert.Equal(ChatTemplates.SettingsNoClient("uk"), await CommandAsync(h, s, "/settings"));
     }
 
     [SkippableFact]
@@ -149,14 +149,14 @@ public sealed class ChatSettingsCommandsTests : IClassFixture<PostgresRlsFixture
     {
         var on = await NewAsync(marketing: true);
         var onText = await CommandAsync(on.H, on.S, "/help");
-        Assert.Equal(ChatTemplates.HelpWithMarketing, onText);
+        Assert.Equal(ChatTemplates.HelpWithMarketing("uk"), onText);
         Assert.Contains("/reminders", onText);
         Assert.Contains("/settings", onText);
         Assert.Contains("/marketing", onText);
 
         var off = await NewAsync();
         var offText = await CommandAsync(off.H, off.S, "/help");
-        Assert.Equal(ChatTemplates.Help, offText);
+        Assert.Equal(ChatTemplates.Help("uk"), offText);
         Assert.Contains("/reminders", offText);
         Assert.Contains("/settings", offText);
         Assert.DoesNotContain("/marketing", offText);

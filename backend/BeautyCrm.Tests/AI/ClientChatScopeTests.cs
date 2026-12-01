@@ -113,7 +113,7 @@ public class ClientChatScopeTests
         public BeautyAssistant Assistant(ScriptedAiClient ai) => new(ai, Tools, Journal, Settings, Clock, null, Opts);
 
         public AiToolContext Ctx(AiMode mode = AiMode.Confirm, Guid? conversation = null, Guid? defaultLocation = null) =>
-            new(Tenant, null, mode, AiScope.ClientChat, conversation ?? Conv, defaultLocation ?? Port.Loc, new ChatTurnState());
+            new(Tenant, null, mode, AiScope.ClientChat, conversation ?? Conv, defaultLocation ?? Port.Loc, new ChatTurnState { Language = "uk" });
 
         public AssistantRequest Req(string text, AiMode? mode = null, IReadOnlyList<ChatHistoryItem>? history = null) =>
             new(Tenant, null, text, mode, AiScope.ClientChat, Conv, history, Port.Loc);
@@ -278,11 +278,11 @@ public class ClientChatScopeTests
         var rig = new Rig();
         Assert.False((await rig.Tools.ExecuteAsync(rig.Ctx(), "list_services", J(new { }), default)).IsError); // default з каналу
 
-        var noDefault = new AiToolContext(Tenant, null, AiMode.Confirm, AiScope.ClientChat, Conv, null, new ChatTurnState());
+        var noDefault = new AiToolContext(Tenant, null, AiMode.Confirm, AiScope.ClientChat, Conv, null, new ChatTurnState { Language = "uk" });
         Assert.False((await rig.Tools.ExecuteAsync(noDefault, "list_services", J(new { }), default)).IsError); // єдиний заклад
 
         rig.Port.Locations.Add(new ChatLocationDto(Guid.NewGuid(), "Лівий берег", null, "Europe/Kyiv", null, []));
-        var many = new AiToolContext(Tenant, null, AiMode.Confirm, AiScope.ClientChat, Conv, null, new ChatTurnState());
+        var many = new AiToolContext(Tenant, null, AiMode.Confirm, AiScope.ClientChat, Conv, null, new ChatTurnState { Language = "uk" });
         var r = await rig.Tools.ExecuteAsync(many, "list_services", J(new { }), default);
         Assert.True(r.IsError);
         Assert.Equal("location_required", r.Content);
@@ -413,7 +413,7 @@ public class ClientChatScopeTests
         Assert.Contains("Підсумок запису:", prepared.SummaryText);
         Assert.Contains("Послуга: Манікюр", prepared.SummaryText);
         Assert.Contains("вт, 08.01, 10:00, Europe/Kyiv", prepared.SummaryText);
-        Assert.Contains("500 грн (замість 600 грн, акція «Будні»)", prepared.SummaryText);
+        Assert.Contains("500 ₴ (замість 600 ₴, акція «Будні»)", prepared.SummaryText);
         Assert.DoesNotContain("~~", prepared.SummaryText);
         Assert.Contains("Відповідайте «Так»", prepared.SummaryText);
         Assert.Contains("15 хв", prepared.SummaryText);
@@ -444,7 +444,7 @@ public class ClientChatScopeTests
     public async Task prepare_booking_needs_a_conversation_and_valid_ids()
     {
         var rig = new Rig();
-        var noConv = new AiToolContext(Tenant, null, AiMode.Confirm, AiScope.ClientChat, null, rig.Port.Loc, new ChatTurnState());
+        var noConv = new AiToolContext(Tenant, null, AiMode.Confirm, AiScope.ClientChat, null, rig.Port.Loc, new ChatTurnState { Language = "uk" });
         var args = new { serviceId = rig.Port.Svc, specialistId = rig.Port.Spec, startsAt = "2030-01-08T10:00:00+02:00" };
         Assert.Equal("conversation_required", (await rig.Tools.ExecuteAsync(noConv, "prepare_booking", J(args), default)).Content);
         Assert.Equal("invalid_arguments", (await rig.Tools.ExecuteAsync(rig.Ctx(), "prepare_booking", J(new { serviceId = "x", specialistId = rig.Port.Spec, args.startsAt }), default)).Content);
@@ -743,8 +743,8 @@ public class ClientChatScopeTests
     public void summary_text_without_promotion_shows_plain_price()
     {
         var s = new ChatBookingSummaryDto("Стрижка", "Іра", "Центр", null, new DateOnly(2030, 1, 8), new TimeOnly(9, 30), "Europe/Kyiv", 60, 450m, 450m, null);
-        var text = ChatSummaryText.Format(s, 10, "грн");
-        Assert.Contains("Ціна: 450 грн", text);
+        var text = ChatSummaryText.Format("uk", s, 10, "грн");
+        Assert.Contains("Ціна: 450 ₴", text);
         Assert.DoesNotContain("~~", text);
         Assert.Contains("Заклад: Центр\n", text.Replace("\r\n", "\n"));
         Assert.Contains("10 хв", text);
@@ -835,7 +835,7 @@ public class ClientChatScopeTests
             ScriptedAiClient.Tool("prepare_booking", new { serviceId = FakeBookingStore.Service90, specialistId = FakeBookingStore.Specialist, startsAt = "2030-01-08T10:00:00+00:00" }),
             ScriptedAiClient.Text("Готово, вас записано на 10:00!"));
 
-        var req = new AssistantRequest(Tenant, null, "Запишіть мене на завтра на 10:00", AiMode.Auto, AiScope.ClientChat, w.Conversation, null, FakeBookingStore.Location);
+        var req = new AssistantRequest(Tenant, null, "Запишіть мене на завтра на 10:00", AiMode.Auto, AiScope.ClientChat, w.Conversation, null, FakeBookingStore.Location, Language: "uk");
         var res = await rig.Assistant(ai).HandleAsync(req, default);
 
         Assert.Empty(w.Store.Snapshot()); // «записано» у тексті моделі не створює запис
@@ -845,7 +845,7 @@ public class ClientChatScopeTests
         Assert.Contains("Манікюр", prepared.SummaryText);
         Assert.Contains("Марина", prepared.SummaryText);
         Assert.Contains("10:00", prepared.SummaryText);
-        Assert.Contains("1000 грн", prepared.SummaryText); // ціна з БД/сховища, не з тексту моделі
+        Assert.Contains("1000 ₴", prepared.SummaryText); // ціна з БД/сховища, не з тексту моделі
         var slotsResult = ToolResults(ai.Requests[3]).First(c => c.Contains("\"slots\""));
         Assert.Contains("2030-01-08T09:00:00+00:00", slotsResult); // слоти - ті самі, що в публічному записі
         var prepResult = ToolResults(ai.Requests[3]).Last();

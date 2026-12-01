@@ -119,19 +119,19 @@ public sealed class ReminderChoiceParserTests
     [Fact]
     public void templates_are_plain_text_without_markdown_and_menu_follows_the_numbering()
     {
-        var offer = ChatTemplates.ReminderOffer(ReminderChoiceMenu.Options(false));
+        var offer = ChatTemplates.ReminderOffer("uk", ReminderChoiceMenu.Options(false));
         Assert.Contains("1 — за 1 годину", offer);
         Assert.Contains("2 — за 2 години", offer);
         Assert.Contains("3 — за 24 години", offer);
         Assert.Contains("4 — не нагадувати", offer);
         Assert.DoesNotContain("зателефонувати", offer);
-        Assert.Contains("«зателефонувати»", ChatTemplates.ReminderOffer(ReminderChoiceMenu.Options(true)));
+        Assert.Contains("«зателефонувати»", ChatTemplates.ReminderOffer("uk", ReminderChoiceMenu.Options(true)));
         Assert.Equal("Готово: нагадаємо за 24 год і за 2 год у Telegram. Змінити — напишіть «нагадування».",
-            ChatTemplates.ReminderSet(new ReminderChoice("telegram", [120, 1440])));
-        Assert.StartsWith("Добре, нагадувань не буде.", ChatTemplates.ReminderSet(ReminderChoice.None));
-        Assert.StartsWith("Адміністратор зателефонує", ChatTemplates.ReminderSet(ReminderChoice.Call));
-        foreach (var t in new[] { offer, ChatTemplates.Stop, ChatTemplates.ReminderInvalid, ChatTemplates.ReminderCallUnavailable,
-                     ChatTemplates.ReminderNoAppointments, ChatTemplates.ReminderSet(new ReminderChoice("telegram", [60, 120, 1440])) })
+            ChatTemplates.ReminderSet("uk", new ReminderChoice("telegram", [120, 1440])));
+        Assert.StartsWith("Добре, нагадувань не буде.", ChatTemplates.ReminderSet("uk", ReminderChoice.None));
+        Assert.StartsWith("Адміністратор зателефонує", ChatTemplates.ReminderSet("uk", ReminderChoice.Call));
+        foreach (var t in new[] { offer, ChatTemplates.Stop("uk"), ChatTemplates.ReminderInvalid("uk"), ChatTemplates.ReminderCallUnavailable("uk"),
+                     ChatTemplates.ReminderNoAppointments("uk"), ChatTemplates.ReminderSet("uk", new ReminderChoice("telegram", [60, 120, 1440])) })
             Assert.DoesNotMatch("[*_`#~<>]", t);
     }
 }
@@ -192,7 +192,7 @@ public sealed class ReminderChatTests : IClassFixture<PostgresRlsFixture>
         var outbound = await h.OutboundAsync(s);
         Assert.Equal(before + 1, outbound.Count); // T-confirmed + меню - одне повідомлення
         var body = outbound.Last().Body;
-        Assert.StartsWith(ChatTemplates.ConfirmedHeader, body);
+        Assert.StartsWith(ChatTemplates.ConfirmedHeader("uk"), body);
         Assert.Contains("Нагадати вам про візит? Відповідайте цифрою:", body);
         Assert.Contains("1 — за 1 годину", body);
         Assert.Contains("4 — не нагадувати", body);
@@ -271,7 +271,7 @@ public sealed class ReminderChatTests : IClassFixture<PostgresRlsFixture>
 
         await h.SayAsync(s, answer);
 
-        Assert.Equal(ChatTemplates.ReminderInvalid, await LastBodyAsync(h, s));
+        Assert.Equal(ChatTemplates.ReminderInvalid("uk"), await LastBodyAsync(h, s));
         Assert.Equal(calls, h.Ai.Calls.Count);
         Assert.Empty(await PrefsAsync(s));
         Assert.Equal("reminder_choice", (await h.ConversationAsync(s)).PendingPrompt);
@@ -326,7 +326,7 @@ public sealed class ReminderChatTests : IClassFixture<PostgresRlsFixture>
 
         await h.SayAsync(s, "зателефонувати");
 
-        Assert.Equal(ChatTemplates.ReminderCallUnavailable, await LastBodyAsync(h, s));
+        Assert.Equal(ChatTemplates.ReminderCallUnavailable("uk"), await LastBodyAsync(h, s));
         Assert.Equal(calls, h.Ai.Calls.Count);
         Assert.Empty(await PrefsAsync(s));
         Assert.Equal("reminder_choice", (await h.ConversationAsync(s)).PendingPrompt);
@@ -370,7 +370,7 @@ public sealed class ReminderChatTests : IClassFixture<PostgresRlsFixture>
         var h = H(); var s = await h.SeedAsync();
         await h.SayAsync(s, "нагадування");
 
-        Assert.Equal(ChatTemplates.ReminderNoAppointments, await LastBodyAsync(h, s));
+        Assert.Equal(ChatTemplates.ReminderNoAppointments("uk"), await LastBodyAsync(h, s));
         Assert.Empty(h.Ai.Calls);
         Assert.Null((await h.ConversationAsync(s)).PendingPrompt);
     }
@@ -387,7 +387,7 @@ public sealed class ReminderChatTests : IClassFixture<PostgresRlsFixture>
         await BookAsync(h, s, s.Start.AddDays(1));
 
         var body = await LastBodyAsync(h, s);
-        Assert.StartsWith(ChatTemplates.ConfirmedHeader, body);
+        Assert.StartsWith(ChatTemplates.ConfirmedHeader("uk"), body);
         Assert.Contains("Нагадаємо за 24 год і за 2 год у Telegram.", body);
         Assert.DoesNotContain("Нагадати вам про візит?", body);
         Assert.Null((await h.ConversationAsync(s)).PendingPrompt);
@@ -446,7 +446,7 @@ public sealed class ReminderChatTests : IClassFixture<PostgresRlsFixture>
 
         await h.SayAsync(s, "2");
 
-        Assert.Equal(ChatTemplates.ReminderAppointmentInactive, await LastBodyAsync(h, s));
+        Assert.Equal(ChatTemplates.ReminderAppointmentInactive("uk"), await LastBodyAsync(h, s));
         Assert.Empty(await PrefsAsync(s));
         Assert.Null((await h.ConversationAsync(s)).PendingPrompt);
     }
@@ -474,7 +474,7 @@ public sealed class ReminderChatTests : IClassFixture<PostgresRlsFixture>
         await h.SayAsync(s, command);
 
         Assert.Equal(command == "не нагадувати" ? calls + 1 : calls, h.Ai.Calls.Count); // сама команда LLM не викликає
-        Assert.Equal(ChatTemplates.Stop, await LastBodyAsync(h, s));
+        Assert.Equal(ChatTemplates.Stop("uk"), await LastBodyAsync(h, s));
         var pref = Assert.Single(await PrefsAsync(s));
         Assert.Equal(("none", "stop", 0), (pref.Method, pref.Source, pref.OffsetsMinutes.Length));
         Assert.True((await ClientAsync(s)).Unsubscribed);
@@ -507,7 +507,7 @@ public sealed class ReminderChatTests : IClassFixture<PostgresRlsFixture>
 
         await h.SayAsync(s, "Стоп");
 
-        Assert.Equal(ChatTemplates.Stop, await LastBodyAsync(h, s));
+        Assert.Equal(ChatTemplates.Stop("uk"), await LastBodyAsync(h, s));
         Assert.Equal("stop", Assert.Single(await PrefsAsync(s)).Source);
         Assert.True((await ClientAsync(s)).Unsubscribed);
     }
@@ -526,7 +526,7 @@ public sealed class ReminderChatTests : IClassFixture<PostgresRlsFixture>
 
         await h.SayAsync(s, "Стоп");
 
-        Assert.Equal(ChatTemplates.Stop, await LastBodyAsync(h, s));
+        Assert.Equal(ChatTemplates.Stop("uk"), await LastBodyAsync(h, s));
         Assert.Equal(calls, h.Ai.Calls.Count);
         var after = await h.ConversationAsync(s);
         Assert.Equal(("handoff", before.AwaitingStaffSince), (after.AiState, after.AwaitingStaffSince)); // стан розмови не змінено
@@ -541,7 +541,7 @@ public sealed class ReminderChatTests : IClassFixture<PostgresRlsFixture>
         var h = H(); var s = await h.SeedAsync();
         await h.SayAsync(s, "Стоп");
 
-        Assert.Equal(ChatTemplates.Stop, Assert.Single(await h.OutboundAsync(s)).Body);
+        Assert.Equal(ChatTemplates.Stop("uk"), Assert.Single(await h.OutboundAsync(s)).Body);
         var c = await h.ConversationAsync(s);
         Assert.NotNull(c.RemindersStopAt);
         Assert.Null(c.ClientId);
@@ -553,7 +553,7 @@ public sealed class ReminderChatTests : IClassFixture<PostgresRlsFixture>
         Assert.Equal(("none", "stop"), (pref.Method, pref.Source));
         Assert.True((await ClientAsync(s)).Unsubscribed);
         var body = await LastBodyAsync(h, s);
-        Assert.StartsWith(ChatTemplates.ConfirmedHeader, body);
+        Assert.StartsWith(ChatTemplates.ConfirmedHeader("uk"), body);
         Assert.DoesNotContain("Нагадати вам про візит?", body); // вибір уже зроблено
         Assert.Contains("Нагадувань про візит не буде.", body);
         Assert.Null((await h.ConversationAsync(s)).PendingPrompt);
@@ -583,7 +583,7 @@ public sealed class ReminderChatTests : IClassFixture<PostgresRlsFixture>
 
         await h.TurnAsync(s.TenantId, conv!.Value);
 
-        Assert.Equal(new[] { "Відповідь А", ChatTemplates.Stop, "Відповідь Б" }, (await h.OutboundAsync(s)).Select(m => m.Body).ToArray());
+        Assert.Equal(new[] { "Відповідь А", ChatTemplates.Stop("uk"), "Відповідь Б" }, (await h.OutboundAsync(s)).Select(m => m.Body).ToArray());
         Assert.Equal(2, h.Ai.Calls.Count);
         Assert.All((await h.MessagesAsync(s)).Where(m => m.Direction == MessageDirection.Inbound), m => Assert.Equal("processed", m.Status));
     }
@@ -614,7 +614,7 @@ public sealed class ReminderChatTests : IClassFixture<PostgresRlsFixture>
         var c0 = await h.ConversationAsync(s);
         Assert.NotNull(c0.HandoffAt);
         Assert.NotNull(c0.AwaitingStaffSince);
-        Assert.Equal(ChatTemplates.Handoff, Assert.Single(await h.OutboundAsync(s)).Body);
+        Assert.Equal(ChatTemplates.Handoff("uk"), Assert.Single(await h.OutboundAsync(s)).Body);
 
         h.Clock.Advance(TimeSpan.FromHours(1));
         await h.SayAsync(s, "алло, є хто?");

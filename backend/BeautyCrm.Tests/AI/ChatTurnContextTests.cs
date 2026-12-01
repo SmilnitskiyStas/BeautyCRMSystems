@@ -28,8 +28,8 @@ public class ChatTurnContextTests
             new ClientChatToolbox(Port, Ports, Journal, Clock, Opts));
         public ChatContextBuilder Context => new(Port, Clock, Opts);
         public BeautyAssistant Assistant(ScriptedAiClient ai) => new(ai, Tools, Journal, Settings, Clock, null, Opts, Context);
-        public AiToolContext Ctx() => new(Tenant, null, AiMode.Confirm, AiScope.ClientChat, Conv, Port.Loc, new ChatTurnState());
-        public AssistantRequest Req(string t) => new(Tenant, null, t, null, AiScope.ClientChat, Conv, null, Port.Loc);
+        public AiToolContext Ctx() => new(Tenant, null, AiMode.Confirm, AiScope.ClientChat, Conv, Port.Loc, new ChatTurnState { Language = "uk" });
+        public AssistantRequest Req(string t) => new(Tenant, null, t, null, AiScope.ClientChat, Conv, null, Port.Loc, Language: "uk");
     }
 
     private static JsonElement J(object o) => JsonSerializer.SerializeToElement(o);

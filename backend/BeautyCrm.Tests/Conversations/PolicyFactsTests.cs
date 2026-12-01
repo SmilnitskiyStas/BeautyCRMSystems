@@ -115,10 +115,10 @@ public sealed class PolicyClaimGuardTests
     [Fact]
     public void a_one_off_t_policy_check_template_has_no_markdown_and_matches_the_contract()
     {
-        Assert.Equal("Щодо цього я уточню в адміністратора — він відповість вам тут.", ChatTemplates.PolicyCheck);
-        Assert.Null(PolicyClaimGuard.Find(ChatTemplates.PolicyCheck, WithPhone));
+        Assert.Equal("Щодо цього я уточню в адміністратора — він відповість вам тут.", ChatTemplates.PolicyCheck("uk"));
+        Assert.Null(PolicyClaimGuard.Find(ChatTemplates.PolicyCheck("uk"), WithPhone));
         // шаблони коду теж не повинні самі спрацьовувати
-        foreach (var t in new[] { ChatTemplates.ReminderSet(new ReminderChoice("telegram", [120, 1440])), ChatTemplates.Stop, ChatTemplates.Greeting })
+        foreach (var t in new[] { ChatTemplates.ReminderSet("uk", new ReminderChoice("telegram", [120, 1440])), ChatTemplates.Stop("uk"), ChatTemplates.Greeting("uk") })
             Assert.Null(PolicyClaimGuard.Find(t, NoPhone));
     }
 }
@@ -421,7 +421,7 @@ public sealed class PolicyChatTests : IClassFixture<PostgresRlsFixture>
         var conv = await AskAsync(h, s, "Як зі мною зв'яжуться?", raw, clientPhone: "+380501112233");
 
         var bodies = (await h.OutboundAsync(s)).Select(m => m.Body).ToList();
-        Assert.Equal(ChatTemplates.PolicyCheck, Assert.Single(bodies));
+        Assert.Equal(ChatTemplates.PolicyCheck("uk"), Assert.Single(bodies));
         Assert.DoesNotContain(bodies, b => b.Contains("дзвінка не буде"));
         var c = await h.ConversationAsync(s);
         Assert.Equal(("handoff", "policy_unknown", conv), (c.AiState, c.HandoffReason, c.Id));
@@ -452,7 +452,7 @@ public sealed class PolicyChatTests : IClassFixture<PostgresRlsFixture>
             var h = H(); var s = await h.SeedAsync();
             await AskAsync(h, s, question, raw, clientPhone: phone ? "+380501112233" : null);
 
-            Assert.Equal(ChatTemplates.PolicyCheck, Assert.Single(await h.OutboundAsync(s)).Body);
+            Assert.Equal(ChatTemplates.PolicyCheck("uk"), Assert.Single(await h.OutboundAsync(s)).Body);
             Assert.Equal("policy_unknown", (await h.ConversationAsync(s)).HandoffReason);
             Assert.Contains($"\"{rule}\"", Assert.Single(await Flagged(h, s)).Payload);
         }
@@ -464,7 +464,7 @@ public sealed class PolicyChatTests : IClassFixture<PostgresRlsFixture>
         var h1 = H(); var s1 = await h1.SeedAsync();
         await SetCancellationAsync(s1, window: 12, inWin: 50, outside: 80);
         await AskAsync(h1, s1, "Скільки повернете при скасуванні?", "При скасуванні повернемо 100% передоплати.", withClient: false);
-        Assert.Equal(ChatTemplates.PolicyCheck, Assert.Single(await h1.OutboundAsync(s1)).Body);
+        Assert.Equal(ChatTemplates.PolicyCheck("uk"), Assert.Single(await h1.OutboundAsync(s1)).Body);
         Assert.Contains("\"refund\"", Assert.Single(await Flagged(h1, s1)).Payload);
 
         var h2 = H(); var s2 = await h2.SeedAsync();
@@ -496,7 +496,7 @@ public sealed class PolicyChatTests : IClassFixture<PostgresRlsFixture>
 
         var c = await h.ConversationAsync(s);
         Assert.Equal(("handoff", "policy_unknown"), (c.AiState, c.HandoffReason));
-        Assert.Equal(ChatTemplates.Handoff, Assert.Single(await h.OutboundAsync(s)).Body);
+        Assert.Equal(ChatTemplates.Handoff("uk"), Assert.Single(await h.OutboundAsync(s)).Body);
         Assert.Contains((await h.ActionsAsync(s)), a => a.ToolName == "handoff" && a.Payload.Contains("policy_unknown"));
     }
 
