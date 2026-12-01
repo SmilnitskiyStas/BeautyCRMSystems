@@ -14,6 +14,7 @@ import { localStore } from "@/services";
 import { useUpgrade } from "@/state/upgrade";
 import { startDraftPersistence } from "@/state/persistDraft";
 import { restoreSavedLocale } from "@/i18n/storage";
+import { restoreSavedPrefs, startSavingPrefs } from "@/settings/storage";
 import { Body, H1, Screen } from "@/ui";
 
 void SplashScreen.preventAutoHideAsync();
@@ -32,7 +33,16 @@ export default function RootLayout() {
 
   // збережена мова застосовується до першого кадру (без миготіння дефолтної англійської); без збереженої - en
   useEffect(() => {
-    restoreSavedLocale().catch(() => undefined).finally(() => setLocaleReady(true));
+    let stopSaving: (() => void) | undefined;
+    restoreSavedLocale()
+      .catch(() => undefined)
+      .then(() => restoreSavedPrefs())
+      .catch(() => undefined)
+      .finally(() => {
+        stopSaving = startSavingPrefs(); // підписка після відновлення: відновлення не перезаписує сховище
+        setLocaleReady(true);
+      });
+    return () => stopSaving?.();
   }, []);
 
   // L8: залишки Keychain після перевстановлення стираються до першого читання профілю/токенів
@@ -83,6 +93,7 @@ export default function RootLayout() {
           <Stack.Screen name="reviews" options={{ title: t("reviews.title"), presentation: "modal" }} />
           <Stack.Screen name="time" options={{ title: t("time.title") }} />
           <Stack.Screen name="checkout" options={{ title: t("checkout.title") }} />
+          <Stack.Screen name="account" options={{ title: t("account.title") }} />
           <Stack.Screen name="appointments" options={{ title: t("appointments.title") }} />
           <Stack.Screen name="shop" options={{ title: t("shop.title") }} />
           <Stack.Screen name="cart" options={{ title: t("shop.cart") }} />

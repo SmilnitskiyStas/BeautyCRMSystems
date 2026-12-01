@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { usePrefs } from "@/settings/prefs";
 import { View } from "react-native";
-import { useLocalSearchParams } from "expo-router";
+import { useLocalSearchParams, useRouter } from "expo-router";
 import * as Location from "expo-location";
 import { useTranslation } from "react-i18next";
 import { BookingApiError } from "@beauty/booking-core";
@@ -16,7 +17,7 @@ import { shortDateLabel } from "@/lib/dates";
 import { LocationLogo } from "@/features/location/LocationLogo";
 import { ScanModal } from "@/features/location/ScanModal";
 import { MyShortcuts } from "@/features/home/MyShortcuts";
-import { LanguageSwitcher } from "@/components/LanguageSwitcher";
+import { StyleNudge } from "@/features/home/StyleNudge";
 import { Body, Button, ErrorText, Field, H1, Row, Screen, Spinner } from "@/ui";
 import { space } from "@/theme";
 
@@ -27,7 +28,9 @@ import { space } from "@/theme";
  */
 export default function LocationScreen() {
   const { t } = useTranslation();
+  usePrefs((p) => p.timeFormat); // перемальовка при зміні формату часу
   const { change } = useLocalSearchParams<{ change?: string }>();
+  const router = useRouter();
   const choose = useChooseLocation();
   const resume = useResumeDraft();
   const [draft, setDraft] = useState<BookingDraft | null>(null);
@@ -163,8 +166,9 @@ export default function LocationScreen() {
 
   return (
     <Screen>
-      <LanguageSwitcher />
       <MyShortcuts />
+      <StyleNudge />
+      <Button title={t("account.entry")} variant="secondary" onPress={() => router.push("/account")} />
       <H1>{t("location.title")}</H1>
       {busy && nearby.length === 0 ? <Spinner /> : null}
       {message ? <Body muted>{message}</Body> : null}
