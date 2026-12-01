@@ -27,3 +27,7 @@ Expo Go не підтримує власний домен universal links; `beau
 ## Конфіг
 
 `app.config.ts` -> `extra`: `apiBaseUrl`, `webDomain` (плейсхолдери; значення через `EXPO_PUBLIC_*` у EAS profile).
+
+## Мова
+
+Англійська - за замовчуванням для нового користувача; перемикач English/Українська - угорі головного екрана, вибір зберігається в AsyncStorage (`beauty.locale.v1`) і застосовується миттєво. Тексти: `src/i18n/en.ts` і `uk.ts` (однаковий набір ключів, перевіряє тип `Messages` і `src/i18n/__tests__`). Дати/місяці/ціни/множина - `src/lib/{dates,format,specialist}.ts`, помилки запису - `src/lib/bookingErrors.ts` (core україномовний і спільний із вебом, тут не використовується для UI). Системні тексти дозволів iOS - `locales/uk.json`.

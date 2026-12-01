@@ -16,6 +16,7 @@ import { shortDateLabel } from "@/lib/dates";
 import { LocationLogo } from "@/features/location/LocationLogo";
 import { ScanModal } from "@/features/location/ScanModal";
 import { MyShortcuts } from "@/features/home/MyShortcuts";
+import { LanguageSwitcher } from "@/components/LanguageSwitcher";
 import { Body, Button, ErrorText, Field, H1, Row, Screen, Spinner } from "@/ui";
 import { space } from "@/theme";
 
@@ -162,6 +163,7 @@ export default function LocationScreen() {
 
   return (
     <Screen>
+      <LanguageSwitcher />
       <MyShortcuts />
       <H1>{t("location.title")}</H1>
       {busy && nearby.length === 0 ? <Spinner /> : null}

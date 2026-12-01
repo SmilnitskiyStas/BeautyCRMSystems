@@ -13,6 +13,7 @@ import { colors, fonts } from "@/theme";
 import { localStore } from "@/services";
 import { useUpgrade } from "@/state/upgrade";
 import { startDraftPersistence } from "@/state/persistDraft";
+import { restoreSavedLocale } from "@/i18n/storage";
 import { Body, H1, Screen } from "@/ui";
 
 void SplashScreen.preventAutoHideAsync();
@@ -27,6 +28,12 @@ export default function RootLayout() {
 
   const upgradeRequired = useUpgrade((u) => u.required);
   const [cleaned, setCleaned] = useState(false);
+  const [localeReady, setLocaleReady] = useState(false);
+
+  // збережена мова застосовується до першого кадру (без миготіння дефолтної англійської); без збереженої - en
+  useEffect(() => {
+    restoreSavedLocale().catch(() => undefined).finally(() => setLocaleReady(true));
+  }, []);
 
   // L8: залишки Keychain після перевстановлення стираються до першого читання профілю/токенів
   useEffect(() => {
@@ -40,7 +47,7 @@ export default function RootLayout() {
     if (loaded || error) void SplashScreen.hideAsync();
   }, [loaded, error]);
 
-  if ((!loaded && !error) || !cleaned) return null;
+  if ((!loaded && !error) || !cleaned || !localeReady) return null;
 
   // 426: версія більше не підтримується - далі записатись не можна
   if (upgradeRequired) {
