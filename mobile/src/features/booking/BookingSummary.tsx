@@ -7,7 +7,7 @@ import { shortDateLabel, timeLabel } from "@/lib/dates";
 import { Avatar } from "./Avatar";
 import { LocationLogo } from "@/features/location/LocationLogo";
 import { locationAddress, specialistRatingText } from "./summary";
-import { colors, fonts, radius, space, TOUCH } from "@/theme";
+import { colors, fonts, radius, shadows, space, TOUCH } from "@/theme";
 
 /** Картка «Ваш запис»: заклад, майстер (фото/рейтинг), послуга, дата й час. */
 export function BookingSummary({
@@ -86,11 +86,7 @@ const s = StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.border,
     overflow: "hidden",
-    shadowColor: colors.text,
-    shadowOpacity: 0.08,
-    shadowRadius: 8,
-    shadowOffset: { width: 0, height: 2 },
-    elevation: 2,
+    ...shadows.card,
   },
   head: { backgroundColor: colors.bg, padding: space.lg, gap: 2 },
   title: { fontFamily: fonts.heading, fontSize: 17, color: colors.text },
