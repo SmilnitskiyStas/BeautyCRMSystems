@@ -20,3 +20,5 @@ deebb1f30cd53d3db594552b09554301ea57d05d:mobile/src/storage/__tests__/orderStore
 1b539522f2160b62ab16c34f3798d2afe0b2ee7b:mobile/src/storage/__tests__/orderStore.test.ts:generic-api-key:22
 # Назва ключа локального сховища mobile (PREFS_KEY = "beauty.prefs.v1"), не секрет.
 907a39d4fdc5f1af797fe316efdb0eaafb53e008:mobile/src/settings/prefs.ts:generic-api-key:15
+# Коментар у попередньому записі згадує назву ключа сховища mobile, не секрет.
+985ffa467048cece6a76a088d893760ab21f2103:.gitleaksignore:generic-api-key:21
