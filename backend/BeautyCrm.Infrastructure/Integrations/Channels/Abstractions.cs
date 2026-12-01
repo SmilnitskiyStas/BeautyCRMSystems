@@ -1,3 +1,4 @@
+using BeautyCrm.Infrastructure.AI.Beauty.Conversations;
 using System.Security.Cryptography;
 using System.Text;
 
@@ -228,22 +229,25 @@ public sealed record ChatReplyKeyboard(
     IReadOnlyList<IReadOnlyList<ChatReplyButton>> Rows, bool OneTime = true, bool Resize = true, string? Placeholder = null)
 {
     public const int MaxRows = 2, MaxButtons = 4, MaxLabel = 32, MaxPlaceholder = 64;
-    public const string ShareContactLabel = "📱 Поділитися контактом";
-    public const string DeclineLabel = "Не треба";
     public const string DefaultPlaceholder = "+380XXXXXXXXX";
+    // Підписи беруться зі словників BeautyCrm.Infrastructure.AI.Beauty.Conversations.ChatStrings за мовою чату (btn.*).
+    public static string ShareContactLabel(string? lang) => ChatStrings.Get(lang, "btn.share_contact");
+    public static string DeclineLabel(string? lang) => ChatStrings.Get(lang, "btn.no_need");
     /// <summary>TASK-837 (§28.9): підписи гео-клавіатури кроку закладу.</summary>
-    public const string ShareLocationLabel = "📍 Поділитись локацією";
-    public const string DeclineLocationLabel = "Обрати зі списку";
+    public static string ShareLocationLabel(string? lang) => ChatStrings.Get(lang, "btn.share_location");
+    public static string DeclineLocationLabel(string? lang) => ChatStrings.Get(lang, "btn.decline_location");
+    /// <summary>Текст збігається з підписом «Обрати зі списку» у БУДЬ-ЯКІЙ мові (клавіатура могла бути показана до зміни мови).</summary>
+    public static IEnumerable<string> DeclineLocationLabels() => ChatStrings.AllLanguages("btn.decline_location");
 
     /// <summary>[📍 Поділитись локацією] / [Обрати зі списку], one_time + resize (§28.9). Окремим повідомленням: Telegram не дозволяє inline і reply разом.</summary>
-    public static ChatReplyKeyboard LocationRequest() => new(
-        [[new ChatReplyButton(ShareLocationLabel, RequestLocation: true)], [new ChatReplyButton(DeclineLocationLabel)]], OneTime: true, Resize: true);
+    public static ChatReplyKeyboard LocationRequest(string? lang) => new(
+        [[new ChatReplyButton(ShareLocationLabel(lang), RequestLocation: true)], [new ChatReplyButton(DeclineLocationLabel(lang))]], OneTime: true, Resize: true);
 
     /// <summary>Типова клавіатура питання про телефон: [📱 Поділитися контактом] / [Не треба], one_time + resize (§25.6).</summary>
-    public static ChatReplyKeyboard ContactRequest(bool withDecline = true) => new(
+    public static ChatReplyKeyboard ContactRequest(string? lang, bool withDecline = true) => new(
         withDecline
-            ? [[new ChatReplyButton(ShareContactLabel, true)], [new ChatReplyButton(DeclineLabel)]]
-            : [[new ChatReplyButton(ShareContactLabel, true)]],
+            ? [[new ChatReplyButton(ShareContactLabel(lang), true)], [new ChatReplyButton(DeclineLabel(lang))]]
+            : [[new ChatReplyButton(ShareContactLabel(lang), true)]],
         OneTime: true, Resize: true, Placeholder: DefaultPlaceholder);
 
     private static int Cp(string s) => s.EnumerateRunes().Count();

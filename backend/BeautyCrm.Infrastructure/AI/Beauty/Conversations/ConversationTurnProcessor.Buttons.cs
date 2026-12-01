@@ -175,7 +175,7 @@ public sealed partial class ConversationTurnProcessor
                 // Підсумок не прив'язався (пропозиція вже не prepared): клієнту не показуємо підсумок, який не можна підтвердити.
                 await tx.RollbackAsync(CancellationToken.None);
                 db.ChangeTracker.Clear();
-                await CommitManyAsync(t, spec with { Replies = [new Reply(ChatTemplates.Fallback, MessageSenderType.System)] }, ct);
+                await CommitManyAsync(t, spec with { Replies = [new Reply(ChatTemplates.Fallback(t.Lang), MessageSenderType.System)] }, ct);
                 return;
             }
             catch
@@ -223,12 +223,12 @@ public sealed partial class ConversationTurnProcessor
     private async Task HoldWithNoticeAsync(Turn t, CancellationToken ct)
     {
         var isCommand = t.Batch.Any(m => m.Kind == InboundKinds.Command && ChatCommands.Parse(m.Body) is { } c && c != ChatCommand.Unknown);
-        if (!isCommand || !t.AutoReplies || await RecentTemplateAsync(t.Conv.Id, ChatTemplates.ActionHandoff, StaleThrottle, t.Now, ct))
+        if (!isCommand || !t.AutoReplies || await RecentTemplateAsync(t.Conv.Id, ChatTemplates.ActionHandoff(t.Lang), StaleThrottle, t.Now, ct))
         {
             await HoldAsync(t.Conv.Id, t.Batch, t.Now, ct);
             return;
         }
-        await CommitManyAsync(t, new CommitSpec([new Reply(ChatTemplates.ActionHandoff, MessageSenderType.System)]) { InboundStatus = Held, Hold = true, RevokeAiKeyboards = true }, ct);
+        await CommitManyAsync(t, new CommitSpec([new Reply(ChatTemplates.ActionHandoff(t.Lang), MessageSenderType.System)]) { InboundStatus = Held, Hold = true, RevokeAiKeyboards = true }, ct);
     }
 
     // ---------------------------------------------------------------- slash-команди
@@ -241,28 +241,28 @@ public sealed partial class ConversationTurnProcessor
         {
             case ChatCommand.Start:
                 if (!t.AutoReplies) { await SetStatusAsync(t.Batch, Processed, ct); return; }
-                if (await IdenticalRecentAsync(t, ChatTemplates.Greeting, ct) || !await PassTemplateGateAsync(t, ct)) return;
-                await CommitAsync(t, new Reply(ChatTemplates.Greeting, MessageSenderType.System, Keyboard: buttons ? KeyboardBuilder.MainMenu() : null), null, null, ct);
+                if (await IdenticalRecentAsync(t, ChatTemplates.Greeting(t.Lang), ct) || !await PassTemplateGateAsync(t, ct)) return;
+                await CommitAsync(t, new Reply(ChatTemplates.Greeting(t.Lang), MessageSenderType.System, Keyboard: buttons ? KeyboardBuilder.MainMenu(t.Lang) : null), null, null, ct);
                 return;
             case ChatCommand.Book:
                 if (!t.AutoReplies) { await SetStatusAsync(t.Batch, Processed, ct); return; }
                 if (FlowAvailable(conv))
                 {
-                    if (await RecentTemplateAsync(conv.Id, "Оберіть послугу:", TimeSpan.FromSeconds(30), t.Now, ct) || !await PassTemplateGateAsync(t, ct)) { if (t.Batch.Any(m => m.Status == Received)) await SetStatusAsync(t.Batch, Processed, ct); return; }
+                    if (await RecentTemplateAsync(conv.Id, ChatStrings.Get(t.Lang, "flow.head_service"), TimeSpan.FromSeconds(30), t.Now, ct) || !await PassTemplateGateAsync(t, ct)) { if (t.Batch.Any(m => m.Status == Received)) await SetStatusAsync(t.Batch, Processed, ct); return; }
                     await StartFlowAsync(t, null, FlowOrigins.Command, ct);
                     return;
                 }
-                if (await IdenticalRecentAsync(t, ChatTemplates.BookStart, ct) || !await PassTemplateGateAsync(t, ct)) return;
-                await CommitAsync(t, new Reply(ChatTemplates.BookStart, MessageSenderType.System), null, null, ct);
+                if (await IdenticalRecentAsync(t, ChatTemplates.BookStart(t.Lang), ct) || !await PassTemplateGateAsync(t, ct)) return;
+                await CommitAsync(t, new Reply(ChatTemplates.BookStart(t.Lang), MessageSenderType.System), null, null, ct);
                 return;
             case ChatCommand.Help:
                 if (!t.AutoReplies) { await SetStatusAsync(t.Batch, Processed, ct); return; }
-                if (await IdenticalRecentAsync(t, HelpText, ct) || !await PassTemplateGateAsync(t, ct)) return;
-                await CommitAsync(t, new Reply(HelpText, MessageSenderType.System, Keyboard: buttons ? KeyboardBuilder.HumanOnly() : null), null, null, ct);
+                if (await IdenticalRecentAsync(t, HelpText(t.Lang), ct) || !await PassTemplateGateAsync(t, ct)) return;
+                await CommitAsync(t, new Reply(HelpText(t.Lang), MessageSenderType.System, Keyboard: buttons ? KeyboardBuilder.HumanOnly(t.Lang) : null), null, null, ct);
                 return;
             case ChatCommand.My:
                 if (!await PassTemplateGateAsync(t, ct)) return;
-                await CommitAsync(t, MyListReply((await ClientAppointments.ListUpcomingAsync(conv.Id, ct)).Items, buttons), null, null, ct);
+                await CommitAsync(t, MyListReply(t.Lang, (await ClientAppointments.ListUpcomingAsync(conv.Id, ct)).Items, buttons), null, null, ct);
                 return;
             case ChatCommand.Cancel:
                 await HandleCancelCommandAsync(t, buttons, ct);
@@ -280,18 +280,49 @@ public sealed partial class ConversationTurnProcessor
                 if (!await PassTemplateGateAsync(t, ct)) return;
                 await CommitAsync(t, new Reply(await SettingsTextAsync(conv, ct), MessageSenderType.System), null, null, ct);
                 return;
+            case ChatCommand.Language:
+                if (!t.AutoReplies) { await SetStatusAsync(t.Batch, Processed, ct); return; }
+                if (!await PassTemplateGateAsync(t, ct)) return;
+                await ShowLanguageMenuAsync(t, ct);
+                return;
             default: // Stop обробляє розбиття пакета; сюди не доходить
                 await HandleStopAsync(t, ct);
                 return;
         }
     }
 
+    // ---------------------------------------------------------------- мова спілкування
+
+    /// <summary>/language або текст «language»: запрошення обрати мову (кнопки English / Українська; без кнопок - підказка текстом).</summary>
+    private async Task ShowLanguageMenuAsync(Turn t, CancellationToken ct)
+    {
+        var buttons = ButtonsAvailable(t.Conv);
+        var body = buttons ? ChatTemplates.LanguageChoose(t.Lang) : ChatTemplates.LanguageChooseText(t.Lang);
+        await CommitAsync(t, new Reply(body, MessageSenderType.System, Keyboard: buttons ? KeyboardBuilder.LanguageChoice() : null), null, null, ct);
+    }
+
+    /// <summary>Підтвердження вибору мови (вже НОВОЮ мовою) + головне меню новою мовою.</summary>
+    private Reply LanguageSetReply(string newLang, bool buttons) =>
+        new(ChatTemplates.LanguageSet(newLang), MessageSenderType.System, Keyboard: buttons ? KeyboardBuilder.MainMenu(newLang) : null);
+
+    /// <summary>Зберігає мову на розмові (клієнт/чат) у транзакції ходу; RLS діє як для будь-якого UPDATE beauty_conversations.</summary>
+    private Task SetLanguageAsync(Guid conversationId, string newLang, CancellationToken ct) =>
+        db.Conversations.Where(c => c.Id == conversationId).ExecuteUpdateAsync(s => s.SetProperty(c => c.Language, newLang), ct);
+
+    /// <summary>Вибір мови звичайним текстом («English», «Українська»): зберігає й відповідає новою мовою.</summary>
+    private async Task HandleLanguageTextAsync(Turn t, string newLang, CancellationToken ct)
+    {
+        var buttons = ButtonsAvailable(t.Conv);
+        await CommitAsync(t, LanguageSetReply(newLang, buttons), null, null, ct, txWork: c => SetLanguageAsync(t.Conv.Id, newLang, c));
+    }
+
     /// <summary>/settings: лише дані клієнта цієї розмови (RLS + фільтр за ClientId); марка маркетингу - лише за MarketingOn.</summary>
     private async Task<string> SettingsTextAsync(Conversation conv, CancellationToken ct)
     {
-        if (conv.ClientId is not { } clientId) return ChatTemplates.SettingsNoClient;
+        var lang = ChatLanguages.Normalize(conv.Language);
+        if (conv.ClientId is not { } clientId) return ChatTemplates.SettingsNoClient(lang);
         var client = await db.Clients.AsNoTracking().Where(c => c.Id == clientId && c.DeletedAt == null).Select(c => new { c.Phone }).FirstOrDefaultAsync(ct);
-        if (client is null) return ChatTemplates.SettingsNoClient; // видалений клієнт: жодних його налаштувань
+        if (client is null) return ChatTemplates.SettingsNoClient(lang); // видалений клієнт: жодних його налаштувань
         var phone = client.Phone;
         var pref = await db.ClientContactPreferences.AsNoTracking().Where(p => p.ClientId == clientId)
             .Select(p => new { p.Method, p.OffsetsMinutes }).FirstOrDefaultAsync(ct);
@@ -302,16 +333,16 @@ public sealed partial class ConversationTurnProcessor
                 .Where(m => m.ClientId == clientId && m.Channel == MarketingConsentChannels.Telegram).Select(m => m.Level).FirstOrDefaultAsync(ct);
             marketing = (level ?? MarketingConsentLevels.None, level is not null);
         }
-        return ChatTemplates.Settings(pref?.Method, pref?.OffsetsMinutes ?? [], phone, marketing);
+        return ChatTemplates.Settings(lang, pref?.Method, pref?.OffsetsMinutes ?? [], phone, marketing);
     }
 
-    private Reply MyListReply(IReadOnlyList<ChatAppointmentInfo> items, bool buttons)
+    private Reply MyListReply(string lang, IReadOnlyList<ChatAppointmentInfo> items, bool buttons)
     {
         if (items.Count == 0)
-            return new Reply(ChatTemplates.MyEmpty, MessageSenderType.System, Keyboard: buttons ? KeyboardBuilder.BookOnly() : null);
-        var text = ChatTemplates.MyList(items.Select(a => (a.StartsAt, a.Timezone, a.ServiceName, a.SpecialistName, a.LocationName)).ToList());
-        if (!buttons) text += "\nЩоб скасувати чи змінити запис, напишіть сюди — адміністратор допоможе.";
-        return new Reply(text, MessageSenderType.System, Keyboard: buttons ? KeyboardBuilder.AppointmentList(items) : null);
+            return new Reply(ChatTemplates.MyEmpty(lang), MessageSenderType.System, Keyboard: buttons ? KeyboardBuilder.BookOnly(lang) : null);
+        var text = ChatTemplates.MyList(lang, items.Select(a => (a.StartsAt, a.Timezone, a.ServiceName, a.SpecialistName, a.LocationName)).ToList());
+        if (!buttons) text += "\n" + ChatStrings.Get(lang, "my.footer_text");
+        return new Reply(text, MessageSenderType.System, Keyboard: buttons ? KeyboardBuilder.AppointmentList(lang, items) : null);
     }
 
     /// <summary>/cancel (§23.7 п. 6): 0 записів - T-my-empty, 1 - одразу екран, >1 - перелік. Без кнопок або з вимкненим скасуванням - як текстове «скасуйте»: передача адміністратору.</summary>
@@ -326,23 +357,23 @@ public sealed partial class ConversationTurnProcessor
         var items = (await ClientAppointments.ListUpcomingAsync(t.Conv.Id, ct)).Items;
         if (items.Count == 1)
         {
-            await CommitAsync(t, await CancelScreenReplyAsync(t.Conv.Id, items[0].Id, ct), null, null, ct);
+            await CommitAsync(t, await CancelScreenReplyAsync(t.Lang, t.Conv.Id, items[0].Id, ct), null, null, ct);
             return;
         }
-        await CommitAsync(t, MyListReply(items, true), null, null, ct);
+        await CommitAsync(t, MyListReply(t.Lang, items, true), null, null, ct);
     }
 
-    private async Task<Reply> CancelScreenReplyAsync(Guid conversationId, Guid appointmentId, CancellationToken ct)
+    private async Task<Reply> CancelScreenReplyAsync(string lang, Guid conversationId, Guid appointmentId, CancellationToken ct)
     {
         var check = await ClientAppointments.CheckCancelAsync(conversationId, appointmentId, enforceLimit: false, ct);
         if (check.Outcome != ChatCancelOutcome.Ok || check.Appointment is not { } a)
-            return new Reply(ChatTemplates.CancelUnavailable, MessageSenderType.System);
-        return CancelScreen(a, check.Policy);
+            return new Reply(ChatTemplates.CancelUnavailable(lang), MessageSenderType.System);
+        return CancelScreen(lang, a, check.Policy);
     }
 
-    private Reply CancelScreen(ChatAppointmentInfo a, CancelPolicyPreview? policy) =>
-        new(ChatTemplates.CancelConfirm(a.ServiceName, a.SpecialistName, a.LocationName, a.StartsAt, a.Timezone, policy?.Text ?? ""),
-            MessageSenderType.System, Keyboard: KeyboardBuilder.CancelConfirm(a.Id));
+    private Reply CancelScreen(string lang, ChatAppointmentInfo a, CancelPolicyPreview? policy) =>
+        new(ChatTemplates.CancelConfirm(lang, a.ServiceName, a.SpecialistName, a.LocationName, a.StartsAt, a.Timezone, policy?.Text ?? ""),
+            MessageSenderType.System, Keyboard: KeyboardBuilder.CancelConfirm(lang, a.Id));
 
     // ---------------------------------------------------------------- слоти
 
@@ -351,9 +382,9 @@ public sealed partial class ConversationTurnProcessor
         if (slots?.Slots is not { Count: > 0 } list) return null;
         var ids = list.Select(s => s.SpecialistId).Distinct().ToList();
         var names = await db.Specialists.AsNoTracking().Where(s => ids.Contains(s.Id)).ToDictionaryAsync(s => s.Id, s => s.FullName, ct);
-        var plan = KeyboardBuilder.SlotPick(slots, names, t.Now);
+        var plan = KeyboardBuilder.SlotPick(t.Lang, slots, names, t.Now);
         if (plan is null || !plan.IsValid()) return null;
-        return new Reply((modelText ?? ChatTemplates.SlotsIntro) + "\n\n" + ChatTemplates.SlotsLine,
+        return new Reply((modelText ?? ChatTemplates.SlotsIntro(t.Lang)) + "\n\n" + ChatTemplates.SlotsLine(t.Lang),
             modelText is null ? MessageSenderType.System : MessageSenderType.Ai, Keyboard: plan);
     }
 
@@ -393,8 +424,8 @@ public sealed partial class ConversationTurnProcessor
         if (!isStop && (!CallbackLimiter.TryAcquire(conv.Id)
                         || (informational && limiter.IsTemplateLimited(conv.Id, opts.MaxTemplateRepliesPerConversationPerMinute))))
         {
-            Reply? limited = t.AutoReplies && !await RecentTemplateAsync(conv.Id, ChatTemplates.RateLimited, TimeSpan.FromMinutes(1), t.Now, ct)
-                ? new Reply(ChatTemplates.RateLimited, MessageSenderType.System) : null;
+            Reply? limited = t.AutoReplies && !await RecentTemplateAsync(conv.Id, ChatTemplates.RateLimited(t.Lang), TimeSpan.FromMinutes(1), t.Now, ct)
+                ? new Reply(ChatTemplates.RateLimited(t.Lang), MessageSenderType.System) : null;
             await CommitManyAsync(t, new CommitSpec(limited is null ? [] : [limited]) { CallbackInboundId = cb.Id, InboundStatus = Skipped }, ct);
             return;
         }
@@ -422,8 +453,8 @@ public sealed partial class ConversationTurnProcessor
     private async Task<Reply?> StaleReplyAsync(Turn t, string? kind, CancellationToken ct)
     {
         if (!t.AutoReplies && !DeterministicKind(kind)) return null;
-        if (await RecentTemplateAsync(t.Conv.Id, ChatTemplates.ActionStale, StaleThrottle, t.Now, ct)) return null;
-        return new Reply(ChatTemplates.ActionStale, MessageSenderType.System);
+        if (await RecentTemplateAsync(t.Conv.Id, ChatTemplates.ActionStale(t.Lang), StaleThrottle, t.Now, ct)) return null;
+        return new Reply(ChatTemplates.ActionStale(t.Lang), MessageSenderType.System);
     }
 
     private async Task HandleRejectedCallbackAsync(Turn t, CallbackResolution res, CancellationToken ct)
@@ -433,8 +464,8 @@ public sealed partial class ConversationTurnProcessor
         {
             case CallbackOutcome.HandoffBlocked:
             {
-                Reply? notice = t.AutoReplies && !await RecentTemplateAsync(conv.Id, ChatTemplates.ActionHandoff, StaleThrottle, t.Now, ct)
-                    ? new Reply(ChatTemplates.ActionHandoff, MessageSenderType.System) : null;
+                Reply? notice = t.AutoReplies && !await RecentTemplateAsync(conv.Id, ChatTemplates.ActionHandoff(t.Lang), StaleThrottle, t.Now, ct)
+                    ? new Reply(ChatTemplates.ActionHandoff(t.Lang), MessageSenderType.System) : null;
                 await CommitManyAsync(t, CbSpec(t, res, notice) with { InboundStatus = Held, Hold = true, RevokeAiKeyboards = true }, ct);
                 return;
             }
@@ -447,7 +478,7 @@ public sealed partial class ConversationTurnProcessor
             case CallbackOutcome.Expired when res.Keyboard is { Kind: KeyboardKinds.BookingConfirm } kb:
             {
                 if (kb.ProposalId is { } pid) await Booking.ExpireAsync(conv.Id, pid, ct);
-                await CommitManyAsync(t, CbSpec(t, res, t.AutoReplies ? new Reply(ChatTemplates.Expired, MessageSenderType.System) : null), ct);
+                await CommitManyAsync(t, CbSpec(t, res, t.AutoReplies ? new Reply(ChatTemplates.Expired(t.Lang), MessageSenderType.System) : null), ct);
                 return;
             }
             default:
@@ -499,7 +530,7 @@ public sealed partial class ConversationTurnProcessor
                     await CommitManyAsync(t, phoneSpec with { CallbackInboundId = t.Batch[0].Id, CallbackLabel = LabelOf(res) }, ct);
                     return;
                 }
-                await CommitManyAsync(t, CbSpec(t, res, new Reply(ChatTemplates.ReminderCallUnavailable, MessageSenderType.System)), ct);
+                await CommitManyAsync(t, CbSpec(t, res, new Reply(ChatTemplates.ReminderCallUnavailable(t.Lang), MessageSenderType.System)), ct);
                 return;
             }
         }
@@ -517,7 +548,7 @@ public sealed partial class ConversationTurnProcessor
         if (InformationalVerb(verb))
         {
             // Повтор тієї ж довідки (i:help, i:book) - тихо; решта інформаційних кнопок рахується в ліміті шаблонних відповідей.
-            var identical = verb == ButtonVerbs.Help ? HelpText : verb == ButtonVerbs.Book ? ChatTemplates.BookStart : null;
+            var identical = verb == ButtonVerbs.Help ? HelpText(t.Lang) : verb == ButtonVerbs.Book ? ChatTemplates.BookStart(t.Lang) : null;
             if (identical is not null && await RecentTemplateAsync(conv.Id, identical, opts.IdenticalTemplateThrottle, t.Now, ct))
             {
                 await CommitManyAsync(t, CbSpec(t, res), ct);
@@ -581,30 +612,30 @@ public sealed partial class ConversationTurnProcessor
                 // §26.9.2: ефект завжди; відповідь - в межах ліміту шаблонів (як «Стоп»)
                 var limited = limiter.IsTemplateLimited(conv.Id, opts.MaxTemplateRepliesPerConversationPerMinute);
                 if (!limited) limiter.RecordTemplate(conv.Id);
-                await Commit(CbSpec(t, res, limited ? null : Sys(ChatTemplates.MarketingOff)) with
+                await Commit(CbSpec(t, res, limited ? null : Sys(ChatTemplates.MarketingOff(t.Lang))) with
                     { TxWork = c => ApplyMarketingOffAsync(t, MarketingConsentVias.Button, r.CampaignRecipientId, c) });
                 return;
             }
             case ButtonResultCodes.CampaignOffer: await ApplyCampaignOfferAsync(t, res, r, ct); return;
             case ButtonResultCodes.CouponUnavailable:
-                await Commit(CbSpec(t, res, Sys(ChatTemplates.CouponUnavailable)) with { TxWork = c => Offers.ClearAsync(conv.Id, c) });
+                await Commit(CbSpec(t, res, Sys(ChatTemplates.CouponUnavailable(t.Lang))) with { TxWork = c => Offers.ClearAsync(conv.Id, c) });
                 return;
             case ButtonResultCodes.AlreadyConfirmed:
-                await Commit(CbSpec(t, res, Sys(IsCancelled(r.Confirmed!.Appointment) ? ChatTemplates.AppointmentCancelled : ChatTemplates.AlreadyConfirmed)));
+                await Commit(CbSpec(t, res, Sys(IsCancelled(r.Confirmed!.Appointment) ? ChatTemplates.AppointmentCancelled(t.Lang) : ChatTemplates.AlreadyConfirmed(t.Lang))));
                 return;
-            case ButtonResultCodes.SlotTaken: await Commit(CbSpec(t, res, Sys(ChatTemplates.SlotTaken))); return;
-            case ButtonResultCodes.PriceChanged: await Commit(CbSpec(t, res, Sys(ChatTemplates.PriceChanged))); return;
-            case ButtonResultCodes.InProgress: await Commit(CbSpec(t, res, Sys(ChatTemplates.InProgress))); return;
-            case ButtonResultCodes.Expired: await Commit(CbSpec(t, res, Sys(ChatTemplates.Expired))); return;
-            case ButtonResultCodes.Declined: await Commit(CbSpec(t, res, Sys(ChatTemplates.Declined))); return;
-            case ButtonResultCodes.OtherTime: await Commit(CbSpec(t, res, Sys(ChatTemplates.OtherTime))); return;
-            case ButtonResultCodes.Limit: await Commit(Handoff(Auto(ChatTemplates.Limit))); return;
-            case ButtonResultCodes.Failed: await Commit(Handoff(Auto(ChatTemplates.Handoff))); return;
-            case ButtonResultCodes.CancelLimit: await Commit(Handoff(Sys(ChatTemplates.CancelLimit))); return;
-            case ButtonResultCodes.CancelFailed: await Commit(Handoff(Sys(ChatTemplates.Handoff))); return;
-            case ButtonResultCodes.RescheduleHandoff: await Commit(Handoff(Sys(ChatTemplates.RescheduleHandoff))); return;
+            case ButtonResultCodes.SlotTaken: await Commit(CbSpec(t, res, Sys(ChatTemplates.SlotTaken(t.Lang)))); return;
+            case ButtonResultCodes.PriceChanged: await Commit(CbSpec(t, res, Sys(ChatTemplates.PriceChanged(t.Lang)))); return;
+            case ButtonResultCodes.InProgress: await Commit(CbSpec(t, res, Sys(ChatTemplates.InProgress(t.Lang)))); return;
+            case ButtonResultCodes.Expired: await Commit(CbSpec(t, res, Sys(ChatTemplates.Expired(t.Lang)))); return;
+            case ButtonResultCodes.Declined: await Commit(CbSpec(t, res, Sys(ChatTemplates.Declined(t.Lang)))); return;
+            case ButtonResultCodes.OtherTime: await Commit(CbSpec(t, res, Sys(ChatTemplates.OtherTime(t.Lang)))); return;
+            case ButtonResultCodes.Limit: await Commit(Handoff(Auto(ChatTemplates.Limit(t.Lang)))); return;
+            case ButtonResultCodes.Failed: await Commit(Handoff(Auto(ChatTemplates.Handoff(t.Lang)))); return;
+            case ButtonResultCodes.CancelLimit: await Commit(Handoff(Sys(ChatTemplates.CancelLimit(t.Lang)))); return;
+            case ButtonResultCodes.CancelFailed: await Commit(Handoff(Sys(ChatTemplates.Handoff(t.Lang)))); return;
+            case ButtonResultCodes.RescheduleHandoff: await Commit(Handoff(Sys(ChatTemplates.RescheduleHandoff(t.Lang)))); return;
             case ButtonResultCodes.Human:
-                await Commit(Handoff(Auto(ChatTemplates.Handoff)));
+                await Commit(Handoff(Auto(ChatTemplates.Handoff(t.Lang))));
                 return;
             case ButtonResultCodes.SummaryReady:
             {
@@ -613,39 +644,45 @@ public sealed partial class ConversationTurnProcessor
                 var dto = new ChatBookingSummaryDto(s.ServiceName, s.SpecialistName, s.LocationName, s.Address, s.LocalDate, s.LocalTime, s.Timezone,
                     s.DurationMinutes, s.PriceOriginal, s.PriceFinal, s.PromotionName, s.CouponOutcome);
                 var ttl = Math.Max(1, (int)Math.Round((p.ExpiresAt - t.Now).TotalMinutes));
-                await Commit(CbSpec(t, res, new Reply(ChatSummaryText.Format(dto, ttl, promptOpts.CurrencyLabel, buttons: true), MessageSenderType.System,
-                    ShowProposalId: p.ProposalId, Keyboard: KeyboardBuilder.BookingConfirm(p.ProposalId), KeySuffix: ":s")));
+                await Commit(CbSpec(t, res, new Reply(ChatSummaryText.Format(t.Lang, dto, ttl, promptOpts.CurrencyLabel, buttons: true), MessageSenderType.System,
+                    ShowProposalId: p.ProposalId, Keyboard: KeyboardBuilder.BookingConfirm(t.Lang, p.ProposalId), KeySuffix: ":s")));
                 return;
             }
             case ButtonResultCodes.PrepareFailed:
-                await Commit(CbSpec(t, res, Sys(ChatTemplates.Fallback, buttons ? KeyboardBuilder.HumanOnly() : null)));
+                await Commit(CbSpec(t, res, Sys(ChatTemplates.Fallback(t.Lang), buttons ? KeyboardBuilder.HumanOnly(t.Lang) : null)));
                 return;
             case ButtonResultCodes.ReminderChoice:
                 await ApplyReminderChoiceAsync(t, res, r, ct);
                 return;
             case ButtonResultCodes.CancelScreen:
-                await Commit(CbSpec(t, res, CancelScreen(r.Appointment!, r.Policy)));
+                await Commit(CbSpec(t, res, CancelScreen(t.Lang, r.Appointment!, r.Policy)));
                 return;
-            case ButtonResultCodes.CancelUnavailable: await Commit(CbSpec(t, res, Sys(ChatTemplates.CancelUnavailable))); return;
-            case ButtonResultCodes.Cancelled: await Commit(CbSpec(t, res, Sys(ChatTemplates.Cancelled(r.Appointment!.StartsAt, r.Appointment.Timezone)))); return;
-            case ButtonResultCodes.CancelKept: await Commit(CbSpec(t, res, Sys(ChatTemplates.CancelKept(r.Appointment!.StartsAt, r.Appointment.Timezone)))); return;
-            case ButtonResultCodes.AttendOk: await Commit(CbSpec(t, res, Sys(ChatTemplates.AttendOk(r.Appointment!.StartsAt, r.Appointment.Timezone)))); return;
+            case ButtonResultCodes.CancelUnavailable: await Commit(CbSpec(t, res, Sys(ChatTemplates.CancelUnavailable(t.Lang)))); return;
+            case ButtonResultCodes.Cancelled: await Commit(CbSpec(t, res, Sys(ChatTemplates.Cancelled(t.Lang, r.Appointment!.StartsAt, r.Appointment.Timezone)))); return;
+            case ButtonResultCodes.CancelKept: await Commit(CbSpec(t, res, Sys(ChatTemplates.CancelKept(t.Lang, r.Appointment!.StartsAt, r.Appointment.Timezone)))); return;
+            case ButtonResultCodes.AttendOk: await Commit(CbSpec(t, res, Sys(ChatTemplates.AttendOk(t.Lang, r.Appointment!.StartsAt, r.Appointment.Timezone)))); return;
             case ButtonResultCodes.AttendNoop: await Commit(CbSpec(t, res)); return;
-            case ButtonResultCodes.AppointmentInactive: await Commit(CbSpec(t, res, Sys(ChatTemplates.AppointmentInactive))); return;
+            case ButtonResultCodes.AppointmentInactive: await Commit(CbSpec(t, res, Sys(ChatTemplates.AppointmentInactive(t.Lang)))); return;
             case ButtonResultCodes.MyList or ButtonResultCodes.MyEmpty:
-                await Commit(CbSpec(t, res, MyListReply(r.Appointments ?? [], buttons)));
+                await Commit(CbSpec(t, res, MyListReply(t.Lang, r.Appointments ?? [], buttons)));
                 return;
             case ButtonResultCodes.BookStart:
                 if (FlowAvailable(conv) && t.AutoReplies) { await StartFlowAsync(t, res, FlowOrigins.Button, ct); return; }
-                await Commit(CbSpec(t, res, Sys(ChatTemplates.BookStart)));
+                await Commit(CbSpec(t, res, Sys(ChatTemplates.BookStart(t.Lang))));
                 return;
-            case ButtonResultCodes.Help: await Commit(CbSpec(t, res, Sys(HelpText, buttons ? KeyboardBuilder.HumanOnly() : null))); return;
+            case ButtonResultCodes.Help: await Commit(CbSpec(t, res, Sys(HelpText(t.Lang), buttons ? KeyboardBuilder.HumanOnly(t.Lang) : null))); return;
             case ButtonResultCodes.Stop:
             {
                 // M3: ефект «Стоп» завжди; відповідь - в межах ліміту шаблонних відповідей, понад ліміт - тиша.
                 var limited = limiter.IsTemplateLimited(conv.Id, opts.MaxTemplateRepliesPerConversationPerMinute);
                 if (!limited) limiter.RecordTemplate(conv.Id);
-                await Commit(CbSpec(t, res, limited ? null : Sys(StopText)) with { TxWork = c => ReminderStop.StopAsync(conv.Id, c, "button") });
+                await Commit(CbSpec(t, res, limited ? null : Sys(StopText(t.Lang))) with { TxWork = c => ReminderStop.StopAsync(conv.Id, c, "button") });
+                return;
+            }
+            case ButtonResultCodes.LanguageEn or ButtonResultCodes.LanguageUk:
+            {
+                var newLang = r.Code == ButtonResultCodes.LanguageUk ? ChatLanguages.Uk : ChatLanguages.En;
+                await Commit(CbSpec(t, res, LanguageSetReply(newLang, buttons)) with { TxWork = c => SetLanguageAsync(conv.Id, newLang, c) });
                 return;
             }
             case ButtonResultCodes.Used: // програно CAS у гонці двох натискань: переможець уже відповів
@@ -665,7 +702,7 @@ public sealed partial class ConversationTurnProcessor
         var appointmentId = r.Appointment!.Id;
         try
         {
-            var setSpec = CbSpec(t, res, new Reply(ChatTemplates.ReminderSet(choice), MessageSenderType.System)) with
+            var setSpec = CbSpec(t, res, new Reply(ChatTemplates.ReminderSet(t.Lang, choice), MessageSenderType.System)) with
             {
                 TxWork = async c =>
                 {

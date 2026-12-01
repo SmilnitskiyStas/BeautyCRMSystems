@@ -52,6 +52,8 @@ public static class ButtonResultCodes
     public const string MarketingOff = "marketing_off";          // i:mkoff -> SetAsync(none); CampaignRecipientId - з повідомлення кампанії (якщо є)
     public const string CouponUnavailable = "coupon_unavailable"; // TASK-782: купон на підтвердженні недійсний -> T-coupon-unavailable, звичайна ціна
     public const string Used = "used";                           // CAS програно (гонка двох натискань)
+    public const string LanguageEn = "language_en";              // i:len -> мову чату змінено на en
+    public const string LanguageUk = "language_uk";              // i:luk -> мову чату змінено на uk
     public const string Stale = "stale";                         // результат не Valid / недозволений verb
 }
 
@@ -293,6 +295,8 @@ public sealed class ChatButtonActions(
             case ButtonVerbs.Help: return new ButtonActionResult(ButtonResultCodes.Help);
             case ButtonVerbs.Human: return new ButtonActionResult(ButtonResultCodes.Human) { HandoffReason = "human_requested" };
             case ButtonVerbs.Stop: return new ButtonActionResult(ButtonResultCodes.Stop);
+            case ButtonVerbs.LangEn: return new ButtonActionResult(ButtonResultCodes.LanguageEn);
+            case ButtonVerbs.LangUk: return new ButtonActionResult(ButtonResultCodes.LanguageUk);
             case ButtonVerbs.MarketingMenu: return new ButtonActionResult(ButtonResultCodes.MarketingMenu);
             case ButtonVerbs.MarketingOff:
                 return new ButtonActionResult(ButtonResultCodes.MarketingOff) { CampaignRecipientId = ctx.Resolution.Keyboard?.CampaignRecipientId };

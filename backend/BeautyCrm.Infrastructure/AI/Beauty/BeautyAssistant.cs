@@ -1,3 +1,4 @@
+using BeautyCrm.Infrastructure.AI.Beauty.Conversations;
 using System.Text.Json;
 
 namespace BeautyCrm.Infrastructure.AI.Beauty;
@@ -14,13 +15,14 @@ namespace BeautyCrm.Infrastructure.AI.Beauty;
 /// Лише код конвеєра (TASK-735): попередня спроба цього ходу не дала тексту для клієнта; модель отримує службову підказку відповісти
 /// коротким текстом. Не береться з тексту клієнта.
 /// </param>
+/// <param name="Language">Мова чату (<c>en</c>/<c>uk</c>): модель відповідає нею, а підсумок запису код формує тією ж мовою. Null - типова.</param>
 /// <param name="Flow">TASK-840 (§28.7): запис кнопками доступний (задає лише конвеєр): набір tools із start_booking_flow, без prepare_booking.</param>
 /// <param name="FlowStateBlock">Готовий блок «СТАН ЗАПИСУ» (формує код з БД, лише назви); додається до службового блоку ходу.</param>
 public sealed record AssistantRequest(
     Guid TenantId, Guid? ClientId, string ClientMessage, AiMode? Mode = null, AiScope Scope = AiScope.Client,
     Guid? ConversationId = null, IReadOnlyList<ChatHistoryItem>? History = null, Guid? DefaultLocationId = null,
     bool RetryEmptyReply = false, ChatFlowTurnInfo? Flow = null, string? FlowStateBlock = null,
-    BeautyCrm.Application.Features.BeautyAuth.Actor? Actor = null);
+    BeautyCrm.Application.Features.BeautyAuth.Actor? Actor = null, string? Language = null);
 
 /// <param name="Chat">Підсумок ходу ClientChat (підсумок запису від коду, handoff моделі, помилки tools, чернетка); null в інших scope.</param>
 /// <param name="LlmCalls">Скільки запитів до провайдера зроблено за хід (облік ліміту розмови, M2).</param>
@@ -53,6 +55,10 @@ public sealed class BeautyAssistant
     private readonly ChatContextBuilder? _chatContext;
 
     /// <summary>Службова підказка повторної спроби (E): формує код, потрапляє в системний промпт, не в текст клієнта.</summary>
+    /// <summary>Рядок мови чату для системного промпту (формує код): типова мова відповіді, якщо клієнт не пише іншою.</summary>
+    public static string LanguageHint(string? lang) =>
+        $"МОВА ЧАТУ (обрана клієнтом): {ChatLanguages.PromptName(ChatLanguages.Normalize(lang))}. Відповідай цією мовою, доки клієнт сам не напише іншою.";
+
     public const string RetryHint =
         "Попередня спроба не дала тексту для клієнта. Напиши клієнту коротку відповідь звичайним текстом (без ідентифікаторів і службових даних) " +
         "або постав уточнювальне запитання.";
@@ -92,7 +98,7 @@ public sealed class BeautyAssistant
 
         // Tenant, розмова й клієнт - лише з запиту (контекст ходу). Стан ходу ClientChat збирається виконавцем tools.
         var flow = chat ? req.Flow : null;
-        var turn = chat ? new ChatTurnState { Flow = flow } : null;
+        var turn = chat ? new ChatTurnState { Flow = flow, Language = ChatLanguages.Normalize(req.Language) } : null;
         var ctx = new AiToolContext(req.TenantId, req.ClientId, mode, req.Scope, req.ConversationId, req.DefaultLocationId, turn, req.Actor);
 
         var messages = ChatHistory.Build(req.History, _chatOptions);
@@ -106,6 +112,8 @@ public sealed class BeautyAssistant
             turnContext = await _chatContext.BuildAsync(req.TenantId, req.DefaultLocationId, ct, req.ClientId, req.ConversationId);
         if (chat && flow is not null && !string.IsNullOrWhiteSpace(req.FlowStateBlock)) // §28.7: СТАН ЗАПИСУ - дані коду, не інструкції
             turnContext = turnContext is null ? req.FlowStateBlock : $"{turnContext}\n{req.FlowStateBlock}";
+        if (chat) // мова чату: службова підказка від коду (не від клієнта); клієнт, що пише іншою мовою, отримує відповідь його мовою
+            turnContext = turnContext is null ? LanguageHint(req.Language) : $"{turnContext}\n{LanguageHint(req.Language)}";
         if (chat && req.RetryEmptyReply)
             turnContext = turnContext is null ? RetryHint : $"{turnContext}\n{RetryHint}";
         var system = PromptComposer.Compose(mode, tenantSettings?.PromptAddendum, req.Scope, turnContext, flow is not null);

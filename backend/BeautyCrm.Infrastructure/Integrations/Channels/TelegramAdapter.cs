@@ -1,3 +1,4 @@
+using BeautyCrm.Infrastructure.AI.Beauty.Conversations;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text;
@@ -64,13 +65,15 @@ public sealed class TelegramAdapter(HttpClient http, IChannelCredentialsProvider
     /// <summary>Тайм-аут setMyCommands (§23.4).</summary>
     public static readonly TimeSpan CommandsTimeout = TimeSpan.FromSeconds(5);
 
-    /// <summary>Меню команд бота (§23.4): command -> опис (українською).</summary>
-    public static readonly IReadOnlyList<(string Command, string Description)> BotCommands =
-    [
-        ("start", "Почати"), ("book", "Записатися"), ("my", "Мої записи"),
-        ("cancel", "Скасувати запис"), ("stop", "Вимкнути нагадування"), ("reminders", "Спосіб нагадування"), ("settings", "Мої налаштування"),
-        ("marketing", "Новини й акції"), ("help", "Допомога"),
-    ];
+    /// <summary>Команди меню бота (§23.4) у порядку показу.</summary>
+    private static readonly string[] CommandNames = ["start", "book", "my", "cancel", "stop", "reminders", "settings", "language", "marketing", "help"];
+
+    /// <summary>Меню команд бота (§23.4): command -> опис мовою <paramref name="lang"/> (<c>en</c>/<c>uk</c>, словники <c>cmd.*</c>).</summary>
+    public static IReadOnlyList<(string Command, string Description)> BotCommandsFor(string lang) =>
+        CommandNames.Select(c => (c, ChatStrings.Get(lang, "cmd." + c))).ToList();
+
+    /// <summary>Меню за замовчуванням (без language_code) - англійська; для користувачів з мовою Telegram uk - окремий виклик (див. <see cref="SyncCommandsAsync"/>).</summary>
+    public static IReadOnlyList<(string Command, string Description)> BotCommands => BotCommandsFor(ChatLanguages.Default);
 
     public const string SecretHeader = "X-Telegram-Bot-Api-Secret-Token";
     public string Channel => ChannelIds.Telegram;
@@ -360,18 +363,19 @@ public sealed class TelegramAdapter(HttpClient http, IChannelCredentialsProvider
         catch (JsonException) { return null; }
     }
 
-    /// <summary>setMyCommands двічі: без language_code і з language_code=uk (§23.4). Тайм-аут <see cref="CommandsTimeout"/> на обидва виклики.</summary>
+    /// <summary>setMyCommands двічі: без language_code (англійська) і з language_code=uk (українська) (§23.4). Тайм-аут <see cref="CommandsTimeout"/> на обидва виклики.</summary>
     public async Task SyncCommandsAsync(CancellationToken ct)
     {
         var token = Token();
-        var commands = BotCommands.Select(c => new { command = c.Command, description = c.Description }).ToArray();
+        var commands = BotCommandsFor(ChatLanguages.Default).Select(c => new { command = c.Command, description = c.Description }).ToArray();
+        var commandsUk = BotCommandsFor(ChatLanguages.Uk).Select(c => new { command = c.Command, description = c.Description }).ToArray();
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         cts.CancelAfter(CommandsTimeout);
         try
         {
             using (var req = Call(token, "setMyCommands", new { commands }))
                 await HttpSend.PostAsync(http, req, "Telegram setMyCommands", cts.Token, telegramCodes: true);
-            using (var req = Call(token, "setMyCommands", new { commands, language_code = "uk" }))
+            using (var req = Call(token, "setMyCommands", new { commands = commandsUk, language_code = "uk" }))
                 await HttpSend.PostAsync(http, req, "Telegram setMyCommands", cts.Token, telegramCodes: true);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested) { throw new TransientChannelException("Telegram setMyCommands timeout"); }
