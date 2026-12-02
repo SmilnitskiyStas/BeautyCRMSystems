@@ -9175,8 +9175,8 @@ BEGIN
 END $EF$;
 COMMIT;
 
-
 START TRANSACTION;
+
 
 DO $EF$
 BEGIN
@@ -9220,92 +9220,89 @@ END $EF$;
 DO $EF$
 BEGIN
     IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261122090000_beauty_location_logo') THEN
-    
-CREATE OR REPLACE FUNCTION public.beauty_public_resolve_location(p_code text)
-    RETURNS TABLE (public_code text, tenant_slug text, location_id uuid, name text, address text,
-                   city text, timezone text, logo_storage_key text)
-    LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $fn$
-    SELECT l.public_code::text, t.slug::text, l.id, l.name::text, l.address::text, l.city::text, l.timezone::text, l.logo_storage_key::text
-    FROM public.beauty_locations AS l
-    JOIN public.tenants AS t ON t.id = l.tenant_id
-    WHERE l.public_code = translate(upper(regexp_replace(coalesce(p_code, ''), '[\s-]', '', 'g')), 'OIL', '011')
-      AND l.is_active
-      AND t.status = 'active' AND 'beauty_booking' = ANY (t.modules)
-    LIMIT 1
-$fn$;
+    CREATE OR REPLACE FUNCTION public.beauty_public_resolve_location(p_code text)
+        RETURNS TABLE (public_code text, tenant_slug text, location_id uuid, name text, address text,
+                       city text, timezone text, logo_storage_key text)
+        LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $fn$
+        SELECT l.public_code::text, t.slug::text, l.id, l.name::text, l.address::text, l.city::text, l.timezone::text, l.logo_storage_key::text
+        FROM public.beauty_locations AS l
+        JOIN public.tenants AS t ON t.id = l.tenant_id
+        WHERE l.public_code = translate(upper(regexp_replace(coalesce(p_code, ''), '[\s-]', '', 'g')), 'OIL', '011')
+          AND l.is_active
+          AND t.status = 'active' AND 'beauty_booking' = ANY (t.modules)
+        LIMIT 1
+    $fn$;
     END IF;
 END $EF$;
 
 DO $EF$
 BEGIN
     IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261122090000_beauty_location_logo') THEN
-    
-CREATE OR REPLACE FUNCTION public.beauty_public_nearby_locations(
-        p_lat double precision, p_lng double precision, p_radius_km double precision, p_limit integer)
-    RETURNS TABLE (public_code text, tenant_slug text, location_id uuid, name text, address text,
-                   city text, timezone text, distance_km numeric, logo_storage_key text)
-    LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $fn$
-    WITH q AS (
-        -- invalid / NaN / out-of-range coordinates -> no rows; input is rounded to 3 decimals (~110 m);
-        -- radius is clamped to (0, 30] km (default 30), limit to 1..10
-        SELECT round(p_lat::numeric, 3)::double precision AS lat,
-               round(p_lng::numeric, 3)::double precision AS lng,
-               CASE WHEN p_radius_km IS NULL OR p_radius_km <= 0 THEN 30.0
-                    ELSE least(p_radius_km, 30.0) END AS r,
-               greatest(1, least(coalesce(p_limit, 5), 10)) AS lim
-        WHERE p_lat BETWEEN -90 AND 90 AND p_lng BETWEEN -180 AND 180
-    ),
-    b AS (
-        SELECT q.lat, q.lng, q.r, q.lim,
-               q.r / 111.195 AS dlat,
-               least(180.0, q.r / (111.195 * greatest(cos(radians(q.lat)), 0.01))) AS dlng
+    CREATE OR REPLACE FUNCTION public.beauty_public_nearby_locations(
+            p_lat double precision, p_lng double precision, p_radius_km double precision, p_limit integer)
+        RETURNS TABLE (public_code text, tenant_slug text, location_id uuid, name text, address text,
+                       city text, timezone text, distance_km numeric, logo_storage_key text)
+        LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $fn$
+        WITH q AS (
+            -- invalid / NaN / out-of-range coordinates -> no rows; input is rounded to 3 decimals (~110 m);
+            -- radius is clamped to (0, 30] km (default 30), limit to 1..10
+            SELECT round(p_lat::numeric, 3)::double precision AS lat,
+                   round(p_lng::numeric, 3)::double precision AS lng,
+                   CASE WHEN p_radius_km IS NULL OR p_radius_km <= 0 THEN 30.0
+                        ELSE least(p_radius_km, 30.0) END AS r,
+                   greatest(1, least(coalesce(p_limit, 5), 10)) AS lim
+            WHERE p_lat BETWEEN -90 AND 90 AND p_lng BETWEEN -180 AND 180
+        ),
+        b AS (
+            SELECT q.lat, q.lng, q.r, q.lim,
+                   q.r / 111.195 AS dlat,
+                   least(180.0, q.r / (111.195 * greatest(cos(radians(q.lat)), 0.01))) AS dlng
+            FROM q
+        )
+        SELECT l.public_code::text, t.slug::text, l.id, l.name::text, l.address::text, l.city::text, l.timezone::text,
+               round(d.km::numeric, 1), l.logo_storage_key::text
+        FROM b
+        JOIN public.beauty_locations AS l
+          ON l.is_discoverable AND l.is_active AND l.latitude IS NOT NULL AND l.longitude IS NOT NULL
+         AND l.latitude BETWEEN b.lat - b.dlat AND b.lat + b.dlat
+         AND (l.longitude BETWEEN b.lng - b.dlng AND b.lng + b.dlng
+              OR b.lng - b.dlng < -180 OR b.lng + b.dlng > 180)
+        JOIN public.tenants AS t
+          ON t.id = l.tenant_id AND t.status = 'active' AND 'beauty_booking' = ANY (t.modules)
+        CROSS JOIN LATERAL (
+            SELECT 2 * 6371.0 * asin(least(1.0, sqrt(
+                       sin(radians(l.latitude - b.lat) / 2) ^ 2
+                       + cos(radians(b.lat)) * cos(radians(l.latitude)) * sin(radians(l.longitude - b.lng) / 2) ^ 2)))
+        ) AS d(km)
+        WHERE d.km <= b.r
+        ORDER BY d.km, l.public_code
+        LIMIT (SELECT lim FROM b)
+    $fn$;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261122090000_beauty_location_logo') THEN
+    CREATE OR REPLACE FUNCTION public.beauty_public_search_locations_by_city(p_city text, p_limit integer)
+        RETURNS TABLE (public_code text, tenant_slug text, location_id uuid, name text, address text,
+                       city text, timezone text, logo_storage_key text)
+        LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $fn$
+        WITH q AS (
+            -- exact case-insensitive match (no wildcards, so it cannot be used for prefix scraping);
+            -- 2..100 characters; limit clamped to 1..10
+            SELECT lower(btrim(p_city)) AS c, greatest(1, least(coalesce(p_limit, 5), 10)) AS lim
+            WHERE p_city IS NOT NULL AND char_length(btrim(p_city)) BETWEEN 2 AND 100
+        )
+        SELECT l.public_code::text, t.slug::text, l.id, l.name::text, l.address::text, l.city::text, l.timezone::text, l.logo_storage_key::text
         FROM q
-    )
-    SELECT l.public_code::text, t.slug::text, l.id, l.name::text, l.address::text, l.city::text, l.timezone::text,
-           round(d.km::numeric, 1), l.logo_storage_key::text
-    FROM b
-    JOIN public.beauty_locations AS l
-      ON l.is_discoverable AND l.is_active AND l.latitude IS NOT NULL AND l.longitude IS NOT NULL
-     AND l.latitude BETWEEN b.lat - b.dlat AND b.lat + b.dlat
-     AND (l.longitude BETWEEN b.lng - b.dlng AND b.lng + b.dlng
-          OR b.lng - b.dlng < -180 OR b.lng + b.dlng > 180)
-    JOIN public.tenants AS t
-      ON t.id = l.tenant_id AND t.status = 'active' AND 'beauty_booking' = ANY (t.modules)
-    CROSS JOIN LATERAL (
-        SELECT 2 * 6371.0 * asin(least(1.0, sqrt(
-                   sin(radians(l.latitude - b.lat) / 2) ^ 2
-                   + cos(radians(b.lat)) * cos(radians(l.latitude)) * sin(radians(l.longitude - b.lng) / 2) ^ 2)))
-    ) AS d(km)
-    WHERE d.km <= b.r
-    ORDER BY d.km, l.public_code
-    LIMIT (SELECT lim FROM b)
-$fn$;
-    END IF;
-END $EF$;
-
-DO $EF$
-BEGIN
-    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261122090000_beauty_location_logo') THEN
-    
-CREATE OR REPLACE FUNCTION public.beauty_public_search_locations_by_city(p_city text, p_limit integer)
-    RETURNS TABLE (public_code text, tenant_slug text, location_id uuid, name text, address text,
-                   city text, timezone text, logo_storage_key text)
-    LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $fn$
-    WITH q AS (
-        -- exact case-insensitive match (no wildcards, so it cannot be used for prefix scraping);
-        -- 2..100 characters; limit clamped to 1..10
-        SELECT lower(btrim(p_city)) AS c, greatest(1, least(coalesce(p_limit, 5), 10)) AS lim
-        WHERE p_city IS NOT NULL AND char_length(btrim(p_city)) BETWEEN 2 AND 100
-    )
-    SELECT l.public_code::text, t.slug::text, l.id, l.name::text, l.address::text, l.city::text, l.timezone::text, l.logo_storage_key::text
-    FROM q
-    JOIN public.beauty_locations AS l
-      ON lower(l.city) = q.c AND l.is_discoverable AND l.is_active
-    JOIN public.tenants AS t
-      ON t.id = l.tenant_id AND t.status = 'active' AND 'beauty_booking' = ANY (t.modules)
-    ORDER BY l.name, l.public_code
-    LIMIT (SELECT lim FROM q)
-$fn$;
+        JOIN public.beauty_locations AS l
+          ON lower(l.city) = q.c AND l.is_discoverable AND l.is_active
+        JOIN public.tenants AS t
+          ON t.id = l.tenant_id AND t.status = 'active' AND 'beauty_booking' = ANY (t.modules)
+        ORDER BY l.name, l.public_code
+        LIMIT (SELECT lim FROM q)
+    $fn$;
     END IF;
 END $EF$;
 
@@ -9333,18 +9330,17 @@ END $EF$;
 DO $EF$
 BEGIN
     IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261122090000_beauty_location_logo') THEN
-    
-DO $do$
-BEGIN
-    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'beautycrm_app') THEN
-        GRANT EXECUTE ON FUNCTION public.beauty_public_resolve_location(text) TO beautycrm_app;
-        GRANT EXECUTE ON FUNCTION public.beauty_public_nearby_locations(double precision, double precision, double precision, integer) TO beautycrm_app;
-        GRANT EXECUTE ON FUNCTION public.beauty_public_search_locations_by_city(text, integer) TO beautycrm_app;
-    ELSE
-        RAISE NOTICE 'Role beautycrm_app not found: GRANT EXECUTE on beauty_public_* functions to the runtime role manually (ADR-022).';
-    END IF;
-END
-$do$;
+    DO $do$
+    BEGIN
+        IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'beautycrm_app') THEN
+            GRANT EXECUTE ON FUNCTION public.beauty_public_resolve_location(text) TO beautycrm_app;
+            GRANT EXECUTE ON FUNCTION public.beauty_public_nearby_locations(double precision, double precision, double precision, integer) TO beautycrm_app;
+            GRANT EXECUTE ON FUNCTION public.beauty_public_search_locations_by_city(text, integer) TO beautycrm_app;
+        ELSE
+            RAISE NOTICE 'Role beautycrm_app not found: GRANT EXECUTE on beauty_public_* functions to the runtime role manually (ADR-022).';
+        END IF;
+    END
+    $do$;
     END IF;
 END $EF$;
 
@@ -9390,6 +9386,10 @@ BEGIN
     VALUES ('20261122090000_beauty_location_logo', '8.0.11');
     END IF;
 END $EF$;
+COMMIT;
+
+START TRANSACTION;
+
 
 DO $EF$
 BEGIN
@@ -9463,6 +9463,11 @@ BEGIN
     VALUES ('20261124195020_beauty_service_categories', '8.0.11');
     END IF;
 END $EF$;
+COMMIT;
+
+START TRANSACTION;
+
+
 DO $EF$
 BEGIN
     IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261201192424_beauty_conversation_language') THEN
@@ -9480,7 +9485,21 @@ END $EF$;
 DO $EF$
 BEGIN
     IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261201192424_beauty_conversation_language') THEN
+    ALTER TABLE beauty_conversations NO FORCE ROW LEVEL SECURITY;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261201192424_beauty_conversation_language') THEN
     UPDATE beauty_conversations SET language = 'uk' WHERE language IS NULL;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261201192424_beauty_conversation_language') THEN
+    ALTER TABLE beauty_conversations FORCE ROW LEVEL SECURITY;
     END IF;
 END $EF$;
 
@@ -9492,3 +9511,119 @@ BEGIN
     END IF;
 END $EF$;
 COMMIT;
+
+START TRANSACTION;
+
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261202120400_beauty_channel_connections') THEN
+    ALTER TABLE beauty_conversations ADD contact_display_name character varying(100);
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261202120400_beauty_channel_connections') THEN
+    ALTER TABLE beauty_channels ADD external_account_id character varying(128);
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261202120400_beauty_channel_connections') THEN
+    ALTER TABLE beauty_channels ADD external_account_label character varying(100);
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261202120400_beauty_channel_connections') THEN
+    ALTER TABLE beauty_channels ADD external_account_verified_at timestamp with time zone;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261202120400_beauty_channel_connections') THEN
+    ALTER TABLE beauty_channels ADD last_error character varying(64);
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261202120400_beauty_channel_connections') THEN
+    ALTER TABLE beauty_channels ADD last_error_at timestamp with time zone;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261202120400_beauty_channel_connections') THEN
+    ALTER TABLE beauty_channels ADD last_inbound_at timestamp with time zone;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261202120400_beauty_channel_connections') THEN
+    CREATE INDEX ix_beauty_messages_last_inbound ON beauty_messages (tenant_id, conversation_id, sent_at DESC) WHERE direction = 'inbound';
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261202120400_beauty_channel_connections') THEN
+    ALTER TABLE beauty_conversations ADD CONSTRAINT ck_beauty_conversations_contact_display_name CHECK (contact_display_name IS NULL OR char_length(contact_display_name) BETWEEN 1 AND 60);
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261202120400_beauty_channel_connections') THEN
+    CREATE UNIQUE INDEX ux_beauty_channels_type_external_account ON beauty_channels (type, external_account_id) WHERE external_account_id IS NOT NULL;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261202120400_beauty_channel_connections') THEN
+    ALTER TABLE beauty_channels ADD CONSTRAINT ck_beauty_channels_external_account_id CHECK (external_account_id IS NULL OR external_account_id ~ '^[0-9A-Za-z_.:-]{1,128}$');
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261202120400_beauty_channel_connections') THEN
+    ALTER TABLE beauty_channels ADD CONSTRAINT ck_beauty_channels_last_error CHECK (last_error IS NULL OR last_error ~ '^[a-z0-9_]{1,64}$');
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261202120400_beauty_channel_connections') THEN
+    ALTER TABLE beauty_channels ADD CONSTRAINT ck_beauty_channels_last_error_at CHECK ((last_error IS NULL) = (last_error_at IS NULL));
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261202120400_beauty_channel_connections') THEN
+
+                    CREATE POLICY channel_external_lookup ON beauty_channels
+                        FOR SELECT
+                        USING (external_account_id IS NOT NULL
+                            AND type = NULLIF(current_setting('app.channel_lookup_type', true), '')
+                            AND external_account_id = NULLIF(current_setting('app.channel_lookup_external_id', true), ''));
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261202120400_beauty_channel_connections') THEN
+    INSERT INTO "__EFMigrationsHistory" (migration_id, product_version)
+    VALUES ('20261202120400_beauty_channel_connections', '8.0.11');
+    END IF;
+END $EF$;
+COMMIT;
+

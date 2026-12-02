@@ -478,8 +478,22 @@ public class BeautyDbContext : DbContext
 
         mb.Entity<Channel>(b =>
         {
-            Base(b, "beauty_channels", t => Check<ChannelType>(t, "beauty_channels", "type"));
+            Base(b, "beauty_channels", t =>
+            {
+                Check<ChannelType>(t, "beauty_channels", "type");
+                // §36.2 (ADR-029)
+                t.HasCheckConstraint("ck_beauty_channels_external_account_id",
+                    "external_account_id IS NULL OR external_account_id ~ '^[0-9A-Za-z_.:-]{1,128}$'");
+                t.HasCheckConstraint("ck_beauty_channels_last_error", "last_error IS NULL OR last_error ~ '^[a-z0-9_]{1,64}$'");
+                t.HasCheckConstraint("ck_beauty_channels_last_error_at", "(last_error IS NULL) = (last_error_at IS NULL)");
+            });
             Enum(b.Property(x => x.Type));
+            b.Property(x => x.ExternalAccountId).HasMaxLength(128);
+            b.Property(x => x.ExternalAccountLabel).HasMaxLength(100);
+            b.Property(x => x.LastError).HasMaxLength(64);
+            // Навмисно без tenant_id: один зовнішній акаунт - один канал на всій платформі. RLS-політика channel_external_lookup - у міграції.
+            b.HasIndex(x => new { x.Type, x.ExternalAccountId }).IsUnique().HasFilter("external_account_id IS NOT NULL")
+                .HasDatabaseName("ux_beauty_channels_type_external_account");
             b.Property(x => x.Name).HasMaxLength(200);
             b.Property(x => x.CredentialsLast4).HasMaxLength(4);
             b.Property(x => x.Settings).HasColumnType("jsonb");
@@ -505,8 +519,11 @@ public class BeautyDbContext : DbContext
                 t.HasCheckConstraint("ck_beauty_conversations_offer_until_set",
                     "offer_until IS NULL OR offer_campaign_id IS NOT NULL OR offer_coupon_id IS NOT NULL");
                 t.HasCheckConstraint("ck_beauty_conversations_language", "language IS NULL OR language IN ('en', 'uk')");
+                t.HasCheckConstraint("ck_beauty_conversations_contact_display_name",
+                    "contact_display_name IS NULL OR char_length(contact_display_name) BETWEEN 1 AND 60");
             });
             b.Property(x => x.Language).HasMaxLength(5);
+            b.Property(x => x.ContactDisplayName).HasMaxLength(100);
             TenantFk(b, x => x.OfferCampaign, x => new { x.TenantId, x.OfferCampaignId }, DeleteBehavior.Restrict);
             TenantFk(b, x => x.OfferCoupon, x => new { x.TenantId, x.OfferCouponId }, DeleteBehavior.Restrict);
             b.HasIndex(x => new { x.TenantId, x.OfferCampaignId }).HasFilter("offer_campaign_id IS NOT NULL");
@@ -567,6 +584,11 @@ public class BeautyDbContext : DbContext
             b.HasIndex(new[] { nameof(Message.TenantId), nameof(Message.ConversationId), nameof(Message.SentAt) }, "ix_beauty_messages_inbound_received")
                 .HasDatabaseName("ix_beauty_messages_inbound_received")
                 .HasFilter("direction = 'inbound' AND status = 'received'");
+            // §36.2: останнє вхідне розмови (вікно відповіді в списку inbox)
+            b.HasIndex(new[] { nameof(Message.TenantId), nameof(Message.ConversationId), nameof(Message.SentAt) }, "ix_beauty_messages_last_inbound")
+                .HasDatabaseName("ix_beauty_messages_last_inbound")
+                .IsDescending(false, false, true)
+                .HasFilter("direction = 'inbound'");
             Enum(b.Property(x => x.Direction));
             Enum(b.Property(x => x.SenderType));
             b.Property(x => x.ExternalMessageId).HasMaxLength(256);

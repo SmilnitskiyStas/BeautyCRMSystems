@@ -105,7 +105,7 @@ describe("канал Telegram: кнопки в чаті (§23.10)", () => {
     renderScreen();
     await user.click(await screen.findByRole("button", { name: "Оновити меню команд бота" }));
     await waitFor(() => expect(syncTelegramCommands).toHaveBeenCalledWith("tg"));
-    expect(await screen.findByRole("status")).toHaveTextContent("Меню команд бота оновлено.");
+    expect(await screen.findByText("Меню команд бота оновлено.")).toHaveAttribute("role", "status");
     expect(document.body.textContent).not.toMatch(/\d{6,}:[A-Za-z0-9_-]{20,}/);
   });
 

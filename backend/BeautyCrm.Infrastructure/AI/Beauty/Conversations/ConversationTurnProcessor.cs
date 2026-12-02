@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using BeautyCrm.Application.Features.BeautyChannels;
 using BeautyCrm.Application.Features.BeautyBooking;
 using BeautyCrm.Application.Features.BeautyChatBooking;
 using BeautyCrm.Application.Features.BeautyReminders;
@@ -225,12 +226,13 @@ public sealed partial class ConversationTurnProcessor(
             return false;
         }
 
-        // 1. вимкнено на каналі (глобальний вимикач перевірено на вході)
+        // 1. ШІ не обробляє (глобальний вимикач перевірено на вході): §36.6 - менеджеру (held + awaiting), клієнту нічого
         var channel = conv.Channel!;
-        if (!channel.IsActive || channel.Type != ChannelType.Telegram || !ChannelAssistantEnabled(channel.Settings))
+        if (!channel.IsActive || !ChannelCapabilities.For(EnumText<ChannelType>.ToDb(channel.Type)).AiAssistant
+            || !ChannelAssistantEnabled(channel.Settings))
         {
             DiscardLocations(batch);
-            await SetStatusAsync(batch, Skipped, ct);
+            await HoldAsync(conv.Id, batch, now, ct);
             return false;
         }
 

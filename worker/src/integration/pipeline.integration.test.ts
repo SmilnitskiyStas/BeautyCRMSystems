@@ -104,6 +104,20 @@ function makeCtx(tenantIds: string[], opts: { now?: () => Date; sender?: (m: Sto
 const row = async (sql: string, p: unknown[] = []) => (await admin.query(sql, p)).rows;
 
 describe("reminder -> outbox -> channel (PostgreSQL, RLS enforced)", () => {
+  it.each([
+    ["token_invalid", null],
+    ["token_missing", null],
+    ["telegram_set_webhook_failed", "telegram_set_webhook_failed"],
+    ["instagram_subscribe_failed", "instagram_subscribe_failed"],
+  ])("successful send clears only token errors: %s", async (before, after) => {
+    const s = await seed();
+    await admin.query("UPDATE beauty_channels SET last_error=$2, last_error_at=now() WHERE id=$1", [s.channelId, before]);
+    const { ctx, sent } = makeCtx([s.tenantId]);
+    await pollReminders(ctx); await pollOutbox(ctx);
+    expect(sent).toHaveLength(1);
+    expect(await row("SELECT last_error FROM beauty_channels WHERE id=$1", [s.channelId])).toEqual([{ last_error: after }]);
+  });
+
   it("worker_sends-reminder-exactly-once_and-rerun-does-not-duplicate", async () => {
     const s = await seed();
     const { ctx, sent } = makeCtx([s.tenantId]);
@@ -342,7 +356,7 @@ describe("HttpChannelSender (real DB lookup, mocked HTTP, AES-GCM credentials)",
       `INSERT INTO beauty_messages (tenant_id, conversation_id, direction, sender_type, body, status, sent_at) VALUES ($1,$2,'inbound','client','hi','received',$3)`,
       [s.tenantId, s.convId, new Date(NOW.getTime() - 3_600_000)]);
     await withTenant(s.tenantId, () => sender.send(m));
-    expect(calls[0]!.url).toBe("https://graph.facebook.com/v21.0/me/messages");
+    expect(calls[0]!.url).toBe("https://graph.instagram.com/v21.0/me/messages");
     expect((calls[0]!.init.headers as Record<string, string>).Authorization).toBe("Bearer IGTOKEN");
   });
 
@@ -353,7 +367,7 @@ describe("HttpChannelSender (real DB lookup, mocked HTTP, AES-GCM credentials)",
     ctx.deps.sender = new HttpChannelSender(db, KEY, okFetch([]), () => NOW);
     await pollOutbox(ctx); await pollOutbox(ctx);
     expect(await row("SELECT status, attempts, last_error FROM beauty_messages WHERE tenant_id=$1", [s.tenantId]))
-      .toEqual([{ status: "failed", attempts: 1, last_error: "Meta 24h messaging window is closed" }]);
+      .toEqual([{ status: "failed", attempts: 1, last_error: "reply_window_closed" }]);
   });
 
   it("wrong-encryption-key_fails-permanently-without-leaking", async () => {

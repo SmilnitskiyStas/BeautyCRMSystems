@@ -12,7 +12,7 @@ import {
 } from "../../beauty-shared/demo-seed";
 import type {
   Appointment,
-  ChannelConfig,
+  ChannelCapabilities, ChannelConfig, ChannelId,
   ClientProfile,
   ClientSummary,
   PriceListRow,
@@ -163,33 +163,53 @@ export const INITIAL_CHANNELS: ChannelConfig[] = [
     id: "ig", name: "Instagram", icon: "IG", description: "Direct-повідомлення бізнес-акаунта.",
     connected: true, inbox: true, booking: false, ai: true, mode: "suggest", greeting: "", handoff: { negative: true, payment: true, human: true },
     maskedSecret: "••••••••••••",
-    connectHelp: { field: "Бізнес-акаунт Instagram", placeholder: "Назва акаунта", how: "Підключається через Facebook-сторінку. Увійдіть у Facebook і оберіть бізнес-акаунт Instagram." },
+    connectHelp: { field: "Токен доступу Instagram", placeholder: "Вставте токен доступу", how: "Вставте токен доступу бізнес-акаунта Instagram. Сервер перевірить його й сам визначить акаунт." },
   },
   {
     id: "fb", name: "Facebook Messenger", icon: "FB", description: "Повідомлення на сторінку закладу.",
     connected: false, inbox: true, booking: false, ai: false, mode: "suggest", greeting: "", handoff: { negative: true, payment: true, human: true },
     maskedSecret: null,
-    connectHelp: { field: "Facebook-сторінка", placeholder: "Назва сторінки", how: "Увійдіть у Facebook і надайте доступ до повідомлень сторінки вашого закладу." },
+    connectHelp: { field: "Facebook-сторінка", placeholder: "Назва сторінки", how: "Підключення Facebook Messenger поки недоступне." },
   },
   {
     id: "wa", name: "WhatsApp Business", icon: "WA", description: "Повідомлення на бізнес-номер.",
     connected: false, inbox: true, booking: false, ai: false, mode: "suggest", greeting: "", handoff: { negative: true, payment: true, human: true },
     maskedSecret: null,
-    connectHelp: { field: "Номер телефону", placeholder: "+380", how: "Вкажіть номер WhatsApp Business і підтвердьте його кодом із SMS." },
+    connectHelp: { field: "Номер телефону", placeholder: "+380", how: "Підключення WhatsApp Business поки недоступне." },
   },
   {
     id: "vb", name: "Viber", icon: "VB", description: "Бот у Viber для клієнтів.",
     connected: false, inbox: true, booking: false, ai: false, mode: "suggest", greeting: "", handoff: { negative: true, payment: true, human: true },
     maskedSecret: null,
-    connectHelp: { field: "Токен бота", placeholder: "Вставте токен Viber", how: "Створіть бот-акаунт у Viber, скопіюйте токен і вставте його нижче." },
+    connectHelp: { field: "Токен бота", placeholder: "Вставте токен Viber", how: "Підключення Viber поки недоступне." },
   },
   {
     id: "web", name: "Віджет на сайті", icon: "W", description: "Чат і кнопка запису на вашому сайті.",
     connected: true, inbox: true, booking: true, ai: false, mode: "suggest", greeting: "", handoff: { negative: true, payment: true, human: true },
     maskedSecret: "••••••••••••",
-    connectHelp: { field: "Адреса сайту", placeholder: "https://", how: "Скопіюйте код віджета на свій сайт. Чат зʼявиться в нижньому куті сторінки." },
+    connectHelp: { field: "Адреса сайту", placeholder: "https://", how: "Підключення віджета на сайті поки недоступне." },
   },
 ];
+
+const NO_CAPABILITIES: ChannelCapabilities = {
+  routing: "none", externalAccountKind: null, connectable: false, inboxReply: false, aiAssistant: false,
+  inlineButtons: false, replyKeyboard: false, contactRequest: false, locationRequest: false, commands: false, callbackAck: false,
+  replyWindowHours: null, textLimit: null, sendReceiptId: false,
+};
+
+/** §36.1 для mock-клієнтів. У http-режимі можливості приходять лише з сервера. */
+export const MOCK_CAPABILITIES: Record<ChannelId, ChannelCapabilities> = {
+  tg: {
+    ...NO_CAPABILITIES, routing: "per_channel", externalAccountKind: "bot_id", connectable: true, inboxReply: true, aiAssistant: true,
+    inlineButtons: true, replyKeyboard: true, contactRequest: true, locationRequest: true, commands: true, callbackAck: true,
+    textLimit: { max: 4096, unit: "utf16" }, sendReceiptId: true,
+  },
+  ig: { ...NO_CAPABILITIES, routing: "meta_shared", externalAccountKind: "ig_account_id", connectable: true, inboxReply: true, replyWindowHours: 24, textLimit: { max: 1000, unit: "utf8_bytes" }, sendReceiptId: true },
+  fb: { ...NO_CAPABILITIES, routing: "meta_shared", externalAccountKind: "page_id", replyWindowHours: 24, textLimit: { max: 2000, unit: "utf16" } },
+  wa: { ...NO_CAPABILITIES, routing: "meta_shared", externalAccountKind: "phone_number_id", replyWindowHours: 24, textLimit: { max: 4096, unit: "utf16" } },
+  vb: { ...NO_CAPABILITIES, routing: "per_channel", externalAccountKind: "viber_account_id", textLimit: { max: 7000, unit: "utf16" } },
+  web: NO_CAPABILITIES,
+};
 
 export const DEFAULT_GREETING =
   "Вітаємо в Beauty Lab! Я допоможу з записом і відповім на питання про ціни та акції.";

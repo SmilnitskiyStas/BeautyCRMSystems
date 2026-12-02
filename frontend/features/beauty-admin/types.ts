@@ -799,6 +799,29 @@ export interface ServiceCostInput {
 export type ChannelId = "tg" | "ig" | "fb" | "wa" | "vb" | "web";
 export type AiMode = "suggest" | "confirm" | "auto";
 
+export interface ChannelTextLimit {
+  max: number;
+  unit: "utf16" | "utf8_bytes";
+}
+
+/** §36.1: можливості каналу, як їх віддає сервер. */
+export interface ChannelCapabilities {
+  routing: "per_channel" | "meta_shared" | "none";
+  externalAccountKind: string | null;
+  connectable: boolean;
+  inboxReply: boolean;
+  aiAssistant: boolean;
+  inlineButtons: boolean;
+  replyKeyboard: boolean;
+  contactRequest: boolean;
+  locationRequest: boolean;
+  commands: boolean;
+  callbackAck: boolean;
+  replyWindowHours: number | null;
+  textLimit: ChannelTextLimit | null;
+  sendReceiptId: boolean;
+}
+
 export interface ChannelConfig {
   id: ChannelId;
   name: string;
@@ -819,6 +842,15 @@ export interface ChannelConfig {
   bookingFlow?: boolean;
   /** Секрет завжди замаскований (контракт: секрети маскуються). */
   maskedSecret: string | null;
+  /** §36.3 (`ChannelDto`): усі поля необовʼязкові, старий backend їх не віддає. */
+  externalAccountId?: string;
+  externalAccountLabel?: string;
+  externalAccountVerifiedAt?: string;
+  lastInboundAt?: string;
+  /** Лише код помилки, без тексту провайдера. */
+  lastError?: string;
+  lastErrorAt?: string;
+  capabilities?: ChannelCapabilities;
   connectHelp: { field: string; placeholder: string; how: string };
 }
 
@@ -1148,7 +1180,7 @@ export interface ConversationSummary {
   channel: { id: string; type: string; name: string };
   location?: { id: string; name: string };
   client?: { id: string; name: string; /** §25.7: `+` і останні 2 цифри, решта `•`. Повного номера в inbox немає. */ phoneMasked?: string; /** Клієнт надав інший номер - чекає рішення в картці. */ phonePending?: boolean };
-  /** Ім'я клієнта або «Клієнт Telegram». */
+  /** Ім'я клієнта, ім'я з месенджера або «Клієнт {канал}». */
   title: string;
   /** `active` | `handoff`. */
   aiState: string;
@@ -1160,6 +1192,10 @@ export interface ConversationSummary {
   lastMessagePreview: string;
   lastMessageSenderType: MessageSenderType;
   unreadCount: number;
+  /** §36.7. */
+  lastInboundAt?: string;
+  /** Лише для каналу з вікном відповіді й хоча б одним вхідним (§36.7). */
+  replyWindowEndsAt?: string;
 }
 
 export interface ConversationListQuery {
@@ -1199,7 +1235,11 @@ export interface ConversationMessage {
 export type ContactVerdict = "own" | "foreign" | "invalid";
 
 export interface ConversationDetail {
-  conversation: ConversationSummary & { canReply: boolean; replyBlockedReason?: "channel_inactive" | "channel_unsupported" };
+  conversation: ConversationSummary & {
+    canReply: boolean;
+    replyBlockedReason?: "channel_inactive" | "channel_unsupported" | "reply_window_closed";
+    textLimit?: ChannelTextLimit;
+  };
   messages: ConversationMessage[];
   activeProposal?: { status: string; expiresAt: string; summaryText: string };
   upcomingAppointments: {

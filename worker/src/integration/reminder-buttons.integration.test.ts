@@ -304,7 +304,7 @@ describe("outbox: reply_markup and message_id (§23.4)", () => {
     const t = telegram();
     await pollOutbox(makeCtx([ig.tenantId], { now: DAY, fetch: t.f }).ctx);
     expect(t.calls).toHaveLength(1);
-    expect(t.calls[0]!.url).toContain("graph.facebook.com");
+    expect(t.calls[0]!.url).toContain("graph.instagram.com");
     expect(JSON.stringify(t.calls[0]!.body)).not.toContain("inline_keyboard");
     expect(JSON.stringify(t.calls[0]!.body)).not.toContain("reply_markup");
   });

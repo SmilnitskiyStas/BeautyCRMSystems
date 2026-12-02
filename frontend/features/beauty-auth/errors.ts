@@ -127,6 +127,8 @@ const BY_CODE: Record<string, string> = {
   conversation_not_found: "Розмову не знайдено. Можливо, її вже немає в списку.",
   channel_inactive: "Канал вимкнено, тому відповісти клієнту зараз не можна. Увімкніть канал у розділі «Канали».",
   channel_unsupported: "У цьому каналі відповідь із вебу поки недоступна. Відповідайте клієнту в самому каналі.",
+  reply_window_closed: "Вікно відповіді закрите (24 год після останнього повідомлення клієнта). Повідомлення не надіслано.",
+  invalid_length: "Повідомлення задовге для цього каналу. Скоротіть текст і надішліть ще раз.",
   idempotency_conflict: "Це повідомлення вже надсилалося з іншим текстом. Оновіть розмову й спробуйте ще раз.",
   idempotency_key_required: "Не вдалося надіслати повідомлення. Оновіть сторінку й спробуйте ще раз.",
   invalid_text: "Текст відповіді має містити від 1 до 3500 символів, без службових символів.",
@@ -296,6 +298,22 @@ const SYNC_COMMANDS_BY_CODE: Record<string, string> = {
   token_missing: "Для каналу не вказано токен бота. Підключіть бота заново.",
   telegram_unavailable: "Telegram зараз недоступний. Спробуйте ще раз за кілька хвилин.",
 };
+
+/** Тексти підключення/відключення каналу (§36.3): `provider_unavailable` тут про месенджер, а не про ШІ. */
+const CHANNEL_BY_CODE: Record<string, string> = {
+  token_invalid: "Провайдер відхилив токен. Перевірте, що скопіювали його повністю, і вставте ще раз.",
+  provider_unavailable: "Не вдалося звʼязатися з месенджером, токен не збережено. Спробуйте пізніше.",
+  external_account_mismatch: "Токен належить іншому акаунту. Перевірте, чий токен ви вставили.",
+  external_account_in_use: "Цей акаунт уже підключено до іншого каналу на платформі. Відключіть його там або зверніться до підтримки.",
+  external_account_change_forbidden: "У каналі вже є розмови іншого акаунта, тому замінити його тут не можна. Зверніться до підтримки.",
+  secret_not_applicable: "Для цього каналу потрібен лише токен доступу. Оновіть сторінку й спробуйте ще раз.",
+  channel_unsupported: "Підключення цього каналу поки недоступне.",
+  channel_not_found: "Канал не знайдено. Оновіть сторінку.",
+};
+
+export function humanizeChannelError(e: unknown, fallback: string): string {
+  return (e instanceof BeautyApiError ? CHANNEL_BY_CODE[e.code] : undefined) ?? humanizeError(e, fallback);
+}
 
 export function humanizeSyncCommandsError(e: unknown): string {
   if (e instanceof BeautyApiError) {

@@ -3,15 +3,15 @@
 import { useState } from "react";
 import { useAuth } from "@/features/beauty-auth/components/auth-provider";
 import { canUseInbox } from "@/features/beauty-auth/permissions";
-import { aiStateView, inPeriod, isCallbackPreview, isHandled, PERIOD_OPTIONS, type InboxPeriod, previewText, SENDER_LABEL, stamp } from "../inbox-logic";
-import { useConversations } from "../hooks/use-inbox";
+import { aiStateView, channelLabel, INBOX_CHANNEL_FILTERS, inPeriod, isCallbackPreview, isHandled, PERIOD_OPTIONS, type InboxPeriod, previewText, SENDER_LABEL, stamp } from "../inbox-logic";
+import { useAiChannel, useConversations } from "../hooks/use-inbox";
 import { useLocations } from "../hooks/use-beauty-admin";
 import type { ConversationFilter, ConversationSummary } from "../types";
-import { ConversationThread } from "./inbox-thread";
+import { ChannelTag, ConversationThread } from "./inbox-thread";
 import { Badge, Card, EmptyState, FIELD_INPUT, FIELD_LABEL, PageHeader, QueryState } from "./ui";
 
-function ConversationRow({ c, selected, timezone, onOpen }: { c: ConversationSummary; selected: boolean; timezone?: string; onOpen: () => void }) {
-  const state = aiStateView(c, timezone);
+function ConversationRow({ c, selected, timezone, ai, onOpen }: { c: ConversationSummary; selected: boolean; timezone?: string; ai: boolean; onOpen: () => void }) {
+  const state = aiStateView(c, timezone, undefined, ai);
   return (
     <li>
       <button
@@ -29,9 +29,9 @@ function ConversationRow({ c, selected, timezone, onOpen }: { c: ConversationSum
             </span>
           ) : null}
         </span>
-        <span className="text-xs text-(--muted)">
-          {c.channel.name}
-          {c.location ? ` · ${c.location.name}` : ""}
+        <span className="flex flex-wrap items-center gap-x-1 text-xs text-(--muted)">
+          <ChannelTag channel={c.channel} />
+          {c.location ? <span>· {c.location.name}</span> : null}
         </span>
         <span className="line-clamp-2 text-sm break-words">
           {isCallbackPreview(c.lastMessagePreview) ? null : <span className="text-(--muted)">{SENDER_LABEL[c.lastMessageSenderType]}: </span>}
@@ -65,11 +65,13 @@ function InboxView() {
   const [view, setView] = useState<ConversationFilter | "handled">("needs_reply");
   const [period, setPeriod] = useState<InboxPeriod>("all");
   const [locationId, setLocationId] = useState("");
+  const [channelType, setChannelType] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const locations = useLocations();
+  const aiChannel = useAiChannel();
   // «Опрацьовано» і період бекенд не підтримує: вантажимо «Усі» й фільтруємо завантажену сторінку на клієнті.
   const filter: ConversationFilter = view === "needs_reply" ? "needs_reply" : "all";
-  const list = useConversations(filter, locationId);
+  const list = useConversations(filter, locationId, true, channelType);
   const needs = list.data?.meta.needsReplyCount;
   const zoneOf = (c: ConversationSummary) => locations.data?.find((l) => l.id === c.location?.id)?.timezone;
   const items = (list.data?.items ?? []).filter((c) => (view !== "handled" || isHandled(c)) && inPeriod(c.lastMessageAt, period, zoneOf(c)));
@@ -122,19 +124,32 @@ function InboxView() {
                 ))}
               </select>
             </div>
+            <div className="col-span-2 flex min-w-0 flex-col gap-1">
+              <label htmlFor="inbox-channel" className={`${FIELD_LABEL} !text-xs`}>
+                Канал
+              </label>
+              <select id="inbox-channel" value={channelType} onChange={(e) => setChannelType(e.target.value)} className={`${FIELD_INPUT} !min-h-10 !h-10 !text-sm`}>
+                <option value="">Усі канали</option>
+                {INBOX_CHANNEL_FILTERS.map((t) => (
+                  <option key={t} value={t}>
+                    {channelLabel(t)}
+                  </option>
+                ))}
+              </select>
+            </div>
           </div>
           <QueryState isPending={list.isPending} isError={list.isError} onRetry={() => list.refetch()}>
             <Card as="div" className="overflow-hidden !p-0">
               {items.length > 0 ? (
                 <ul aria-label="Список розмов" className="m-0 list-none p-0">
                   {items.map((c) => (
-                    <ConversationRow key={c.id} c={c} selected={c.id === selectedId} timezone={zoneOf(c)} onOpen={() => setSelectedId(c.id)} />
+                    <ConversationRow key={c.id} c={c} selected={c.id === selectedId} timezone={zoneOf(c)} ai={aiChannel(c.channel.type)} onOpen={() => setSelectedId(c.id)} />
                   ))}
                 </ul>
               ) : (
                 <div className="p-5">
                   <EmptyState>
-                    {clientFiltered
+                    {clientFiltered || channelType
                       ? "За вибраними фільтрами розмов немає"
                       : view === "needs_reply"
                         ? "Немає розмов, що чекають на відповідь. Коли ШІ передасть розмову адміністратору, вона з'явиться тут."

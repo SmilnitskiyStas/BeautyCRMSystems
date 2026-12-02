@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useEffect, useId, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
+import { Fragment, useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
 import { BeautyApiError, humanizeError, humanizeResolveError } from "@/features/beauty-auth/errors";
 import { dateTimeLabel } from "../format";
 import { maskCouponCodes } from "../marketing/logic";
@@ -8,6 +8,7 @@ import { safeMask } from "../phone";
 import {
   aiStateView,
   buttonLabels,
+  channelLabel,
   clockOf,
   contactChip,
   dayHeading,
@@ -16,16 +17,16 @@ import {
   hasControlChars,
   marketingChip,
   maskLabel,
-  MAX_REPLY,
+  measureReply,
   pressedText,
   REPLY_BLOCKED_TEXT,
-  replyLength,
+  replyWindowHint,
   senderOf,
 } from "../inbox-logic";
-import { useConversation, useMarkConversationRead, useReplyToConversation, useResolveConversation, useResumeAi } from "../hooks/use-inbox";
+import { useAiChannel, useConversation, useMarkConversationRead, useReplyToConversation, useResolveConversation, useResumeAi } from "../hooks/use-inbox";
 import { useLocations } from "../hooks/use-beauty-admin";
 import { reminderLine } from "../reminders";
-import type { ConversationMessage } from "../types";
+import type { ConversationDetail, ConversationMessage, ConversationSummary } from "../types";
 import { AiActionsMenu } from "./ai-actions-menu";
 import { AiConfirmDialog } from "./ai-confirm-dialog";
 import { ConfirmedBadge } from "./client-confirmed-badge";
@@ -36,6 +37,30 @@ const subscribeVisibility = (cb: () => void) => {
   return () => document.removeEventListener("visibilitychange", cb);
 };
 const isVisible = () => document.visibilityState !== "hidden";
+
+/** §36.7: значок каналу в списку й заголовку; власну назву каналу показуємо, якщо вона відрізняється від типу. */
+export function ChannelTag({ channel }: { channel: ConversationSummary["channel"] }) {
+  const label = channelLabel(channel.type);
+  return (
+    <>
+      <span data-testid="channel-tag" className="rounded-md border border-(--line-strong) px-1.5 py-0.5 text-xs font-semibold text-(--ink)">
+        <span className="sr-only">Канал: </span>
+        {label}
+      </span>
+      {channel.name && channel.name !== label ? <span>{channel.name}</span> : null}
+    </>
+  );
+}
+
+/** Поточний час із кроком 30 с: підказка про вікно відповіді оновлюється навіть без нових даних. */
+function useNow(): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 30_000);
+    return () => clearInterval(timer);
+  }, []);
+  return now;
+}
 
 /** Бульбашка повідомлення: напрямок, відправник, час у зоні закладу, статус доставки / очікування. */
 function Bubble({ m, timezone }: { m: ConversationMessage; timezone?: string }) {
@@ -96,7 +121,9 @@ function Bubble({ m, timezone }: { m: ConversationMessage; timezone?: string }) 
   );
 }
 
-function ReplyBox({ id, canReply, blockedReason }: { id: string; canReply: boolean; blockedReason?: string }) {
+function ReplyBox({ id, conv }: { id: string; conv: ConversationDetail["conversation"] }) {
+  const { canReply, replyBlockedReason: blockedReason, textLimit } = conv;
+  const windowHint = replyWindowHint(conv.replyWindowEndsAt, useNow());
   const reply = useReplyToConversation(id);
   const [text, setText] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -105,9 +132,21 @@ function ReplyBox({ id, canReply, blockedReason }: { id: string; canReply: boole
   const attempt = useRef<{ text: string; key: string } | null>(null);
   const areaId = useId();
   const counterId = useId();
-  const len = replyLength(text);
-  const tooLong = len > MAX_REPLY;
-  const invalid = len === 0 || tooLong || hasControlChars(text);
+  const hintId = useId();
+  const controlId = useId();
+  const { used: len, max, bytes, tooLong } = measureReply(text, textLimit);
+  const control = hasControlChars(text);
+  const invalid = len === 0 || tooLong || control;
+  const blockedBox = useRef<HTMLDivElement>(null);
+  /** Форма зникла разом із фокусом (вікно закрилось, канал вимкнули): переносимо фокус на пояснення. */
+  const refocus = useRef(false);
+  const formRef = useCallback((node: HTMLFormElement) => () => {
+    if (node.contains(document.activeElement)) refocus.current = true;
+  }, []);
+  useEffect(() => {
+    if (!canReply && refocus.current) blockedBox.current?.focus();
+    refocus.current = false;
+  }, [canReply]);
 
   function send() {
     const body = text.trim();
@@ -124,8 +163,10 @@ function ReplyBox({ id, canReply, blockedReason }: { id: string; canReply: boole
         },
         onError: (e) => {
           // Постійні відмови не повторюємо тим самим ключем; мережа / 429 / 5xx - повтор безпечний (ідемпотентно).
-          if (e instanceof BeautyApiError && ["idempotency_conflict", "invalid_text", "channel_inactive", "channel_unsupported"].includes(e.code)) {
+          if (e instanceof BeautyApiError && ["idempotency_conflict", "invalid_text", "invalid_length", "channel_inactive", "channel_unsupported", "reply_window_closed"].includes(e.code)) {
             attempt.current = null;
+            // Кнопка «Надіслати» на час запиту вимкнена, тож фокус із форми вже міг перейти на body.
+            if (document.activeElement === document.body) refocus.current = true;
           }
           const wait = e instanceof BeautyApiError && e.status === 429 && e.retryAfterSeconds ? ` Спробуйте через ${e.retryAfterSeconds} с.` : "";
           setError(`${humanizeError(e, "Не вдалося надіслати відповідь. Спробуйте ще раз.")}${wait}`);
@@ -140,57 +181,80 @@ function ReplyBox({ id, canReply, blockedReason }: { id: string; canReply: boole
     }
   };
 
-  if (!canReply) {
-    return (
-      <p role="note" data-testid="reply-blocked" className="rounded-xl bg-(--page) px-3.5 py-3 text-sm">
-        {REPLY_BLOCKED_TEXT[blockedReason ?? ""] ?? "Відповісти з вебу в цій розмові зараз не можна."}
-      </p>
-    );
-  }
   return (
-    <form
-      className="flex flex-col gap-2"
-      onSubmit={(e) => {
-        e.preventDefault();
-        send();
-      }}
-    >
-      <label htmlFor={areaId} className={FIELD_LABEL}>
-        Відповідь клієнту в Telegram
-      </label>
-      <textarea
-        ref={area}
-        id={areaId}
-        value={text}
-        rows={3}
-        onChange={(e) => setText(e.target.value)}
-        onKeyDown={onKeyDown}
-        aria-describedby={counterId}
-        aria-invalid={tooLong || undefined}
-        placeholder="Напишіть відповідь. Ctrl+Enter — надіслати"
-        className="min-h-24 w-full rounded-xl border border-(--line-strong) bg-white px-3.5 py-2.5 text-[15px] text-(--ink) aria-[invalid=true]:border-[#8A1F1F]"
-      />
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <span id={counterId} className={`text-[13px] ${tooLong ? "font-semibold text-[#8A1F1F]" : "text-(--muted)"}`}>
-          {len} / {MAX_REPLY}
-          {tooLong ? " — задовго" : ""}. Звичайний текст, без форматування.
-        </span>
-        <PrimaryButton type="submit" disabled={invalid || reply.isPending}>
-          {reply.isPending ? "Надсилаємо…" : "Надіслати"}
-        </PrimaryButton>
+    <div>
+      <div role="status" ref={blockedBox} tabIndex={-1}>
+        {canReply ? null : (
+          <p
+            data-testid="reply-blocked"
+            className={`rounded-xl px-3.5 py-3 text-sm ${blockedReason === "reply_window_closed" ? "bg-[#FFF1CC] text-[#5C3900]" : "bg-(--page)"}`}
+          >
+            {REPLY_BLOCKED_TEXT[blockedReason ?? ""] ?? "Відповісти з вебу в цій розмові зараз не можна."}
+          </p>
+        )}
       </div>
-      {error ? (
-        <p role="alert" className="rounded-xl bg-[#FBE4E4] px-3.5 py-2.5 text-sm text-[#8A1F1F]">
-          {error}
-        </p>
+      {canReply ? (
+        <form
+          ref={formRef}
+          className="flex flex-col gap-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            send();
+          }}
+        >
+          <label htmlFor={areaId} className={FIELD_LABEL}>
+            Відповідь клієнту в {channelLabel(conv.channel.type)}
+          </label>
+          {windowHint ? (
+            <p id={hintId} data-testid="reply-window" className="m-0 text-[13px] font-semibold text-[#5C3900]">
+              Вікно відповіді: {windowHint}.
+            </p>
+          ) : null}
+          <textarea
+            ref={area}
+            id={areaId}
+            value={text}
+            rows={3}
+            onChange={(e) => setText(e.target.value)}
+            onKeyDown={onKeyDown}
+            aria-describedby={[windowHint ? hintId : "", counterId, control ? controlId : ""].filter(Boolean).join(" ")}
+            aria-invalid={tooLong || control || undefined}
+            placeholder="Напишіть відповідь. Ctrl+Enter — надіслати"
+            className="min-h-24 w-full rounded-xl border border-(--line-strong) bg-white px-3.5 py-2.5 text-[15px] text-(--ink) aria-[invalid=true]:border-[#8A1F1F]"
+          />
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <span id={counterId} className={`text-[13px] ${tooLong ? "font-semibold text-[#8A1F1F]" : "text-(--muted)"}`}>
+              {len} / {max}
+              {bytes ? " байт" : ""}
+              {tooLong ? " — задовго" : ""}. Звичайний текст, без форматування.
+            </span>
+            <PrimaryButton type="submit" disabled={invalid || reply.isPending}>
+              {reply.isPending ? "Надсилаємо…" : "Надіслати"}
+            </PrimaryButton>
+          </div>
+          <span role="status" data-testid="reply-limit-status" className="sr-only">
+            {tooLong ? "Перевищено ліміт довжини повідомлення" : ""}
+          </span>
+          {control ? (
+            <p id={controlId} className="m-0 text-[13px] font-semibold text-[#8A1F1F]">
+              Текст містить службові символи (наприклад, табуляцію). Приберіть їх, щоб надіслати.
+            </p>
+          ) : null}
+          {error ? (
+            <p role="alert" className="rounded-xl bg-[#FBE4E4] px-3.5 py-2.5 text-sm text-[#8A1F1F]">
+              {error}
+            </p>
+          ) : null}
+        </form>
       ) : null}
-    </form>
+    </div>
   );
 }
 
 export function ConversationThread({ id, onBack }: { id: string; onBack: () => void }) {
   const q = useConversation(id);
   const locations = useLocations();
+  const aiChannel = useAiChannel();
   const resume = useResumeAi(id);
   const resolve = useResolveConversation(id);
   const markRead = useMarkConversationRead(id);
@@ -249,10 +313,11 @@ export function ConversationThread({ id, onBack }: { id: string; onBack: () => v
     if (el) el.scrollTop = el.scrollHeight;
   }, [messages.length]);
 
-  const state = conv ? aiStateView(conv, timezone) : null;
-  const canResume = !!conv && (conv.aiState === "handoff" || !!conv.awaitingStaffSince);
+  const ai = !!conv && aiChannel(conv.channel.type);
+  const state = conv ? aiStateView(conv, timezone, undefined, ai) : null;
+  const canResume = ai && (conv?.aiState === "handoff" || !!conv?.awaitingStaffSince);
   /** Розмова в стані очікування (needsReply / held / handoff): її можна закрити без відповіді. */
-  const canResolve = canResume || messages.some((m) => m.status === "held");
+  const canResolve = canResume || !!conv?.awaitingStaffSince || messages.some((m) => m.status === "held");
   function markResolved() {
     setResumed(false);
     resolve.mutate(undefined, {
@@ -279,9 +344,9 @@ export function ConversationThread({ id, onBack }: { id: string; onBack: () => v
               <h2 ref={heading} tabIndex={-1} className="beauty-display text-xl font-semibold outline-none">
                 {conv.title}
               </h2>
-              <p className="text-sm text-(--muted)">
-                {conv.channel.name}
-                {conv.location ? ` · ${conv.location.name}` : ""}
+              <p className="flex flex-wrap items-center gap-x-1 text-sm text-(--muted)">
+                <ChannelTag channel={conv.channel} />
+                {conv.location ? <span>· {conv.location.name}</span> : null}
               </p>
               {safeMask(conv.client?.phoneMasked) ? (
                 <p data-testid="phone-masked" aria-label={maskLabel(safeMask(conv.client?.phoneMasked)!)} className="m-0 text-sm text-(--muted)">
@@ -310,7 +375,7 @@ export function ConversationThread({ id, onBack }: { id: string; onBack: () => v
                     buttonRef={resumeBtn}
                     busy={resolve.isPending}
                     actions={[
-                      {
+                      ...(ai ? [{
                         key: "resume",
                         label: "Повернути ШІ",
                         hint: canResume ? "ШІ знову відповідає клієнту; повідомлення, що чекали людини, не відновлюються" : "Недоступно: ШІ вже відповідає",
@@ -320,11 +385,11 @@ export function ConversationThread({ id, onBack }: { id: string; onBack: () => v
                           setResolved(false);
                           setConfirming(true);
                         },
-                      },
+                      }] : []),
                       {
                         key: "resolve",
                         label: "Опрацьовано",
-                        hint: "Закрити без відповіді: прибрати з «Потрібна відповідь», позначити прочитаною, ШІ знову відповідає",
+                        hint: `Закрити без відповіді: прибрати з «Потрібна відповідь», позначити прочитаною${ai ? ", ШІ знову відповідає" : ""}`,
                         onSelect: markResolved,
                       },
                     ]}
@@ -422,7 +487,7 @@ export function ConversationThread({ id, onBack }: { id: string; onBack: () => v
               </ul>
             )}
 
-            <ReplyBox id={id} canReply={conv.canReply} blockedReason={conv.replyBlockedReason} />
+            <ReplyBox id={id} conv={conv} />
           </>
         ) : null}
       </QueryState>

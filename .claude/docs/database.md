@@ -1085,3 +1085,12 @@ psql -U postgres < beautycrm.sql
 
 - `beauty_service_categories`: `id`, `tenant_id`, `name varchar(100)` (CHECK `btrim` 1..100), `color varchar(16)` (CHECK на палітру `hair|nails|face|brows|spa|blue|rose|olive|slate`), `created_at`/`updated_at`. Унікальний індекс `ux_beauty_service_categories_name` на `(tenant_id, lower(name))` (лише в SQL міграції). Без FK: `beauty_services.category` лишається вільним текстом, таблиця зіставляє назву з кольором. RLS ENABLE+FORCE `tenant_isolation`.
 - Міграція `20261124195020_beauty_service_categories`: CREATE TABLE + RLS; Down = DROP. GRANT: app-роль — `ALL TABLES`; воркеру не потрібна.
+
+### Канали: прив'язка зовнішнього акаунта (ADR-029, контракт §36.2)
+
+- `beauty_channels`: `external_account_id varchar(128)` (CHECK `^[0-9A-Za-z_.:-]{1,128}$`), `external_account_label varchar(100)`, `external_account_verified_at`, `last_inbound_at`, `last_error varchar(64)` (CHECK `^[a-z0-9_]{1,64}$`), `last_error_at`; CHECK `(last_error IS NULL) = (last_error_at IS NULL)`. Усі NULL.
+- `ux_beauty_channels_type_external_account (type, external_account_id) WHERE external_account_id IS NOT NULL` — UNIQUE **глобально**, без `tenant_id`.
+- RLS: permissive SELECT-політика `channel_external_lookup` — рядок видно лише за точним збігом транзакційних `app.channel_lookup_type` і `app.channel_lookup_external_id` (ставить тільки `ChannelDirectory`); запис вона не відкриває.
+- `beauty_conversations.contact_display_name varchar(100)` (CHECK 1..60 символів).
+- `ix_beauty_messages_last_inbound (tenant_id, conversation_id, sent_at DESC) WHERE direction = 'inbound'`.
+- Міграція `20261202120400_beauty_channel_connections`: адитивна, без backfill; Down прибирає політику, індекси й колонки (прив'язки акаунтів втрачаються). Нових GRANT немає. `worker/src/testing/schema.sql` перегенеровано.

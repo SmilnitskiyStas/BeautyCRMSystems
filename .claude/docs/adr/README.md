@@ -33,6 +33,7 @@
 | ADR-026 | `ADR-026-product-orders-mobile.md` | замовлення товарів з мобільного застосунку |
 | ADR-027 | `ADR-027-product-images-and-file-storage.md` | зображення товарів і зберігання файлів (accepted, реалізовано в гілці; §12 — відхилення) |
 | ADR-028 | `ADR-028-monobank-acquiring-test-mode.md` | оплата замовлень товарів через monobank (тестовий режим) |
+| ADR-029 | `ADR-029-multi-tenant-messenger-connections-and-unified-inbox.md` | підключення месенджерів для багатьох салонів: можливості каналу, спільний Meta-webhook, inbox для всіх каналів (accepted, етапи 1–2) |
 
 Номерів **ADR-019** і **ADR-024** у каталозі немає. Нових файлів під ці номери не створено; якщо колись з'являться, додати рядки сюди.
 

@@ -67,27 +67,17 @@
 Передумови: окремий **тестовий бот** із власним токеном (один токен не можна ділити з dev-polling: `getUpdates` дасть 409 Conflict, а webhook перехопить оновлення dev); синтетичний tenant; схвалення Q1.
 
 1. Людина створює тестового бота в BotFather. Токен бота зберігається в застосунку (зашифровано в БД, ADR-021 і канали), процедуру реєстрації каналу — за runbook (ADR-013). Токен у файли репозиторію й у чат не потрапляє.
-2. Секрет webhook (`secret_token`) — це `WebhookSecret` каналу. Згенеруйте і збережіть у застосунку: `openssl rand -hex 32`.
-3. Токен і секрет передайте в оболонку без історії (приховане читання), `setWebhook` виконуйте через stdin, щоб не світити токен в аргументах процесу:
+2. У `api.env` задайте `Channels__Telegram__WebhookBaseUrl=https://beauty.<DOMAIN>` (без порту) і перезапустіть `api`. Секрет webhook (`secret_token`) генерує лише сервер; задати власний не можна (`422 secret_not_applicable`).
+3. Збережіть токен бота в каналі: у застосунку або скриптом `./telegram-webhook.sh` (приховане читання). Сервер сам викличе `setWebhook`; збій видно на каналі як `last_error=telegram_set_webhook_failed`.
+4. Перевірка стану (без токена у виводі); `<CHANNEL_ID>` — ідентифікатор каналу з застосунку:
    ```bash
-   read -rs TG_TOKEN && export TG_TOKEN
-   read -rs TG_SECRET && export TG_SECRET
-   curl -fsS -K - <<EOF
-   url = "https://api.telegram.org/bot${TG_TOKEN}/setWebhook"
-   data-urlencode = "url=https://beauty.<DOMAIN>/api/beauty/webhooks/telegram/<CHANNEL_ID>"
-   data-urlencode = "secret_token=${TG_SECRET}"
-   data-urlencode = "allowed_updates=[\"message\",\"callback_query\"]"
-   EOF
-   ```
-   `<CHANNEL_ID>` — ідентифікатор каналу з застосунку. URL без порту.
-4. Перевірка стану (без токена у виводі):
-   ```bash
+   read -rs TG_TOKEN
    curl -fsS -K - <<EOF
    url = "https://api.telegram.org/bot${TG_TOKEN}/getWebhookInfo"
    EOF
    ```
    Очікування: `url` збігається, `last_error_message` відсутній, `pending_update_count` не росте. Надішліть тестовому боту повідомлення і перевірте лог `api`.
-5. Прибрати змінні: `unset TG_TOKEN TG_SECRET`.
+5. Прибрати змінну: `unset TG_TOKEN`.
 6. Polling не вмикати. Якщо webhook зламаний, `deleteWebhook` (та сама схема, `url = ".../deleteWebhook"`) повертає стан без другого процесу.
 
 ## 3. Образи

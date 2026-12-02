@@ -1,12 +1,51 @@
 import { instantToLocal } from "../beauty-shared/zone-time";
 import { dateTimeLabel, shortDate } from "./format";
 import { maskCouponCodes } from "./marketing/logic";
-import type { ConversationMessage, ConversationSummary, MessageSenderType } from "./types";
+import type { ChannelTextLimit, ConversationMessage, ConversationSummary, MessageSenderType } from "./types";
 import type { Tone } from "./components/ui";
 
 /** Ліміт довжини відповіді менеджера (§22.6.5): 1..3500 кодових точок. */
 export const MAX_REPLY = 3500;
 export const replyLength = (text: string): number => [...text.trim()].length;
+/**
+ * Лічильник відповіді: глобальний ліміт у кодових точках плюс `textLimit` каналу (§36.7).
+ * Показуємо той, що жорсткіший (або порушений).
+ */
+export function measureReply(text: string, limit?: ChannelTextLimit): { used: number; max: number; bytes: boolean; tooLong: boolean } {
+  const body = text.trim();
+  const points = replyLength(body);
+  const global = { used: points, max: MAX_REPLY, bytes: false, tooLong: points > MAX_REPLY };
+  if (!limit) return global;
+  const bytes = limit.unit === "utf8_bytes";
+  const used = bytes ? new TextEncoder().encode(body).length : body.length;
+  const over = used > limit.max;
+  return over || limit.max < MAX_REPLY ? { used, max: limit.max, bytes, tooLong: over || global.tooLong } : global;
+}
+
+/** §36.7: «залишилось N год», коли до кінця вікна відповіді менше 3 год; інакше `null`. */
+export function replyWindowHint(endsAt: string | undefined, now: number): string | null {
+  const left = endsAt ? Date.parse(endsAt) - now : NaN;
+  if (!(left > 0 && left < 3 * 3_600_000)) return null;
+  const hours = Math.floor(left / 3_600_000);
+  return hours > 0 ? `залишилось ${hours} год` : "залишилось менше 1 год";
+}
+
+const CHANNEL_LABEL: Record<string, string> = {
+  telegram: "Telegram",
+  instagram: "Instagram",
+  facebook: "Facebook Messenger",
+  whatsapp: "WhatsApp",
+  viber: "Viber",
+  widget: "Віджет на сайті",
+  email: "Email",
+};
+export const channelLabel = (type: string): string => CHANNEL_LABEL[type] ?? type;
+/** §36.1 `aiAssistant`: з можливостей каналу, а без них за таблицею (лише Telegram). */
+export const supportsAi = (type: string, capabilities?: { aiAssistant?: boolean }): boolean => capabilities?.aiAssistant ?? type === "telegram";
+
+/** Канали фільтра inbox (значення `channelType` = тип каналу в БД). */
+export const INBOX_CHANNEL_FILTERS = ["telegram", "instagram", "facebook", "whatsapp", "viber"];
+
 /** Керівні символи, крім `\n` (бракує серверу): блокуємо до відправки. */
 const CONTROL = /[\x00-\x09\x0b-\x1f\x7f]/;
 export const hasControlChars = (text: string): boolean => CONTROL.test(text);
@@ -38,6 +77,8 @@ export const FAILURE_LABEL: Record<string, string> = {
   chat_not_found: "не доставлено: чат клієнта не знайдено",
   channel_inactive: "не доставлено: канал вимкнено",
   token_missing: "не доставлено: канал не налаштовано",
+  token_invalid: "не доставлено: токен каналу недійсний",
+  reply_window_closed: "не доставлено: вікно відповіді закрите",
 };
 export const failureLabel = (code?: string) => (code ? (FAILURE_LABEL[code] ?? "не доставлено") : "не доставлено");
 
@@ -101,7 +142,13 @@ export interface AiStateView {
 }
 
 /** Стан ШІ (§22.11): «ШІ відповідає» / «Передано адміністратору {час}, причина» / «Пауза до {час}» / «ШІ не втручається до «Повернути ШІ»». */
-export function aiStateView(c: Pick<ConversationSummary, "aiState" | "handoffReason" | "aiPausedUntil" | "awaitingStaffSince">, timezone?: string, now?: Date): AiStateView {
+export function aiStateView(c: Pick<ConversationSummary, "aiState" | "handoffReason" | "aiPausedUntil" | "awaitingStaffSince">, timezone?: string, now?: Date, ai = true): AiStateView {
+  // Канал без ШІ (§36.6): `ai_state` не змінюється й нічого не означає.
+  if (!ai) {
+    return c.awaitingStaffSince
+      ? { tone: "wait", label: `Очікує відповіді з ${stamp(c.awaitingStaffSince, timezone, now)}` }
+      : { tone: "neutral", label: "Без ШІ: відповідає адміністратор" };
+  }
   if (c.aiState !== "handoff") {
     return c.awaitingStaffSince
       ? { tone: "wait", label: `Очікує відповіді з ${stamp(c.awaitingStaffSince, timezone, now)}`, extra: "ШІ відповідає на нові повідомлення" }
@@ -125,7 +172,8 @@ export function senderOf(m: ConversationMessage): string {
 
 export const REPLY_BLOCKED_TEXT: Record<string, string> = {
   channel_inactive: "Канал вимкнено, тому відповісти клієнту з вебу зараз не можна. Увімкніть канал у розділі «Канали».",
-  channel_unsupported: "У цьому каналі відповідь із вебу поки недоступна (у першій версії лише Telegram). Відповідайте клієнту в самому каналі.",
+  channel_unsupported: "У цьому каналі відповідь із вебу поки недоступна. Відповідайте клієнту в самому каналі.",
+  reply_window_closed: "Вікно відповіді закрите (24 год після останнього повідомлення клієнта). Відповісти можна буде, коли клієнт напише знову.",
 };
 
 /** Префікс тіла `callback`-повідомлення на сервері (§23.10): `"[кнопка] {підпис}"`. */

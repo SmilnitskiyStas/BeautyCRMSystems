@@ -141,6 +141,7 @@ public sealed class AuthzBaselineMatrixTests(AuthApiFixture fx) : IClassFixture<
         MgmtFilter("GET", "api/beauty/channels", "200"),
         MgmtFilter("PUT", "api/beauty/channels/{id:guid}", "422"),
         MgmtFilter("POST", "api/beauty/channels/{id:guid}/telegram/sync-commands", "404"),
+        MgmtFilter("POST", "api/beauty/channels/{id:guid}/disconnect", "404"),
 
         // ---- клієнти (Management-політика) і підресурси клієнта ([ReminderRoles])
         MgmtFilter("GET", "api/beauty/clients", "200"),

@@ -158,28 +158,31 @@ public class ChannelSettingsTests
             Task.FromResult<IReadOnlyList<ChannelRecord>>(Saved is null ? [] : [Saved]);
         public Task<ChannelRecord?> GetAsync(Guid id, CancellationToken ct) => Task.FromResult(Saved);
         public Task<bool> LocationExistsAsync(Guid id, CancellationToken ct) => Task.FromResult(true);
-        public Task<ChannelRecord> UpsertAsync(Guid id, UpsertChannelRequest r, CancellationToken ct) =>
-            Task.FromResult(Saved = new ChannelRecord(id, r.Type ?? Saved!.Type, r.Name, r.LocationId, r.IsActive,
-                r.Token is { Length: >= 4 } ? r.Token[^4..] : null, r.WebhookSecret is not null, r.SettingsJson));
+        public Task<ChannelRecord?> UpsertAsync(Guid id, UpsertChannelRequest r, ChannelAccount? account, CancellationToken ct) =>
+            Task.FromResult<ChannelRecord?>(Saved = new ChannelRecord(id, r.Type ?? Saved!.Type, r.Name, r.LocationId, r.IsActive,
+                r.Token is { Length: >= 4 } ? r.Token[^4..] : null, r.WebhookSecret is not null, r.SettingsJson,
+                ExternalAccountId: account?.Id));
+        public Task<bool> HasConversationsAsync(Guid channelId, CancellationToken ct) => Task.FromResult(false);
+        public Task<bool> DisconnectAsync(Guid id, CancellationToken ct) => Task.FromResult(Saved is not null);
+        public Task SetLastErrorAsync(Guid id, string code, CancellationToken ct) => Task.CompletedTask;
     }
 
     [Fact]
     public async Task upsert_never_returns_secrets_only_mask_and_flag()
     {
-        var sut = new ChannelSettingsService(new MemStore());
+        var sut = new ChannelSettingsService(new MemStore(), new Channels.FakeAccountVerifier(), new Channels.FakeWebhookRegistrar());
         var id = Guid.NewGuid();
-        var r = await sut.UpsertAsync(id, new UpsertChannelRequest("telegram", "Bot", null, true, "123456:SECRETTOKEN-ABCD", "whsecret", null), default);
+        var r = await sut.UpsertAsync(id, new UpsertChannelRequest("telegram", "Bot", null, true, "123456:SECRETTOKEN-ABCD", null, null), default);
         Assert.Equal("********ABCD", r.Value!.MaskedToken);
         Assert.True(r.Value.HasWebhookSecret);
         Assert.DoesNotContain("SECRETTOKEN", System.Text.Json.JsonSerializer.Serialize(r.Value));
-        Assert.DoesNotContain("whsecret", System.Text.Json.JsonSerializer.Serialize(r.Value));
         Assert.Equal($"/api/beauty/webhooks/telegram/{id}", r.Value.WebhookPath);
     }
 
     [Fact]
     public async Task upsert_validates_type_and_settings_json()
     {
-        var sut = new ChannelSettingsService(new MemStore());
+        var sut = new ChannelSettingsService(new MemStore(), new Channels.FakeAccountVerifier(), new Channels.FakeWebhookRegistrar());
         Assert.Equal("invalid_type", (await sut.UpsertAsync(Guid.NewGuid(), new UpsertChannelRequest("icq", "x", null, true, null, null, null), default)).Error!.Code);
         Assert.Equal("invalid_settings", (await sut.UpsertAsync(Guid.NewGuid(), new UpsertChannelRequest("viber", "x", null, true, null, null, "{oops"), default)).Error!.Code);
     }

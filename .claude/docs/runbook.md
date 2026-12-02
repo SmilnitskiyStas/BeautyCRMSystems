@@ -295,6 +295,68 @@ docker exec beautycrm psql -U postgres -d beautycrm \
 
 ---
 
+## 2g. Мультиканальні підключення, етапи 1–2 (ADR-029, контракт §36)
+
+**Порядок релізу (human gate):** міграція → grants → api → worker → frontend. Міграція адитивна (нові колонки, глобальний частковий індекс `(type, external_account_id)`, RLS-політика `channel_external_lookup` лише на SELECT).
+**Нові змінні середовища (api, якщо не сказано інше):**
+
+| Змінна | Призначення |
+|---|---|
+| `Channels__Meta__AppId` | ідентифікатор єдиного Meta-застосунку платформи |
+| `Channels__Meta__AppSecret` | **секрет**: підпис POST-подій Meta (HMAC-SHA256 по сирих байтах тіла) |
+| `Channels__Meta__AppSecretPrevious` | під час ротації `AppSecret` — попередній секрет; після завершення ротації прибрати |
+| `Channels__Meta__VerifyToken` | перевірка GET-handshake (`hub.verify_token`) за сталий час |
+| `Channels__Meta__GraphApiVersion` | версія Graph API, за замовч. `v21.0`, формат `vN.N`. **Потрібна також у worker** (`worker/src/adapters/channel-sender.ts` читає ту саму назву); значення має збігатися в api й worker |
+| `Channels__Meta__AllowLegacyPerChannelWebhook` | `false` за замовч. `true` вмикає старі URL `/webhooks/{instagram\|facebook\|whatsapp}/{id}`. Лише перехідний staging, видаляється на етапі 3 |
+| `Channels__Telegram__WebhookBaseUrl` | публічна https-база (напр. `https://beauty.<DOMAIN>`). Без неї сервер **не викликає** `setWebhook`. **Обов'язкова**, див. наслідки нижче |
+| `Webhooks__RateLimit__PermitPerMinutePerIp` | ліміт POST/GET на `/webhooks/*` на IP за хвилину, за замовч. `600` |
+
+Не задавати `appSecret`, `verifyToken` чи `webhookSecret` у каналі через UI: для Meta-каналів такі поля відхиляються (`422 secret_not_applicable`).
+
+**Наслідки для наявних даних і поведінки:**
+- **Наявні Instagram-канали треба перепідключити**: повторно ввести токен доступу. Старі канали без `external_account_id` не мають прив'язки до акаунта, і подія Meta їх не знайде.
+- **Telegram без `external_account_id`:** при повторному збереженні токена такий канал отримує новий webhook-секрет (сервер генерує 32 байти). Без `Channels__Telegram__WebhookBaseUrl` сервер не викликає `setWebhook`, тож доставка подій з новим секретом не налаштовується. Перевірити після збереження: `deploy/staging/telegram-webhook.sh` (повідомляє, якщо `WebhookBaseUrl` не задано).
+- **Вхідні при вимкненому ШІ стають `held`** (раніше `skipped`): повідомлення з'являються в «Потребує відповіді» і чекають людину. Перевірити, чи очікує персонал таку чергу при релізі.
+- Збереження токена тепер робить мережевий виклик із тайм-аутом 5 с: якщо провайдер недоступний, збереження не пройде.
+
+**Звільнення «зайнятого» зовнішнього акаунта** (`409 external_account_in_use`):
+Самообслуговування немає. Виконує лише **оператор платформи** (human gate, ADR-029 §5 п.2):
+1. Перевірка власності: з'ясувати в салона, який канал має акаунт (Meta/бот власника), і звірити з тікетом. Без доказу власності не звільняти.
+2. Запис у тікет: хто запитав, який `type`, `external_account_id` (лише як хеш або в захищеному тікеті), tenant-власник прив'язки, дата, обґрунтування.
+3. SQL під superuser, в одній транзакції:
+```sql
+BEGIN;
+SELECT id, tenant_id, type, is_active
+  FROM beauty_channels
+ WHERE type = '<type>' AND external_account_id = '<external_account_id>'
+   FOR UPDATE;
+-- переконатися, що рядок — той, що в тікеті; інакше ROLLBACK
+UPDATE beauty_channels
+   SET is_active = false,
+       credentials_encrypted = NULL,
+       credentials_last4 = NULL,
+       external_account_id = NULL,
+       external_account_label = NULL,
+       external_account_verified_at = NULL,
+       last_error = NULL,
+       last_error_at = NULL
+ WHERE id = '<channel_id>';
+COMMIT;
+```
+4. Записати в тікет результат (кількість рядків = 1) і час.
+
+> **Статус SQL:** не прогонявся на жодному середовищі. Він стирає `previousAccountId` (посилання на попередню прив'язку) разом з полями прив'язки, тому перед застосуванням перевірити на копії. Якщо рядків більше одного, `ROLLBACK`: індекс має гарантувати одного власника.
+
+**Чекліст перевірки на живому Meta-застосунку** (до релізу; ADR-029 §6 позначає це як «не перевірено»):
+- Яким секретом підписуються події **Instagram Login**: `AppSecret` застосунку, а не окремий секрет Instagram-продукту. Перевірити на тестовому POST (HMAC від сирого тіла).
+- `whoami` з Bearer: `GET https://graph.instagram.com/{version}/me?fields=user_id,username` з токеном доступу; `user_id` має дорівнювати `entry.id` у події.
+- `subscribed_apps`: `POST https://graph.instagram.com/{version}/me/subscribed_apps?subscribed_fields=messages` повертає `success: true`; перевірити через GET, що підписка активна.
+- Версія Graph API: чинна версія на момент релізу відповідає `Channels__Meta__GraphApiVersion` в api і worker.
+- Налаштування акаунта Instagram: «Allow access to messages» (дозвіл повідомлень для застосунку) увімкнено. Не перевірено, чи без нього події не надходять при успішному `subscribed_apps`: перевірити тестовим повідомленням.
+- Хост відправлення (`graph.instagram.com`) і `message_id` у відповіді (`external_message_id`).
+
+---
+
 ## 3. Секрети й змінні середовища
 Згенеруйте (`openssl rand`): `Auth__JwtSigningKey` (`-base64 48`), `Auth__PlatformKey` (`-base64 36`), `Channels__EncryptionKey` (`-base64 32`, base64 від 32 байт; при заміні ключа вже збережені секрети каналів перестануть розшифровуватись). Файл `.env` у `.gitignore`, комітити заборонено. Повний перелік змінних і коментарі: `.env.example`.
 

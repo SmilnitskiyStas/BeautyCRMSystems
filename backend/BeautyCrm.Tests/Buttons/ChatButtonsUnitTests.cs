@@ -223,7 +223,10 @@ public sealed class ChatButtonsUnitTests
         public Task<IReadOnlyList<ChannelRecord>> ListAsync(CancellationToken ct) => Task.FromResult<IReadOnlyList<ChannelRecord>>([]);
         public Task<ChannelRecord?> GetAsync(Guid id, CancellationToken ct) => Task.FromResult<ChannelRecord?>(null);
         public Task<bool> LocationExistsAsync(Guid locationId, CancellationToken ct) => Task.FromResult(true);
-        public Task<ChannelRecord?> UpsertAsync(Guid id, UpsertChannelRequest req, CancellationToken ct) =>
+        public Task<bool> HasConversationsAsync(Guid channelId, CancellationToken ct) => Task.FromResult(false);
+        public Task<bool> DisconnectAsync(Guid id, CancellationToken ct) => Task.FromResult(false);
+        public Task SetLastErrorAsync(Guid id, string code, CancellationToken ct) => Task.CompletedTask;
+        public Task<ChannelRecord?> UpsertAsync(Guid id, UpsertChannelRequest req, ChannelAccount? account, CancellationToken ct) =>
             Task.FromResult<ChannelRecord?>(new ChannelRecord(id, req.Type ?? "telegram", req.Name, req.LocationId, req.IsActive, null, false, req.SettingsJson));
     }
 
@@ -235,7 +238,7 @@ public sealed class ChatButtonsUnitTests
     [InlineData("{\"assistant\":{\"buttons\":[true]}}")]
     public async Task channel_settings_reject_non_boolean_buttons_with_invalid_settings(string settings)
     {
-        var r = await new ChannelSettingsService(new Store()).UpsertAsync(Guid.NewGuid(),
+        var r = await new ChannelSettingsService(new Store(), new Channels.FakeAccountVerifier(), new Channels.FakeWebhookRegistrar()).UpsertAsync(Guid.NewGuid(),
             new UpsertChannelRequest("telegram", "bot", null, true, null, null, settings), default);
         Assert.False(r.IsOk);
         Assert.Equal("invalid_settings", r.Error!.Code);
@@ -249,7 +252,7 @@ public sealed class ChatButtonsUnitTests
     [InlineData("{}")]
     public async Task channel_settings_accept_boolean_or_missing_buttons(string settings)
     {
-        var r = await new ChannelSettingsService(new Store()).UpsertAsync(Guid.NewGuid(),
+        var r = await new ChannelSettingsService(new Store(), new Channels.FakeAccountVerifier(), new Channels.FakeWebhookRegistrar()).UpsertAsync(Guid.NewGuid(),
             new UpsertChannelRequest("telegram", "bot", null, true, null, null, settings), default);
         Assert.True(r.IsOk, r.Error?.Code);
     }

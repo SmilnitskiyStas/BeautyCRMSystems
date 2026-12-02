@@ -1,3 +1,6 @@
+using BeautyCrm.Application.Features.BeautyChannels;
+using BeautyCrm.Application.Features.BeautyCoupons;
+using BeautyCrm.Infrastructure.AI.Beauty.Conversations;
 using BeautyCrm.Infrastructure.Data;
 using BeautyCrm.Infrastructure.Data.Beauty;
 using BeautyCrm.Infrastructure.Data.Entities;
@@ -80,6 +83,43 @@ public sealed class ChannelDirectory(IConfiguration config, ISecretProtector sec
         var active = reader.GetBoolean(3);
         if (!active || !string.Equals(type, ChannelTypeMap.ToAdapterId(channelType), StringComparison.OrdinalIgnoreCase)) return null;
 
+        return Resolved(tenantId, channelId, type, encrypted);
+    }
+
+    /// <summary>
+    /// §36.4 п. 6: канал за (type, external_account_id) для спільного Meta-webhook. Викликати ЛИШЕ після перевірки підпису.
+    /// Окреме з'єднання; транзакційні app.channel_lookup_* відкривають лише політику channel_external_lookup (один рядок).
+    /// Це єдине місце коду, яке ставить ці GUC. Неактивний канал = null.
+    /// </summary>
+    /// <param name="dbType">beauty_channels.type.</param>
+    public async Task<ResolvedChannel?> ResolveByExternalAsync(string dbType, string externalAccountId, CancellationToken ct)
+    {
+        if (string.IsNullOrEmpty(dbType) || string.IsNullOrEmpty(externalAccountId)) return null;
+        var cs = config.GetConnectionString(DataServiceExtensions.ConnectionStringName)
+            ?? throw new InvalidOperationException("Connection string 'Default' is not configured.");
+        await using var conn = new NpgsqlConnection(cs);
+        await conn.OpenAsync(ct);
+        await using var tx = await conn.BeginTransactionAsync(ct);
+
+        await using (var set = new NpgsqlCommand(
+            "SELECT set_config('app.channel_lookup_type', @t, true), set_config('app.channel_lookup_external_id', @k, true)", conn, tx))
+        {
+            set.Parameters.AddWithValue("t", dbType);
+            set.Parameters.AddWithValue("k", externalAccountId);
+            await set.ExecuteNonQueryAsync(ct);
+        }
+
+        await using var cmd = new NpgsqlCommand(
+            "SELECT id, tenant_id, credentials_encrypted, is_active FROM beauty_channels WHERE type = @t AND external_account_id = @k", conn, tx);
+        cmd.Parameters.AddWithValue("t", dbType);
+        cmd.Parameters.AddWithValue("k", externalAccountId);
+        await using var reader = await cmd.ExecuteReaderAsync(ct);
+        if (!await reader.ReadAsync(ct) || !reader.GetBoolean(3)) return null;
+        return Resolved(reader.GetGuid(1), reader.GetGuid(0), ChannelTypeMap.ToAdapterId(dbType), reader.IsDBNull(2) ? null : reader.GetString(2));
+    }
+
+    private ResolvedChannel Resolved(Guid tenantId, Guid channelId, string type, string? encrypted)
+    {
         var c = ChannelSecrets.Read(secrets, encrypted);
         return new ResolvedChannel(tenantId, channelId, type, new ChannelCredentials(c.Token, c.WebhookSecret, c.AppSecret, c.VerifyToken));
     }
@@ -140,10 +180,12 @@ public sealed class OutboundDispatcher(
 /// <summary>Реалізація IChannelMessageRepository над beauty_conversations / beauty_messages.</summary>
 public sealed class EfChannelMessageRepository(
     BeautyDbContext db, ChannelRequestContext context, ChatPhoneOptions? phone = null,
-    InboundUnsubscribeHandler? unsubscribe = null, BeautyCrm.Infrastructure.AI.Beauty.Conversations.ChatAssistantOptions? assistant = null,
-    ConversationSignals? signals = null) : IChannelMessageRepository
+    InboundUnsubscribeHandler? unsubscribe = null, ChatAssistantOptions? assistant = null,
+    ConversationSignals? signals = null, TimeProvider? clock = null) : IChannelMessageRepository
 {
     private const string UniqueViolation = "23505";
+    private const string MessageKeyIndex = "ix_beauty_messages_tenant_id_idempotency_key";
+    private const string ConversationChatIndex = "ix_beauty_conversations_tenant_id_channel_id_external_chat_id";
 
     /// <summary>"{channel}:{channelId:N}:{externalMessageId}" (&lt;= 300 символів у колонці).</summary>
     internal static string InboundKey(Guid channelId, InboundMessage m) => $"{m.Channel}:{channelId:N}:{m.ExternalMessageId}";
@@ -152,55 +194,109 @@ public sealed class EfChannelMessageRepository(
     {
         var channel = context.Value ?? throw new InvalidOperationException("No channel context for inbound messages.");
         var fresh = new List<InboundMessage>();
+        bool? aiWillHandle = null;
         foreach (var m in messages)
         {
             if (m.AckOnly) continue; // ack-only callback не зберігається (§23.4)
             // Ключ дедуплікації включає channelId: два канали одного tenant (два боти) можуть мати однакові chat_id:message_id.
             var key = InboundKey(channel.ChannelId, m);
-            if (await db.Messages.AnyAsync(x => x.IdempotencyKey == key, ct)) continue;
-
-            var conv = await db.Conversations.FirstOrDefaultAsync(c => c.ChannelId == channel.ChannelId && c.ExternalChatId == m.ExternalConversationId, ct);
-            if (conv is null)
-                db.Conversations.Add(conv = new Conversation { Id = Guid.NewGuid(), ChannelId = channel.ChannelId, ExternalChatId = m.ExternalConversationId });
-            if (conv.LastMessageAt is null || m.ReceivedAt > conv.LastMessageAt) conv.LastMessageAt = m.ReceivedAt;
-            var isContact = m.Kind == InboundKinds.Contact;
-            // TASK-768 (§25.4): verdict зі списку; номер лише для own, лише у форматі E.164 (CHECK) і лише при ChatPhone:Enabled.
-            // Валідуємо до INSERT: порушення CHECK віддало б рядок з номером у PostgresException.Detail.
-            var verdict = !isContact ? null : m.ContactVerdict is ContactVerdicts.Own or ContactVerdicts.Invalid ? m.ContactVerdict : ContactVerdicts.Foreign;
-            if (verdict == ContactVerdicts.Own && !ContactPhoneNormalizer.IsE164(m.ContactPhone)) verdict = ContactVerdicts.Invalid;
-            // TASK-790 (H1): відписка на вході, транзакційно з прийомом, незалежно від ШІ-конвеєра. Конвеєр вимкнено - повідомлення processed (мовчки).
-            var unsub = unsubscribe is null ? InboundUnsubscribeKind.None
-                : InboundUnsubscribeHandler.Classify(m, conv.PendingPrompt == BeautyCrm.Infrastructure.AI.Beauty.Conversations.ReminderChoiceMenu.PromptKind
-                    && conv.PendingPromptExpiresAt is { } pe && m.ReceivedAt < pe);
-            var pipelineOn = unsub != InboundUnsubscribeKind.None && assistant is { Enabled: true }
-                && BeautyCrm.Infrastructure.AI.Beauty.Conversations.ConversationTurnProcessor.ChannelAssistantEnabled(
-                    await db.Channels.AsNoTracking().Where(c => c.Id == channel.ChannelId).Select(c => c.Settings).FirstOrDefaultAsync(ct));
-            await using var tx = db.Database.CurrentTransaction is null ? await db.Database.BeginTransactionAsync(ct) : null;
-            var messageId = Guid.NewGuid();
-            db.Messages.Add(new Message
+            for (var attempt = 1; ; attempt++)
             {
-                Id = messageId, ConversationId = conv.Id, Direction = MessageDirection.Inbound, SenderType = MessageSenderType.Client,
-                Body = isContact ? InboundKinds.ContactBody : m.Text, Kind = m.Kind, ExternalMessageId = m.ExternalMessageId, SentAt = m.ReceivedAt, Status = unsub != InboundUnsubscribeKind.None && !pipelineOn ? "processed" : "received",
-                IdempotencyKey = key,
-                // TASK-750 (§23.4): лише для kind=callback (CHECK ck_beauty_messages_callback_fields); callback_data = null, якщо формат невалідний.
-                CallbackData = m.Kind == InboundKinds.Callback ? m.CallbackData : null,
-                CallbackMessageRef = m.Kind == InboundKinds.Callback ? m.CallbackMessageRef : null,
-                ContactVerdict = verdict,
-                ContactPhone = verdict == ContactVerdicts.Own && phone is { Enabled: true } ? m.ContactPhone : null,
-            });
-            try
-            {
-                await db.SaveChangesAsync(ct);
-                if (unsub != InboundUnsubscribeKind.None) await unsubscribe!.ApplyAsync(conv.Id, conv.ClientId, m, unsub, ct);
-                if (tx is not null) await tx.CommitAsync(ct);
-                fresh.Add(m with { ConversationId = conv.Id, MessageId = messageId });
-            }
-            catch (DbUpdateException ex) when (ex.InnerException is PostgresException { SqlState: UniqueViolation })
-            {
-                db.ChangeTracker.Clear(); // конкурентна повторна доставка того ж webhook
+                if (await db.Messages.AnyAsync(x => x.IdempotencyKey == key, ct)) break;
+                aiWillHandle ??= await AiWillHandleAsync(channel.ChannelId, ct);
+                try
+                {
+                    fresh.Add(await InsertInboundAsync(channel.ChannelId, key, m, aiWillHandle.Value, ct));
+                    break;
+                }
+                catch (DbUpdateException ex) when (ex.InnerException is PostgresException { SqlState: UniqueViolation, ConstraintName: MessageKeyIndex })
+                {
+                    db.ChangeTracker.Clear(); // конкурентна повторна доставка того ж webhook
+                    break;
+                }
+                catch (DbUpdateException ex) when (attempt < 3
+                    && ex.InnerException is PostgresException { SqlState: UniqueViolation, ConstraintName: ConversationChatIndex })
+                {
+                    // Паралельна доставка іншого повідомлення нового клієнта вже створила розмову: перечитати її й повторити вставку.
+                    db.ChangeTracker.Clear();
+                }
             }
         }
+        if (fresh.Count > 0) await TouchLastInboundAsync(channel.ChannelId, ct);
         return fresh;
+    }
+
+    /// <summary>Розмова (за потреби) + повідомлення + наслідки прийому в одній транзакції.</summary>
+    private async Task<InboundMessage> InsertInboundAsync(Guid channelId, string key, InboundMessage m, bool aiWillHandle, CancellationToken ct)
+    {
+        var conv = await db.Conversations.FirstOrDefaultAsync(c => c.ChannelId == channelId && c.ExternalChatId == m.ExternalConversationId, ct);
+        if (conv is null)
+            db.Conversations.Add(conv = new Conversation { Id = Guid.NewGuid(), ChannelId = channelId, ExternalChatId = m.ExternalConversationId });
+        if (conv.LastMessageAt is null || m.ReceivedAt > conv.LastMessageAt) conv.LastMessageAt = m.ReceivedAt;
+        // §36.6: ім'я відправника - недовірений ввід; EF пише колонку лише коли значення змінилось
+        if (m.SenderName is not null) conv.ContactDisplayName = ConversationTurnProcessor.SafeProfileName(m.SenderName);
+        var isContact = m.Kind == InboundKinds.Contact;
+        // TASK-768 (§25.4): verdict зі списку; номер лише для own, лише у форматі E.164 (CHECK) і лише при ChatPhone:Enabled.
+        // Валідуємо до INSERT: порушення CHECK віддало б рядок з номером у PostgresException.Detail.
+        var verdict = !isContact ? null : m.ContactVerdict is ContactVerdicts.Own or ContactVerdicts.Invalid ? m.ContactVerdict : ContactVerdicts.Foreign;
+        if (verdict == ContactVerdicts.Own && !ContactPhoneNormalizer.IsE164(m.ContactPhone)) verdict = ContactVerdicts.Invalid;
+        // TASK-790 (H1): відписка на вході, транзакційно з прийомом, незалежно від ШІ-конвеєра. Конвеєр вимкнено - повідомлення processed (мовчки).
+        var unsub = unsubscribe is null ? InboundUnsubscribeKind.None
+            : InboundUnsubscribeHandler.Classify(m, conv.PendingPrompt == ReminderChoiceMenu.PromptKind
+                && conv.PendingPromptExpiresAt is { } pe && m.ReceivedAt < pe);
+        // §36.6: відписка, яку ШІ не обробить, - processed (мовчки); решта без ШІ - held і «потрібна відповідь»
+        var status = aiWillHandle ? "received" : unsub != InboundUnsubscribeKind.None ? "processed" : "held";
+        await using var tx = db.Database.CurrentTransaction is null ? await db.Database.BeginTransactionAsync(ct) : null;
+        var messageId = Guid.NewGuid();
+        db.Messages.Add(new Message
+        {
+            Id = messageId, ConversationId = conv.Id, Direction = MessageDirection.Inbound, SenderType = MessageSenderType.Client,
+            // TASK-790 (L10): held бачить менеджер - код купона маскується так само, як у HoldAsync конвеєра.
+            Body = isContact ? InboundKinds.ContactBody : status == "held" && m.Kind == InboundKinds.Text ? CouponCodeMasker.Mask(m.Text) : m.Text,
+            Kind = m.Kind, ExternalMessageId = m.ExternalMessageId, SentAt = m.ReceivedAt, Status = status,
+            IdempotencyKey = key,
+            // TASK-750 (§23.4): лише для kind=callback (CHECK ck_beauty_messages_callback_fields); callback_data = null, якщо формат невалідний.
+            CallbackData = m.Kind == InboundKinds.Callback ? m.CallbackData : null,
+            CallbackMessageRef = m.Kind == InboundKinds.Callback ? m.CallbackMessageRef : null,
+            ContactVerdict = verdict,
+            ContactPhone = verdict == ContactVerdicts.Own && phone is { Enabled: true } ? m.ContactPhone : null,
+        });
+        await db.SaveChangesAsync(ct);
+        if (status == "held")
+        {
+            var now = (clock ?? TimeProvider.System).GetUtcNow();
+            await db.Conversations.Where(c => c.Id == conv.Id)
+                .ExecuteUpdateAsync(s => s.SetProperty(c => c.AwaitingStaffSince, c => c.AwaitingStaffSince ?? now), ct);
+        }
+        if (unsub != InboundUnsubscribeKind.None) await unsubscribe!.ApplyAsync(conv.Id, conv.ClientId, m, unsub, ct);
+        if (tx is not null) await tx.CommitAsync(ct);
+        return m with { ConversationId = conv.Id, MessageId = messageId };
+    }
+
+    /// <summary>§36.3: last_inbound_at не частіше разу на хвилину. Best-effort: повідомлення вже збережені, черга важливіша.</summary>
+    private async Task TouchLastInboundAsync(Guid channelId, CancellationToken ct)
+    {
+        var now = (clock ?? TimeProvider.System).GetUtcNow();
+        var stale = now.AddMinutes(-1);
+        try
+        {
+            await db.Channels.Where(c => c.Id == channelId && (c.LastInboundAt == null || c.LastInboundAt < stale))
+                .ExecuteUpdateAsync(s => s.SetProperty(c => c.LastInboundAt, now), ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException && db.Database.CurrentTransaction is null) { }
+    }
+
+    private IQueryable<Channel> ChannelOfMessage(Guid messageId) =>
+        db.Channels.Where(c => db.Messages.Any(m => m.Id == messageId && m.Conversation!.ChannelId == c.Id));
+
+    /// <summary>§36.6: глобальний вимикач, активний канал, можливість aiAssistant і assistant.enabled на каналі.</summary>
+    private async Task<bool> AiWillHandleAsync(Guid channelId, CancellationToken ct)
+    {
+        if (assistant is not { Enabled: true }) return false;
+        var ch = await db.Channels.AsNoTracking().Where(c => c.Id == channelId)
+            .Select(c => new { c.Type, c.IsActive, c.Settings }).FirstOrDefaultAsync(ct);
+        return ch is { IsActive: true } && ChannelCapabilities.For(EnumText<ChannelType>.ToDb(ch.Type)).AiAssistant
+            && ConversationTurnProcessor.ChannelAssistantEnabled(ch.Settings);
     }
 
     public async Task<OutboxItem?> GetOutboxItemAsync(Guid messageId, CancellationToken ct)
@@ -232,6 +328,10 @@ public sealed class EfChannelMessageRepository(
             .SetProperty(x => x.Status, "sent").SetProperty(x => x.LastError, (string?)null).SetProperty(x => x.SentAt, now)
             .SetProperty(x => x.ExternalMessageId, x => ext ?? x.ExternalMessageId)
             .SetProperty(x => x.UpdatedAt, now), ct);
+        // §36.3: успішна відправка знімає лише помилки токена; збій підписки на події вона не виправляє.
+        await ChannelOfMessage(messageId)
+            .Where(c => c.LastError == ChannelSendCodes.TokenInvalid || c.LastError == ChannelSendCodes.TokenMissing)
+            .ExecuteUpdateAsync(s => s.SetProperty(c => c.LastError, (string?)null).SetProperty(c => c.LastErrorAt, (DateTimeOffset?)null), ct);
     }
 
     public async Task MarkAttemptFailedAsync(Guid messageId, int attempts, string error, bool final, CancellationToken ct)
@@ -239,6 +339,12 @@ public sealed class EfChannelMessageRepository(
         var m = await db.Messages.FirstAsync(x => x.Id == messageId, ct);
         m.Attempts = attempts; m.LastError = error.Length > 1000 ? error[..1000] : error; m.Status = final ? "failed" : "pending";
         await db.SaveChangesAsync(ct);
+        if (final && error is ChannelSendCodes.TokenInvalid or ChannelSendCodes.TokenMissing)
+        {
+            var now = DateTimeOffset.UtcNow;
+            await ChannelOfMessage(messageId)
+                .ExecuteUpdateAsync(s => s.SetProperty(c => c.LastError, error).SetProperty(c => c.LastErrorAt, now), ct);
+        }
     }
 }
 

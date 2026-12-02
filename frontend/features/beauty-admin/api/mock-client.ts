@@ -33,6 +33,7 @@ import {
   CLOSURES_SEED,
   DEFAULT_GREETING,
   INITIAL_CHANNELS,
+  MOCK_CAPABILITIES,
   LOCATIONS,
   PRICE_LIST,
   ABSENCES_SEED,
@@ -101,7 +102,7 @@ const DETAILS_PER_MINUTE = 60;
 const detailsCalls: number[] = [];
 
 /** Змінний стан «сервера» в межах сесії браузера. */
-const channels: ChannelConfig[] = INITIAL_CHANNELS.map((c) => ({ ...c, greeting: DEFAULT_GREETING }));
+const channels: ChannelConfig[] = INITIAL_CHANNELS.map((c) => ({ ...c, greeting: DEFAULT_GREETING, capabilities: MOCK_CAPABILITIES[c.id] }));
 const requests = AI_REQUESTS.map((r) => ({ ...r }));
 const chatMessages: AiChatMessage[] = [
   { from: "client", text: "Привіт! Нагадайте, о котрій мій запис?" },
@@ -967,10 +968,16 @@ export const mockBeautyApi: BeautyAdminApi = {
   },
 
   connectChannel: async ({ id, secret }) => {
-    if (!secret.trim()) throw new Error("Вкажіть дані для підключення");
     const c = findChannel(id);
+    if (!c.capabilities?.connectable) throw new BeautyApiError(409, "channel_unsupported", "unsupported");
+    if (!secret.trim()) throw new BeautyApiError(422, "token_invalid", "token_invalid");
     c.connected = true;
     c.maskedSecret = "••••••••••••";
+    c.externalAccountId = `demo-${c.id}`;
+    c.externalAccountLabel = c.id === "tg" ? "@beauty_lab_demo_bot" : "@beauty.lab.demo";
+    c.externalAccountVerifiedAt = new Date().toISOString();
+    c.lastError = undefined;
+    c.lastErrorAt = undefined;
     return wait(c);
   },
 
@@ -978,6 +985,9 @@ export const mockBeautyApi: BeautyAdminApi = {
     const c = findChannel(id);
     c.connected = false;
     c.maskedSecret = null;
+    c.externalAccountId = undefined;
+    c.externalAccountLabel = undefined;
+    c.externalAccountVerifiedAt = undefined;
     return wait(c);
   },
 
