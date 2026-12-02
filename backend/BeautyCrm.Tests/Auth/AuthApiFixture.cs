@@ -2,6 +2,10 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using BeautyCrm.Application.Features.BeautyAuth;
+using BeautyCrm.Application.Features.BeautyChannels;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using BeautyCrm.Infrastructure.Data.Entities;
 using BeautyCrm.Tests.Data;
 using Microsoft.AspNetCore.Hosting;
@@ -47,6 +51,12 @@ public sealed class AuthApiFixture : IAsyncLifetime
             b.UseSetting("Auth:LegacyTenantLogin:SunsetAt", SunsetAt.ToString("o"));
             b.UseSetting("Auth:RateLimit:PermitLimit", permitLimit.ToString());
             b.UseSetting("Beauty:AllowTenantHeader", "true");
+            // §36.3: PUT каналу з токеном робить whoami/setWebhook; тести ніколи не ходять до провайдерів.
+            b.ConfigureTestServices(s =>
+            {
+                s.Replace(ServiceDescriptor.Singleton<IChannelAccountVerifier>(new Channels.FakeAccountVerifier()));
+                s.Replace(ServiceDescriptor.Singleton<IChannelWebhookRegistrar>(new Channels.FakeWebhookRegistrar()));
+            });
         });
 
     public async Task DisposeAsync()

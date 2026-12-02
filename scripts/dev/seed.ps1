@@ -67,15 +67,15 @@ $r = Invoke-Api PUT "/api/beauty/specialists/$($sp.id)/services" @{ serviceIds =
 $r = Invoke-Api PUT "/api/beauty/specialists/$($sp.id)/schedule" @{ locationId = $loc.id; workingHours = $spHours } $tok; Need $r 200, 204 'specialist schedule'
 Step 'графік майстра 09:00-18:00, послуга призначена'
 
-# 5. Канал Telegram. Токен-плейсхолдер лише при створенні; наявний токен не перезаписується (token=null).
+# 5. Канал Telegram без токена: сервер перевіряє токен у провайдера (ADR-029), тож плейсхолдер відхиляється. Токен - set-telegram-token.ps1.
 $cid = $st.channelId
 $r = Invoke-Api GET '/api/beauty/channels' $null $tok; Need $r 200 'channels'
 $ch = @($r.Json) | Where-Object { $_.id -eq $cid } | Select-Object -First 1
 $created = $false
 $body = @{ type = 'telegram'; name = 'Telegram dev'; locationId = $loc.id; isActive = $true; settingsJson = '{"assistant":{"enabled":true,"buttons":true}}' }
-if (-not $ch) { $body.token = '000000:PLACEHOLDER_replace_via_set-telegram-token'; $created = $true }
+if (-not $ch) { $created = $true }
 $r = Invoke-Api PUT "/api/beauty/channels/$cid" $body $tok; Need $r 200, 201 'channel'
-Step $(if ($created) { 'канал створено (плейсхолдер-токен)' } else { 'канал оновлено (токен не змінено)' })
+Step $(if ($created) { 'канал створено (без токена; set-telegram-token.ps1)' } else { 'канал оновлено (токен не змінено)' })
 
 # 6. Налаштування нагадувань tenant: дзвінки увімкнено (решта полів зберігається; PUT - повна заміна, лише owner)
 $r = Invoke-Api GET '/api/beauty/settings/reminders' $null $tok; Need $r 200 'reminder settings'

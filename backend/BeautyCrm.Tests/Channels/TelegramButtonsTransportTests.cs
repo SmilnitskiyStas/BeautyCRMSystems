@@ -421,7 +421,7 @@ public sealed class TelegramButtonsDbTests : IClassFixture<PostgresRlsFixture>
 
         var rows = await MessagesAsync(t);
         var m = Assert.Single(rows);
-        Assert.Equal(("callback", "[кнопка]", "100:cb:9001", "by:" + Tok22, "55", "received"), (m.Kind, m.Body, m.ExternalMessageId, m.CallbackData, m.CallbackMessageRef, m.Status));
+        Assert.Equal(("callback", "[кнопка]", "100:cb:9001", "by:" + Tok22, "55", "held"), (m.Kind, m.Body, m.ExternalMessageId, m.CallbackData, m.CallbackMessageRef, m.Status));
         Assert.Equal(MessageDirection.Inbound, m.Direction);
         Assert.Equal(MessageSenderType.Client, m.SenderType);
         Assert.Equal($"telegram:{ch:N}:100:cb:9001", m.IdempotencyKey);

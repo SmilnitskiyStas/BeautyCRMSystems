@@ -285,13 +285,13 @@ public sealed class InboxServiceTests : IClassFixture<PostgresRlsFixture>
     // ------------------------------------------------------------------ канал
 
     [SkippableFact]
-    public async Task instagram_and_inactive_channels_are_409_without_any_send()
+    public async Task unsupported_and_inactive_channels_are_409_without_any_send()
     {
         var e = await NewAsync();
         Guid igConv, inactiveConv;
         await using (var ctx = _db.CreateContext(e.TenantId))
         {
-            var ig = new Channel { Type = ChannelType.Instagram, Name = "ig", LocationId = e.S.LocationId, IsActive = true };
+            var ig = new Channel { Type = ChannelType.Facebook, Name = "fb", LocationId = e.S.LocationId, IsActive = true };
             var off = new Channel { Type = ChannelType.Telegram, Name = "tg-off", LocationId = e.S.LocationId, IsActive = false };
             ctx.AddRange(ig, off);
             await ctx.SaveChangesAsync();
@@ -313,6 +313,72 @@ public sealed class InboxServiceTests : IClassFixture<PostgresRlsFixture>
         var d2 = (await Svc(e, i => i.GetAsync(e.Admin, inactiveConv, null, null, default))).Value!.Conversation;
         Assert.Equal((false, "channel_unsupported"), (d1.CanReply, d1.ReplyBlockedReason));
         Assert.Equal((false, "channel_inactive"), (d2.CanReply, d2.ReplyBlockedReason));
+    }
+
+    // ------------------------------------------------------------------ §36.7: вікно відповіді й ліміт тексту
+
+    private async Task<Guid> InstagramConvAsync(Env e, DateTimeOffset? inboundAt)
+    {
+        Guid conv;
+        await using (var ctx = _db.CreateContext(e.TenantId))
+        {
+            var ig = new Channel { Type = ChannelType.Instagram, Name = "ig", LocationId = e.S.LocationId, IsActive = true };
+            ctx.Add(ig);
+            await ctx.SaveChangesAsync();
+            var c = new Conversation { ChannelId = ig.Id, ExternalChatId = "ig-" + Guid.NewGuid().ToString("N")[..8], LastMessageAt = DateTimeOffset.UtcNow };
+            ctx.Add(c);
+            await ctx.SaveChangesAsync();
+            conv = c.Id;
+        }
+        if (inboundAt is { } at) await AddMessageAsync(e, conv, MessageDirection.Inbound, MessageSenderType.Client, "hi", "held", sentAt: at);
+        return conv;
+    }
+
+    [SkippableFact]
+    public async Task instagram_reply_window_and_byte_limit_follow_the_contract_order()
+    {
+        var e = await NewAsync();
+        var open = await InstagramConvAsync(e, DateTimeOffset.UtcNow.AddHours(-1));
+        var closed = await InstagramConvAsync(e, DateTimeOffset.UtcNow.AddHours(-24).AddSeconds(30)); // у межах відступу 60 с
+        var empty = await InstagramConvAsync(e, null);
+
+        var d = (await Svc(e, i => i.GetAsync(e.Admin, open, null, null, default))).Value!.Conversation;
+        Assert.Equal((true, (string?)null), (d.CanReply, d.ReplyBlockedReason));
+        Assert.Equal((1000, "utf8_bytes"), (d.TextLimit!.Max, d.TextLimit.Unit));
+        Assert.Equal(d.LastInboundAt!.Value.AddHours(24), d.ReplyWindowEndsAt);
+
+        foreach (var id in new[] { closed, empty })
+        {
+            var dc = (await Svc(e, i => i.GetAsync(e.Admin, id, null, null, default))).Value!.Conversation;
+            Assert.Equal((false, "reply_window_closed"), (dc.CanReply, dc.ReplyBlockedReason));
+            var r = (await Svc(e, i => i.ReplyAsync(e.Admin, id, Key(), "привіт"))).Error!;
+            Assert.Equal(("reply_window_closed", Application.Features.BeautyCommon.ErrorKind.Conflict), (r.Code, r.Kind));
+        }
+        Assert.Null((await Svc(e, i => i.GetAsync(e.Admin, empty, null, null, default))).Value!.Conversation.ReplyWindowEndsAt);
+
+        // 501 кирилична літера = 1002 байти; ліміт перевіряється раніше за вікно
+        var tooLong = (await Svc(e, i => i.ReplyAsync(e.Admin, closed, Key(), new string('ж', 501)))).Error!;
+        Assert.Equal("invalid_length", tooLong.Code);
+        Assert.Contains("1000 UTF-8 bytes", tooLong.Message);
+
+        var key = Key();
+        var first = await Svc(e, i => i.ReplyAsync(e.Admin, open, key, new string('ж', 500)));
+        Assert.True(first.IsOk, first.Error?.Code);
+        await SqlAsync(e, $"UPDATE beauty_messages SET sent_at = now() - interval '2 days' WHERE conversation_id = {open} AND direction = 'inbound'");
+        var replay = await Svc(e, i => i.ReplyAsync(e.Admin, open, key, new string('ж', 500)));
+        Assert.Equal(first.Value!.Message.Id, replay.Value!.Message.Id); // повтор після закриття вікна все одно прийнятий
+        Assert.Equal("reply_window_closed", (await Svc(e, i => i.ReplyAsync(e.Admin, open, Key(), "ще"))).Error!.Code);
+    }
+
+    [SkippableFact]
+    public async Task telegram_detail_has_utf16_limit_and_no_reply_window()
+    {
+        var e = await NewAsync();
+        var conv = await ConvAsync(e);
+        var d = (await Svc(e, i => i.GetAsync(e.Admin, conv, null, null, default))).Value!.Conversation;
+        Assert.Equal((4096, "utf16"), (d.TextLimit!.Max, d.TextLimit.Unit));
+        Assert.Null(d.ReplyWindowEndsAt);
+        Assert.NotNull(d.LastInboundAt);
     }
 
     [SkippableFact]
@@ -393,7 +459,7 @@ public sealed class InboxServiceTests : IClassFixture<PostgresRlsFixture>
         var other400 = await Assert.ThrowsAsync<PermanentChannelException>(() => A(HttpStatusCode.BadRequest, "{\"description\":\"Bad Request: message is too long\"}").SendAsync(Msg(), default));
         Assert.Null(other400.Code);
         var unauthorized = await Assert.ThrowsAsync<PermanentChannelException>(() => A(HttpStatusCode.Unauthorized, "{}").SendAsync(Msg(), default));
-        Assert.Null(unauthorized.Code);
+        Assert.Equal("token_invalid", unauthorized.Code); // §36.8
         await Assert.ThrowsAsync<TransientChannelException>(() => A(HttpStatusCode.TooManyRequests, "{}").SendAsync(Msg(), default));
         await Assert.ThrowsAsync<TransientChannelException>(() => A(HttpStatusCode.BadGateway, "{}").SendAsync(Msg(), default));
         foreach (var ex in new[] { blocked, gone, other400 })
@@ -645,7 +711,8 @@ public sealed class InboxServiceTests : IClassFixture<PostgresRlsFixture>
     {
         var e = await NewAsync();
         var conv = await ConvAsync(e, Chat, "перше");
-        Assert.Equal("Клієнт Telegram", (await Svc(e, i => i.ListAsync(e.Admin, "all", null, null, null, null, default))).Value!.Items.Single().Title);
+        // §36.6: без клієнта title = ім'я з месенджера
+        Assert.Equal("Anna", (await Svc(e, i => i.ListAsync(e.Admin, "all", null, null, null, null, default))).Value!.Items.Single().Title);
 
         await using (var ctx = _db.CreateContext(e.TenantId))
         {

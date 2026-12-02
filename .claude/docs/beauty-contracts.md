@@ -6708,3 +6708,166 @@ EF: `ProductImage : TenantEntity` (`ProductId`, `StorageKey`, `Mime`, `SizeBytes
 
 ### §35.4. Тести
 `ChatLanguageTests` (повнота словників, відсутність кирилиці в en, нормалізація, дефолт en, `/language`, кнопки `i:len`/`i:luk`, текстовий вибір, збереження на рівні чату, меню команд), worker `i18n.test.ts`.
+
+## §36. Підключення месенджерів (SaaS) і inbox для всіх каналів — етапи 1–2 (ADR-029, v0.45, 2026-12-02, `API-CONTRACT-CHANNELS-V2`, статус: proposed)
+
+Розділ доповнює §9, §14.4, §22.6.5, §23.9 і має пріоритет над ними там, де вони суперечать. Помилка має формат `{code, message}`. Позначка ⚠ означає значення, яке треба звірити з документацією Meta (ADR-029 §6).
+
+### §36.1. Можливості каналу (`ChannelCapabilities.For(type)`; worker: `channel-capabilities.ts`; фікстура `shared/channel-contracts/capabilities.json`)
+| Поле | telegram | instagram | facebook | whatsapp | viber | widget | email |
+|---|---|---|---|---|---|---|---|
+| `routing` | `per_channel` | `meta_shared` | `meta_shared` | `meta_shared` | `per_channel` | `none` | `none` |
+| `externalAccountKind` | `bot_id` | `ig_account_id` | `page_id` | `phone_number_id` | `viber_account_id` | `null` | `null` |
+| `connectable` (етапи 1–2: є whoami-верифікатор) | true | true | false | false | false | false | false |
+| `inboxReply` | true | true | false | false | false | false | false |
+| `aiAssistant` | **true** | false | false | false | false | false | false |
+| `inlineButtons` / `replyKeyboard` / `contactRequest` / `locationRequest` / `commands` / `callbackAck` | true | false | false | false | false | false | false |
+| `replyWindowHours` | null | 24 | 24 | 24 | null ⚠ | null | null |
+| `textLimit` `{max, unit}` | `4096 utf16` | `1000 utf8_bytes` ⚠ | `2000 utf16` ⚠ | `4096 utf16` ⚠ | `7000 utf16` ⚠ | null | null |
+| `sendReceiptId` | true | true ⚠ | false | false | false | false | false |
+Глобальний ліміт відповіді 3500 кодових точок (§22.6.5) лишається. `aiAssistant` змінюється лише на етапі 4, `inboxReply` для facebook, whatsapp і viber — на етапах 3+/5/6, і завжди через новий рядок цього контракту.
+
+### §36.2. Схема (міграція `beauty_channel_connections`, адитивна, без backfill; власник — database-engineer)
+`beauty_channels`:
+- `external_account_id varchar(128) NULL`, CHECK `ck_beauty_channels_external_account_id`: `external_account_id IS NULL OR external_account_id ~ '^[0-9A-Za-z_.:-]{1,128}$'`;
+- `external_account_label varchar(100) NULL` — лише для показу (`@username`, назва бота), не для маршрутизації;
+- `external_account_verified_at timestamptz NULL`;
+- `last_inbound_at timestamptz NULL`;
+- `last_error varchar(64) NULL`, CHECK: `last_error IS NULL OR last_error ~ '^[a-z0-9_]{1,64}$'` (лише код, без тексту провайдера);
+- `last_error_at timestamptz NULL`, CHECK `(last_error IS NULL) = (last_error_at IS NULL)`;
+- `CREATE UNIQUE INDEX ux_beauty_channels_type_external_account ON beauty_channels (type, external_account_id) WHERE external_account_id IS NOT NULL` — **глобальний, без `tenant_id`**; для наявних рядків NULL, тому індекс не падає;
+- політика RLS (permissive, лише SELECT, як `channel_webhook_lookup`):
+  ```sql
+  CREATE POLICY channel_external_lookup ON beauty_channels FOR SELECT USING (
+    external_account_id IS NOT NULL
+    AND type = NULLIF(current_setting('app.channel_lookup_type', true), '')
+    AND external_account_id = NULLIF(current_setting('app.channel_lookup_external_id', true), ''));
+  ```
+  GUC ставляться **лише** через `set_config(..., true)` (транзакційно) на окремому з'єднанні в `ChannelDirectory`. Жоден інший код їх не ставить.
+
+`beauty_conversations`:
+- `contact_display_name varchar(100) NULL`, CHECK `contact_display_name IS NULL OR char_length(contact_display_name) BETWEEN 1 AND 60`.
+
+`beauty_messages`:
+- індекс `ix_beauty_messages_last_inbound (tenant_id, conversation_id, sent_at DESC) WHERE direction = 'inbound'` (для вікна відповіді в списку inbox).
+
+Міграція GRANT не додає. Роль воркера отримує лише колонковий `GRANT UPDATE (last_error, last_error_at) ON beauty_channels TO beautycrm_worker` (`scripts/dev/setup-db.ps1`, `deploy/staging/db/grants.sql`; на наявних середовищах застосовується окремо, при розгортанні). Без нього відправлення працює, але воркер не записує помилку каналу (лог `channel_last_error_update_failed`). Down видаляє політику, індекси й колонки. Тести міграції: Up на БД з наявними каналами (усі NULL), друга прив'язка того самого `(type, id)` в іншому tenant дає 23505, Up→Down→Up, RLS (§36.4).
+
+### §36.3. API каналів (дельта §9/§14.4; право `ChannelsSettings: Edit`)
+- **`PUT /api/beauty/channels/{id}`** приймає додатково `externalAccountId?` (лише для перевірки збігу, на етапах 1–2 не обов'язкове).
+  - Якщо в запиті є `token` і `connectable` (перевірка за `capabilities`): whoami до провайдера (тайм-аут 5 с) → `external_account_id`, `external_account_label`, `external_account_verified_at=now`, `last_error=NULL`. Токен зберігається лише після успішної перевірки.
+  - Telegram: `webhookSecret` задає лише сервер (32 байти, base64url). Він генерується при збереженні `token`, якщо секрету ще немає або токен належить іншому (чи ще не прив'язаному) боту. Непорожній `webhookSecret` у запиті → `422 secret_not_applicable`. `setWebhook(url=Channels:Telegram:WebhookBaseUrl + webhookPath, secret_token)` викликається best-effort, лише якщо задано `Channels:Telegram:WebhookBaseUrl`. Збій записується як `last_error=telegram_set_webhook_failed`, відповідь PUT від нього не залежить.
+  - Instagram: після збереження `token` сервер викликає `POST https://graph.instagram.com/{version}/me/subscribed_apps?subscribed_fields=messages` (Bearer, тайм-аут 5 с, успіх = 2xx і `success: true`). Без цієї підписки Meta не надсилає події акаунта. Збій записується як `last_error=instagram_subscribe_failed`, канал зберігається; повтор — повторне збереження токена. У mock-режимі виклику немає.
+  - Помилки:
+    - `422 token_invalid` — провайдер відхилив токен;
+    - `502 provider_unavailable` — мережа, 5xx або тайм-аут;
+    - `422 external_account_mismatch`;
+    - `409 external_account_in_use` — акаунт прив'язаний до будь-якого іншого каналу платформи; однакова відповідь, tenant не розкривається;
+    - `409 external_account_change_forbidden` — інший акаунт на каналі з розмовами;
+    - `422 secret_not_applicable` — непорожні `appSecret`/`verifyToken`/`webhookSecret` для `routing=meta_shared`; непорожній `webhookSecret` для `telegram`.
+- **`POST /api/beauty/channels/{id}/disconnect`** → `204`. В одній транзакції: `is_active=false`, токен прибирається з `credentials_encrypted`, `external_account_*` і `last_error*` = NULL. Відключений id акаунта лишається в `credentials_encrypted` (`previousAccountId`), тож `external_account_change_forbidden` діє й після disconnect. Розмови лишаються. Невідомий або чужий канал → `404 channel_not_found`.
+- **`ChannelDto`** (адитивно): `externalAccountId?`, `externalAccountLabel?`, `externalAccountVerifiedAt?`, `lastInboundAt?`, `lastError?`, `lastErrorAt?`, `capabilities` (об'єкт §36.1 у camelCase). `webhookPath` для `meta_shared` = `/api/beauty/webhooks/meta`.
+- `last_error` (коди): `token_invalid`, `token_missing`, `telegram_set_webhook_failed`, `instagram_subscribe_failed`. Ставиться при постійній помилці відправлення з кодом `token_missing`/`token_invalid`. Очищається при успішному перепідключенні (PUT з токеном). Успішна відправка (.NET і worker) очищає лише `token_invalid`/`token_missing` умовним UPDATE `WHERE last_error IN (…)`; `telegram_set_webhook_failed` та `instagram_subscribe_failed` лишаються до успішного повторного збереження токена.
+- Відправлення в Meta: HTTP 400 з `error.is_transient=true` або кодом 1, 2, 4, 17, 613 — тимчасова помилка (повтор); код 190 — `token_invalid`.
+- `last_inbound_at` оновлюється при прийомі: `UPDATE … SET last_inbound_at = now() WHERE id=@id AND (last_inbound_at IS NULL OR last_inbound_at < now() - interval '1 minute')`.
+
+### §36.4. Webhook Meta (публічний, `[AllowAnonymous]`)
+| Метод | Шлях | Поведінка |
+|---|---|---|
+| GET | `/api/beauty/webhooks/meta?hub.mode=subscribe&hub.verify_token&hub.challenge` | `verify_token` == `Channels:Meta:VerifyToken` (сталий час), `challenge` ~ `^[A-Za-z0-9_-]{1,128}$` → `200 text/plain` challenge; інакше `403`. БД не чіпається. |
+| POST | `/api/beauty/webhooks/meta` | порядок нижче |
+
+POST, строго в такому порядку:
+1. Rate limit, політика `webhooks`: `Webhooks:RateLimit:PermitPerMinutePerIp` (за замовч. 600), IP з довіреного ланцюга (§14.2 H3) → `429 rate_limited`. Діє на всі `/api/beauty/webhooks/*`.
+2. `RequestSizeLimit` 1 МБ.
+3. `X-Hub-Signature-256: sha256=<hex>`: HMAC-SHA256 над **сирими байтами** тіла (не над перекодованим рядком) ключем `AppSecret`, потім `AppSecretPrevious`, якщо його задано. Відсутній або невірний підпис → `401 invalid_signature`; тіло не розбирається, БД не читається. Якщо `AppSecret` не налаштовано → `404` (функція вимкнена), Error-лог один раз.
+4. JSON → `object`: `instagram`→`instagram`, `page`→`facebook`, `whatsapp_business_account`→`whatsapp` ⚠. Невідомий `object` → `200 {accepted:0}`. Невалідний JSON → `400 bad_payload`.
+5. Ключ маршрутизації події: instagram/page — `entry.id` ⚠; whatsapp — `entry.changes[].value.metadata.phone_number_id` ⚠ (`entry.id` — це WABA). Події групуються за `(type, key)`. На етапах 1–2 розбирається лише `instagram`; інші типи пропускаються з лічильником `type_not_supported`.
+6. Для групи: `ChannelDirectory.ResolveByExternalAsync(type, key)`. Окреме з'єднання, транзакція, `set_config('app.channel_lookup_type', …, true)`, `set_config('app.channel_lookup_external_id', …, true)`, `SELECT id, tenant_id, type, credentials_encrypted, is_active FROM beauty_channels WHERE type=@t AND external_account_id=@k`. Немає рядка або `is_active=false` → група пропускається, Information-лог `meta_webhook_unknown_account type={t} key_hash={sha256[:8]}`.
+7. Для знайденого каналу: **новий** `IServiceScope` → `TenantContext.SetTenant(channel.TenantId)` → `ChannelRequestContext.Begin` → `IMetaEntryParser.ParseEntries(type, events)` (адаптер; подія з `recipient.id != key` відкидається; `is_echo` пропускається до етапу 3) → `InboundIngestCore.IngestAsync` (вже перевірений шлях, без повторного `VerifySignature`) → оновлення `last_inbound_at`.
+8. Відповідь `200 {accepted: n}`. Тимчасовий збій будь-якої групи (БД, тайм-аут) → після обробки решти груп `500`; повтор безпечний (ключ `{channel}:{channelId:N}:{mid}`). `TenantMismatchException`/`TenantScopeMissingException` не перехоплюються (`500` + Error).
+
+Застарілі маршрути: `/api/beauty/webhooks/{instagram|facebook|whatsapp}/{channelId}` (GET і POST) → `404 channel_not_found`, якщо не задано `Channels:Meta:AllowLegacyPerChannelWebhook=true` (за замовч. `false`, видалити на етапі 3). Telegram (`/webhooks/telegram/{id}`) — без змін.
+
+Звірено з документацією Meta 2026-12-02: `object=instagram`; `entry[].id` - id Instagram professional account (той самий, що `user_id` з `GET /me`, відповідь `{"data":[{user_id,username}]}`); `entry[].messaging[]` з `sender.id`, `recipient.id`, `timestamp`, `message.{mid,text,is_echo,is_self,is_deleted}`; підпис `X-Hub-Signature-256` над тілом; повтори доставки до 36 год. Пропускаються також `is_self`, `is_deleted` і події без тексту. Не перевірено на живому застосунку: яким секретом (App Secret чи Instagram App Secret) підписуються події Instagram Login.
+
+Обов'язкові тести безпеки:
+- без підпису або з невірним підписом БД не читається (лічильник з'єднань/запитів у тесті);
+- POST з entry двох tenant → повідомлення кожного лише у своєму tenant;
+- невідомий id → 200 і нічого не збережено;
+- під `app.tenant_id` tenant A без lookup-GUC канал B не видно;
+- з lookup-GUC видно лише рядок з точним `(type, id)` (`LIKE`/порожнє значення нічого не відкривають);
+- `AppSecretPrevious` працює;
+- 429.
+
+### §36.5. Конфігурація
+| Ключ (env `__`) | За замовч. | Призначення |
+|---|---|---|
+| `Channels:Meta:AppId` | — | id застосунку (whoami / OAuth етапу 3) |
+| `Channels:Meta:AppSecret` | — | **секрет**, лише env / secret store; HMAC webhook |
+| `Channels:Meta:AppSecretPrevious` | — | секрет на час ротації |
+| `Channels:Meta:VerifyToken` | — | **секрет**; GET handshake |
+| `Channels:Meta:GraphApiVersion` | `v21.0` ⚠ | спільне для .NET і worker (`Channels__Meta__GraphApiVersion`) |
+| `Channels:Meta:AllowLegacyPerChannelWebhook` | `false` | перехідний прапорець |
+| `Channels:Telegram:WebhookBaseUrl` | — | https-база для `setWebhook`; порожньо = не викликати |
+| `Webhooks:RateLimit:PermitPerMinutePerIp` | 600 | §36.4 п. 1 |
+Секрети не логуються. `.env.example` містить лише назви. Runbook оновлює documentation-writer.
+
+### §36.6. Прийом без ШІ і стан розмови (дельта §22.8)
+- `AiWillHandle(channel) = ChatAssistant:Enabled && channel.is_active && caps.aiAssistant && settings.assistant.enabled == true`.
+- **Ingest** (`EfChannelMessageRepository.SaveInboundAsync`): якщо `!AiWillHandle`, вхідне вставляється зі статусом `held`, і в тій самій транзакції `awaiting_staff_since = coalesce(awaiting_staff_since, now)`. Винятки без змін:
+  - відписка (`processed`, §26);
+  - ack-only;
+  - службові чати власника (не зберігаються).
+- **Конвеєр** (`ConversationTurnProcessor`, гілка рядка ~230): замість `skipped` виконується `HoldAsync` (`held` + `awaiting_staff_since`) **без** повідомлення клієнту. Умова gate лишається тією самою, лише `Type != Telegram` замінюється на `!caps.aiAssistant`.
+- Нова рядок таблиці §22.8: «вхідне, ШІ не обробляє» → `ai_state` без змін, `awaiting_staff_since = coalesce(…, now)`, вхідні `held`, клієнту нічого.
+- Ім'я відправника: `InboundMessage.SenderName` → очищення (спільний хелпер із `SafeProfileName`: ≤ 60 кодових точок, без керівних символів, схоже на інструкцію → null) → `contact_display_name`, оновлюється лише якщо значення змінилось. Instagram на етапах 1–2 імені не дає (профіль — етап 3). Видалення або знеособлення клієнта очищає `contact_display_name` його розмов.
+
+### §36.7. Inbox (дельта §22.6.5)
+- **Список і деталі:** до елемента додається `lastInboundAt?` і `replyWindowEndsAt?`. `replyWindowEndsAt` присутній лише для каналу з `replyWindowHours` і з хоча б одним вхідним: `max(inbound.sent_at) + replyWindowHours`. `title` = ім'я клієнта → `contact_display_name` → «Клієнт {канал}». Фільтр `channelType` вже є (значення БД).
+- **Деталі:** `conversation.textLimit: {max, unit: "utf16"|"utf8_bytes"}` (для каналу без `inboxReply` поле відсутнє). `replyBlockedReason` ∈ `channel_unsupported` (немає `inboxReply`) > `channel_inactive` > `reply_window_closed`. Вікно вважається закритим, якщо `now >= replyWindowEndsAt - 60 с` або вхідних немає.
+- **POST `/reply`**, порядок перевірок:
+  1. роль;
+  2. `Idempotency-Key`;
+  3. текст (`422 invalid_text`, 3500 кодових точок);
+  4. розмова (`404`);
+  5. `409 channel_unsupported`;
+  6. `409 channel_inactive`;
+  7. `422 invalid_length` (`textLimit` каналу; повідомлення називає ліміт);
+  8. повтор ключа (повтор після закриття вікна однаково повертає `202`);
+  9. `409 reply_window_closed`;
+  10. `429`;
+  11. транзакція (без змін).
+- **`failureCode`:** додано `reply_window_closed` і `token_invalid`. Повний список: `bot_blocked|chat_not_found|channel_inactive|token_missing|token_invalid|reply_window_closed|send_failed`.
+- **Frontend:**
+  - значок каналу в списку й заголовку;
+  - фільтр «Канал»;
+  - банер «Вікно відповіді закрите (24 год після останнього повідомлення клієнта)»;
+  - якщо до кінця вікна менше 3 год, показується «залишилось N год»;
+  - лічильник символів за `textLimit`.
+
+### §36.8. Відправлення (.NET і worker)
+- **Коди:** `ChannelSendCodes` / `CHANNEL_ERROR_CODES` отримують `reply_window_closed` і `token_invalid` (HTTP 401 або `error.code=190` від Meta ⚠, 401 від Telegram). `IsKnown` / `isChannelErrorCode` їх розпізнають. `CALL_TASK_CODES` не змінюється.
+- **Вікно:** якщо `now - lastInbound > 24 год` або `lastInbound` відсутній, кидається permanent з кодом `reply_window_closed` (точна межа без відступу; відступ 60 с діє лише в inbox).
+- **Instagram:** URL `https://graph.instagram.com/{GraphApiVersion}/me/messages` (Instagram API with Instagram Login; звірено з документацією Meta 2026-12-02, зафіксовано фікстурою). Тіло `{recipient:{id}, message:{text}}` (без `messaging_type`), `Authorization: Bearer`. `message_id` з відповіді `{recipient_id, message_id}` стає externalMessageId.
+- **Фікстури** `shared/channel-contracts/send/*.json`, мінімум:
+  - telegram ok (message_id), 403 → `bot_blocked`, 400 chat not found, 429 → transient + retryAfter, 500 → transient;
+  - instagram ok (message_id), вікно закрите, токен відсутній → `token_missing`, 401 → `token_invalid`, 500 → transient;
+  - неактивний канал → `channel_inactive`.
+
+### §36.9. Тільки Telegram на етапах 1–2
+Див. ADR-029 §2.9. Зокрема: ШІ (gate не знімається до етапу 4), кнопки/клавіатури/команди/контакт/гео, керований запис, мова бота, нагадування/кампанії/згода (етап 7), джерело запису `telegram` (етап 4).
+
+### §36.10. Задачі (ID підтверджує PM)
+| # | Агент | Обсяг | Файли | Залежить від |
+|---|---|---|---|---|
+| C1 | database-engineer | §36.2 міграція, EF-конфіг, тести міграції й RLS | `Data/Entities/BeautyEntities.cs`, `Data/BeautyDbContext.cs`, `Data/Migrations/*_beauty_channel_connections.cs`, `Tests/Data/ChannelConnectionsMigrationTests.cs`, `…RlsTests.cs` | — |
+| C2 | backend-developer | `ChannelCapabilities` + заміна перевірок Telegram (inbox, конвеєр) | `Application/Features/BeautyChannels/ChannelCapabilities.cs`, `Inbox/InboxService.cs`, `AI/Beauty/Conversations/ConversationTurnProcessor.cs` | контракт |
+| C3 | integrations-developer | whoami-верифікатори (Telegram getMe, Instagram /me, mock), PUT/disconnect, генерація секрету Telegram і setWebhook | `Application/Features/BeautyChannels/ChannelSettingsService.cs`, `Data/Beauty/EfBeautyStore.Channels.cs`, `Integrations/Channels/*AccountVerifier*.cs`, `Api/Controllers/ChannelsWebhooksAiController.cs` | C1, C2 |
+| C4 | integrations-developer | Meta webhook §36.4 (контролер, `ResolveByExternalAsync`, scope на групу, `IMetaEntryParser` для Instagram, legacy-прапорець, rate limit), `last_inbound_at` | `Integrations/Channels/ChannelRuntime.cs`, `InstagramAdapter.cs`, `ChannelServices.cs`, `Api/Controllers/MetaWebhookController.cs`, `Api/Program.cs` (rate limit) | C1 |
+| C5 | backend-developer | §36.6 (held/awaiting на ingest і в конвеєрі, `contact_display_name`), §36.7 API inbox | `Integrations/Channels/ChannelRuntime.cs` (`EfChannelMessageRepository`), `ConversationTurnProcessor.cs`, `Inbox/InboxService.cs`, `Inbox/InboxModels.cs` | C1, C2 |
+| C6 | integrations-developer | §36.8: коди, receipt Instagram, спільні фікстури, раннери тестів у .NET і worker; `channel-capabilities.ts` | `Abstractions.cs`, `InstagramAdapter.cs`, `worker/src/adapters/channel-sender.ts`, `worker/src/adapters/channel-capabilities.ts`, `worker/src/jobs/beauty-common.ts`, `shared/channel-contracts/**`, `Tests/Channels/SendContractTests.cs`, `worker/src/adapters/channel-sender.contract.test.ts` | C2 |
+| C7 | frontend-developer | налаштування: прибрати `webhookSecret: null`, показати акаунт/статус/помилку, «Відключити», коди помилок; inbox §36.7 UI; mock-клієнти | `frontend/features/beauty-admin/api/http-client.ts`, `api/mock-client.ts`, `api/mock-inbox.ts`, `types.ts`, `components/channels-screen.tsx`, `inbox-screen.tsx`, `inbox-thread.tsx` + тести | контракт (паралельно з mock) |
+| C8 | security-reviewer | рев'ю C1, C3, C4, C5 | `docs/reviews/` | C1–C6 |
+| C9 | documentation-writer | runbook (env, Meta-застосунок), індекс ADR, `.env.example` | `.claude/docs/runbook.md`, `.claude/docs/adr/README.md` | C4 |
+

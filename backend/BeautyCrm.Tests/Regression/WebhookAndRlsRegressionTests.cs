@@ -16,7 +16,6 @@ namespace BeautyCrm.Tests.Regression;
 public sealed class WebhookAndRlsRegressionTests : IClassFixture<AuthApiFixture>
 {
     private const string TgBody = """{"update_id":1,"message":{"message_id":7,"from":{"id":42,"first_name":"Ann"},"chat":{"id":42},"date":1700000000,"text":"Hello"}}""";
-    private const string Secret = "tg-webhook-secret-123";
 
     private readonly AuthApiFixture _fx;
     private readonly RegressionHarness _h;
@@ -31,17 +30,23 @@ public sealed class WebhookAndRlsRegressionTests : IClassFixture<AuthApiFixture>
     private void NeedDb() => Skip.If(_fx.SkipReason is not null, _fx.SkipReason);
 
     /// <summary>Фабрика з реальними адаптерами каналів (UseMocks=false) і ключем шифрування секретів.</summary>
-    private HttpClient RealChannelsClient() => _real ??= _fx.Factory!.WithWebHostBuilder(b =>
+    private HttpClient RealChannelsClient() => _real ??= (_realFactory = _fx.Factory!.WithWebHostBuilder(b =>
     {
         b.UseSetting("Channels:UseMocks", "false");
         b.UseSetting("Channels:EncryptionKey", Convert.ToBase64String(Enumerable.Range(10, 32).Select(i => (byte)i).ToArray()));
-    }).CreateClient();
+    })).CreateClient();
 
-    private async Task<Guid> CreateTelegramChannelAsync(RegressionHarness.Salon s, string secret = Secret)
+    private Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactory<Program>? _realFactory;
+
+    /// <summary>Секрет webhook, який згенерував сервер.</summary>
+    private Task<string> SecretAsync(RegressionHarness.Salon s, Guid channelId) =>
+        Channels.StoredChannelSecrets.WebhookSecretAsync(_realFactory!.Services, _fx.Db, s.Tenant.TenantId, channelId);
+
+    private async Task<Guid> CreateTelegramChannelAsync(RegressionHarness.Salon s)
     {
         var id = Guid.NewGuid();
         var r = await _fx.Send(HttpMethod.Put, $"/api/beauty/channels/{id}",
-            new { type = "telegram", name = "tg", isActive = true, token = "123456:ABCDEF", webhookSecret = secret },
+            new { type = "telegram", name = "tg", isActive = true, token = "123456:ABCDEF" },
             s.OwnerToken, client: RealChannelsClient());
         Assert.Equal(HttpStatusCode.OK, r.StatusCode);
         return id;
@@ -69,6 +74,7 @@ public sealed class WebhookAndRlsRegressionTests : IClassFixture<AuthApiFixture>
         NeedDb();
         var s = await _h.CreateSalonAsync();
         var channelId = await CreateTelegramChannelAsync(s);
+        var Secret = await SecretAsync(s, channelId);
 
         foreach (var header in new string?[] { null, "", "wrong-secret", Secret + "x", Secret.ToUpperInvariant() })
         {
@@ -85,6 +91,7 @@ public sealed class WebhookAndRlsRegressionTests : IClassFixture<AuthApiFixture>
         NeedDb();
         var s = await _h.CreateSalonAsync();
         var channelId = await CreateTelegramChannelAsync(s);
+        var Secret = await SecretAsync(s, channelId);
 
         var ok = await PostWebhookAsync("telegram", channelId, Secret);
         Assert.Equal(HttpStatusCode.OK, ok.StatusCode);
@@ -101,18 +108,20 @@ public sealed class WebhookAndRlsRegressionTests : IClassFixture<AuthApiFixture>
         NeedDb();
         var a = await _h.CreateSalonAsync();
         var b = await _h.CreateSalonAsync();
-        var chA = await CreateTelegramChannelAsync(a, secret: "secret-of-tenant-A-0001");
-        var chB = await CreateTelegramChannelAsync(b, secret: "secret-of-tenant-B-0002");
+        var chA = await CreateTelegramChannelAsync(a);
+        var chB = await CreateTelegramChannelAsync(b);
+        var secretA = await SecretAsync(a, chA);
+        var secretB = await SecretAsync(b, chB);
 
         // секрет B на каналі A (і навпаки) не проходить; повідомлення не потрапляють ні в A, ні в B
-        Assert.Equal(HttpStatusCode.Unauthorized, (await PostWebhookAsync("telegram", chA, "secret-of-tenant-B-0002")).StatusCode);
-        Assert.Equal(HttpStatusCode.Unauthorized, (await PostWebhookAsync("telegram", chB, "secret-of-tenant-A-0001")).StatusCode);
-        Assert.Equal(HttpStatusCode.NotFound, (await PostWebhookAsync("telegram", Guid.NewGuid(), "secret-of-tenant-A-0001")).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await PostWebhookAsync("telegram", chA, secretB)).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await PostWebhookAsync("telegram", chB, secretA)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await PostWebhookAsync("telegram", Guid.NewGuid(), secretA)).StatusCode);
         Assert.Equal(0, await InboundCountAsync(a.Tenant.TenantId));
         Assert.Equal(0, await InboundCountAsync(b.Tenant.TenantId));
 
         // валідний секрет A лягає лише в tenant A
-        Assert.Equal(HttpStatusCode.OK, (await PostWebhookAsync("telegram", chA, "secret-of-tenant-A-0001")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await PostWebhookAsync("telegram", chA, secretA)).StatusCode);
         Assert.Equal(1, await InboundCountAsync(a.Tenant.TenantId));
         Assert.Equal(0, await InboundCountAsync(b.Tenant.TenantId));
     }
@@ -247,7 +256,7 @@ public sealed class WebhookAndRlsRegressionTests : IClassFixture<AuthApiFixture>
         Assert.Equal(HttpStatusCode.OK, (await _fx.Send(HttpMethod.Put, "/api/beauty/settings/cancellation",
             new { windowHours = 24, refundPercentInWindow = 40, refundPercentOutside = 100, deductFee = false, feePercent = 0 }, s.OwnerToken)).StatusCode);
         var channelId = await CreateTelegramChannelAsync(s);
-        Assert.Equal(HttpStatusCode.OK, (await PostWebhookAsync("telegram", channelId, Secret)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await PostWebhookAsync("telegram", channelId, await SecretAsync(s, channelId))).StatusCode);
         return s;
     }
 }

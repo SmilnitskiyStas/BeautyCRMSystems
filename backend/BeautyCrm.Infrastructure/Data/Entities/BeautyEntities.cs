@@ -327,6 +327,15 @@ public class Channel : TenantEntity
     /// <summary>jsonb: non-secret channel settings.</summary>
     public string? Settings { get; set; }
     public bool IsActive { get; set; } = true;
+    /// <summary>§36.2: id акаунта у провайдера (виведений із токена); унікальний на всю платформу разом із <see cref="Type"/>.</summary>
+    public string? ExternalAccountId { get; set; }
+    /// <summary>§36.2: лише для показу (@username, назва бота), не для маршрутизації.</summary>
+    public string? ExternalAccountLabel { get; set; }
+    public DateTimeOffset? ExternalAccountVerifiedAt { get; set; }
+    public DateTimeOffset? LastInboundAt { get; set; }
+    /// <summary>§36.2: лише код (a-z, 0-9, _), без тексту провайдера; заповнюється разом з <see cref="LastErrorAt"/>.</summary>
+    public string? LastError { get; set; }
+    public DateTimeOffset? LastErrorAt { get; set; }
 
     public Location? Location { get; set; }
 }
@@ -365,6 +374,8 @@ public class Conversation : TenantEntity
     public DateTimeOffset? OfferUntil { get; set; }
     /// <summary>Мова спілкування бота в цьому чаті: <c>en</c> | <c>uk</c>. NULL - клієнт ще не обирав, діє типова (англійська).</summary>
     public string? Language { get; set; }
+    /// <summary>§36.2: очищене ім'я відправника з каналу (1-60 символів).</summary>
+    public string? ContactDisplayName { get; set; }
 
     public Channel? Channel { get; set; }
     public Client? Client { get; set; }

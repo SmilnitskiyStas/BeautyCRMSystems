@@ -1581,9 +1581,36 @@ namespace BeautyCrm.Infrastructure.Data.Migrations
                         .HasColumnType("character varying(4)")
                         .HasColumnName("credentials_last4");
 
+                    b.Property<string>("ExternalAccountId")
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)")
+                        .HasColumnName("external_account_id");
+
+                    b.Property<string>("ExternalAccountLabel")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("external_account_label");
+
+                    b.Property<DateTimeOffset?>("ExternalAccountVerifiedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("external_account_verified_at");
+
                     b.Property<bool>("IsActive")
                         .HasColumnType("boolean")
                         .HasColumnName("is_active");
+
+                    b.Property<string>("LastError")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("last_error");
+
+                    b.Property<DateTimeOffset?>("LastErrorAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("last_error_at");
+
+                    b.Property<DateTimeOffset?>("LastInboundAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("last_inbound_at");
 
                     b.Property<Guid?>("LocationId")
                         .HasColumnType("uuid")
@@ -1624,8 +1651,19 @@ namespace BeautyCrm.Infrastructure.Data.Migrations
                     b.HasIndex("TenantId", "LocationId")
                         .HasDatabaseName("ix_beauty_channels_tenant_id_location_id");
 
+                    b.HasIndex("Type", "ExternalAccountId")
+                        .IsUnique()
+                        .HasDatabaseName("ux_beauty_channels_type_external_account")
+                        .HasFilter("external_account_id IS NOT NULL");
+
                     b.ToTable("beauty_channels", null, t =>
                         {
+                            t.HasCheckConstraint("ck_beauty_channels_external_account_id", "external_account_id IS NULL OR external_account_id ~ '^[0-9A-Za-z_.:-]{1,128}$'");
+
+                            t.HasCheckConstraint("ck_beauty_channels_last_error", "last_error IS NULL OR last_error ~ '^[a-z0-9_]{1,64}$'");
+
+                            t.HasCheckConstraint("ck_beauty_channels_last_error_at", "(last_error IS NULL) = (last_error_at IS NULL)");
+
                             t.HasCheckConstraint("ck_beauty_channels_type", "type IN ('telegram', 'instagram', 'facebook', 'whatsapp', 'viber', 'widget', 'email')");
                         });
                 });
@@ -2515,6 +2553,11 @@ namespace BeautyCrm.Infrastructure.Data.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("client_id");
 
+                    b.Property<string>("ContactDisplayName")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("contact_display_name");
+
                     b.Property<DateTimeOffset>("CreatedAt")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("timestamp with time zone")
@@ -2646,6 +2689,8 @@ namespace BeautyCrm.Infrastructure.Data.Migrations
                     b.ToTable("beauty_conversations", null, t =>
                         {
                             t.HasCheckConstraint("ck_beauty_conversations_ai_state", "ai_state IN ('active', 'handoff')");
+
+                            t.HasCheckConstraint("ck_beauty_conversations_contact_display_name", "contact_display_name IS NULL OR char_length(contact_display_name) BETWEEN 1 AND 60");
 
                             t.HasCheckConstraint("ck_beauty_conversations_language", "language IS NULL OR language IN ('en', 'uk')");
 
@@ -3494,6 +3539,11 @@ namespace BeautyCrm.Infrastructure.Data.Migrations
                     b.HasIndex(new[] { "TenantId", "ConversationId", "SentAt" }, "ix_beauty_messages_inbound_received")
                         .HasDatabaseName("ix_beauty_messages_inbound_received")
                         .HasFilter("direction = 'inbound' AND status = 'received'");
+
+                    b.HasIndex(new[] { "TenantId", "ConversationId", "SentAt" }, "ix_beauty_messages_last_inbound")
+                        .IsDescending(false, false, true)
+                        .HasDatabaseName("ix_beauty_messages_last_inbound")
+                        .HasFilter("direction = 'inbound'");
 
                     b.ToTable("beauty_messages", null, t =>
                         {

@@ -1,7 +1,9 @@
 import { BeautyApiError } from "@/features/beauty-auth/errors";
 import { CLIENT_SEED, CONTACT_PREFS_SEED, CONVERSATIONS_SEED, DEMO_TZ } from "../../beauty-shared/demo-seed";
 import { addDaysYmd, instantToLocal, localToInstant, todayInZone } from "../../beauty-shared/zone-time";
+import { measureReply } from "../inbox-logic";
 import { normalizeOffsets, validateOffsets, validateQuietHours } from "../reminders";
+import { MOCK_CAPABILITIES } from "./mock-data";
 import { createMockPhones, type MockPhones } from "./mock-phone";
 import type {
   Appointment,
@@ -12,6 +14,7 @@ import type {
   CallTaskPatch,
   CallTaskQuery,
   ChannelConfig,
+  ChannelId,
   ContactPreferences,
   ContactPreferencesInput,
   ContactPreferencesSaved,
@@ -323,6 +326,13 @@ export function createMockInbox(deps: Deps) {
     tick(c);
     return c;
   };
+  const capsOf = (c: Conv) => MOCK_CAPABILITIES[c.channelId as ChannelId];
+  const lastInboundOf = (c: Conv) => c.messages.reduce<number | undefined>((max, m) => (m.from === "client" && (max === undefined || m.at > max) ? m.at : max), undefined);
+  const windowEndOf = (c: Conv) => {
+    const hours = capsOf(c)?.replyWindowHours;
+    const last = lastInboundOf(c);
+    return hours && last !== undefined ? last + hours * 60 * MIN : undefined;
+  };
   const unread = (c: Conv) => c.messages.filter((m) => m.from === "client" && m.at > c.readAt).length;
   const iso = (ms: number) => new Date(ms).toISOString();
 
@@ -354,12 +364,17 @@ export function createMockInbox(deps: Deps) {
       lastMessagePreview: [...bodyOf(last)].slice(0, 120).join(""),
       lastMessageSenderType: last.from,
       unreadCount: unread(c),
+      ...(lastInboundOf(c) !== undefined ? { lastInboundAt: iso(lastInboundOf(c)!) } : {}),
+      ...(windowEndOf(c) !== undefined ? { replyWindowEndsAt: iso(windowEndOf(c)!) } : {}),
     };
   }
 
-  const canReplyOf = (c: Conv): { ok: true } | { ok: false; reason: "channel_inactive" | "channel_unsupported" } => {
-    if (c.channelId !== "tg") return { ok: false, reason: "channel_unsupported" };
-    return deps.channels().find((x) => x.id === c.channelId)?.connected ? { ok: true } : { ok: false, reason: "channel_inactive" };
+  /** §36.7: `channel_unsupported` > `channel_inactive` > `reply_window_closed` (з відступом 60 с). */
+  const blockedOf = (c: Conv) => {
+    if (!capsOf(c)?.inboxReply) return "channel_unsupported" as const;
+    if (!deps.channels().find((x) => x.id === c.channelId)?.connected) return "channel_inactive" as const;
+    if (capsOf(c).replyWindowHours && !(now() < (windowEndOf(c) ?? 0) - MIN)) return "reply_window_closed" as const;
+    return undefined;
   };
 
   /** `body` за контрактом §23.10: для натискання - `"[кнопка] {підпис}"`. */
@@ -491,14 +506,15 @@ export function createMockInbox(deps: Deps) {
       const take = Math.min(Math.max(q?.take ?? 100, 1), 100);
       const upto = q?.before ? c.messages.findIndex((m) => m.id === q.before) : c.messages.length;
       const slice = c.messages.slice(Math.max(0, (upto < 0 ? c.messages.length : upto) - take), upto < 0 ? c.messages.length : upto);
-      const can = canReplyOf(c);
+      const blocked = blockedOf(c);
+      const limit = capsOf(c)?.inboxReply ? capsOf(c).textLimit : null;
       const upcoming = deps
         .appointments()
         .filter((a) => c.clientId && a.clientId === c.clientId && isUpcoming(a))
         .sort((a, b) => a.startsAt.localeCompare(b.startsAt))
         .slice(0, 3);
       return wait({
-        conversation: { ...summaryOf(c), canReply: can.ok, ...(can.ok ? {} : { replyBlockedReason: can.reason }) },
+        conversation: { ...summaryOf(c), canReply: !blocked, ...(blocked ? { replyBlockedReason: blocked } : {}), ...(limit ? { textLimit: limit } : {}) },
         messages: slice.map((m) => toMessage(m, m.from === "client" ? "inbound" : "outbound")),
         ...(c.proposal ? { activeProposal: { status: c.proposal.status, expiresAt: iso(c.proposal.expiresAt), summaryText: c.proposal.summaryText } } : {}),
         upcomingAppointments: upcoming.map((a) => {
@@ -511,16 +527,18 @@ export function createMockInbox(deps: Deps) {
     replyToConversation: async (id: string, text: string, key: string): Promise<ReplyResult> => {
       guard();
       if (typeof key !== "string" || key.length < 8 || key.length > 128) throw err(400, "idempotency_key_required");
-      const c = find(id);
-      const can = canReplyOf(c);
-      if (!can.ok) throw err(409, can.reason);
       const body = (text ?? "").trim();
       if (body.length < 1 || [...body].length > MAX_REPLY_LENGTH || CONTROL.test(body)) throw err(422, "invalid_text");
+      const c = find(id);
+      const blocked = blockedOf(c);
+      if (blocked && blocked !== "reply_window_closed") throw err(409, blocked);
+      if (measureReply(body, capsOf(c).textLimit ?? undefined).tooLong) throw err(422, "invalid_length");
       const prev = replies.get(`${id}:${key}`);
       if (prev) {
         if (prev.text !== body) throw err(409, "idempotency_conflict");
         return wait({ message: { id: prev.messageId, status: "sent" } });
       }
+      if (blocked) throw err(409, blocked);
       const t = now();
       const hit = (arr: number[], limit: number) => {
         const fresh = arr.filter((x) => t - x < MIN);

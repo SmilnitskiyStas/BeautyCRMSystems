@@ -263,6 +263,14 @@ interface ChannelDto {
   isActive: boolean;
   maskedToken: string;
   settingsJson: string | null;
+  // §36.3, адитивно
+  externalAccountId?: string | null;
+  externalAccountLabel?: string | null;
+  externalAccountVerifiedAt?: string | null;
+  lastInboundAt?: string | null;
+  lastError?: string | null;
+  lastErrorAt?: string | null;
+  capabilities?: ChannelConfig["capabilities"] | null;
 }
 interface AiActionDto {
   id: string;
@@ -628,6 +636,13 @@ function toChannel(id: ChannelId, row?: ChannelDto): ChannelConfig {
     buttons: assistant?.buttons !== false,
     // Відсутнє `bookingFlow` = true (§28.2).
     bookingFlow: assistant?.bookingFlow !== false,
+    externalAccountId: row?.externalAccountId ?? undefined,
+    externalAccountLabel: row?.externalAccountLabel ?? undefined,
+    externalAccountVerifiedAt: row?.externalAccountVerifiedAt ?? undefined,
+    lastInboundAt: row?.lastInboundAt ?? undefined,
+    lastError: row?.lastError ?? undefined,
+    lastErrorAt: row?.lastErrorAt ?? undefined,
+    capabilities: row?.capabilities ?? undefined,
   };
 }
 
@@ -678,7 +693,6 @@ async function saveChannel(
     locationId: row?.locationId ?? null,
     isActive: change.isActive ?? row?.isActive ?? false,
     token: change.token ?? null,
-    webhookSecret: null,
     settingsJson: JSON.stringify(settings),
   });
   return toChannel(id, saved);
@@ -1410,7 +1424,12 @@ export const httpBeautyApi: BeautyAdminApi = {
     await send("POST", `/channels/${encodeURIComponent(row.id)}/telegram/sync-commands`);
   },
   connectChannel: ({ id, secret }) => saveChannel(id, { isActive: true, token: secret }),
-  disconnectChannel: (id) => saveChannel(id, { isActive: false }),
+  disconnectChannel: async (id) => {
+    const row = (await loadChannels()).rows.find((r) => r.type === TYPE_BY_ID[id]);
+    if (!row) throw new BeautyApiError(404, "channel_not_found", "channel not found");
+    await send("POST", `/channels/${encodeURIComponent(row.id)}/disconnect`);
+    return (await loadChannels()).list.find((c) => c.id === id)!;
+  },
 
   getAiRequests: async () => {
     const rows = await get<AiActionDto[]>("/ai/actions?take=50");

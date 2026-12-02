@@ -1,0 +1,18 @@
+{
+  "channel": {
+    "type": "instagram",
+    "isActive": true,
+    "token": null
+  },
+  "message": {
+    "to": "17000000000000001",
+    "text": "Привіт",
+    "lastInboundMinutesAgo": 60
+  },
+  "request": null,
+  "response": null,
+  "expect": {
+    "outcome": "permanent",
+    "code": "token_missing"
+  }
+}

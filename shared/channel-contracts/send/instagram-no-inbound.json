@@ -1,0 +1,18 @@
+{
+  "channel": {
+    "type": "instagram",
+    "isActive": true,
+    "token": "IGAA-TEST-TOKEN"
+  },
+  "message": {
+    "to": "17000000000000001",
+    "text": "Привіт",
+    "lastInboundMinutesAgo": null
+  },
+  "request": null,
+  "response": null,
+  "expect": {
+    "outcome": "permanent",
+    "code": "reply_window_closed"
+  }
+}

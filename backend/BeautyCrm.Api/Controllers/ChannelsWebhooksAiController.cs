@@ -9,6 +9,7 @@ using BeautyCrm.Infrastructure.AI.Beauty.Adapters;
 using BeautyCrm.Infrastructure.Integrations.Channels;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 
 namespace BeautyCrm.Api.Controllers;
 
@@ -37,6 +38,14 @@ public sealed class ChannelsController(
         return this.ToResult(result);
     }
 
+    /// <summary>Відключає канал: вимикає, видаляє токен і прив'язку акаунта; розмови лишаються (§36.3).</summary>
+    [HttpPost("{id:guid}/disconnect")]
+    public async Task<IActionResult> Disconnect(Guid id, CancellationToken ct)
+    {
+        var result = await channels.DisconnectAsync(id, ct);
+        return result.IsOk ? NoContent() : this.ToError(result.Error!);
+    }
+
     /// <summary>Оновлює меню команд бота (setMyCommands: default і uk). 204; помилки Telegram без тексту.</summary>
     [HttpPost("{id:guid}/telegram/sync-commands")]
     public async Task<IActionResult> SyncCommands(Guid id, CancellationToken ct) =>
@@ -57,10 +66,17 @@ public sealed class ChannelsController(
 /// </summary>
 [ApiController]
 [AllowAnonymous]
+[EnableRateLimiting(WebhookRateLimit.Policy)]
 [Route("api/beauty/webhooks/{channel}/{channelId:guid}")]
-public sealed class WebhooksController(WebhookIngestService ingest) : ControllerBase
+public sealed class WebhooksController(WebhookIngestService ingest, MetaPlatformOptions meta) : ControllerBase
 {
     private const int MaxBodyBytes = 1_048_576;
+
+    /// <summary>§36.4: Meta має один callback на застосунок; URL на канал для Meta - лише за перехідним прапорцем.</summary>
+    private bool LegacyMetaBlocked(string channel) => !meta.AllowLegacyPerChannelWebhook
+        && channel.ToLowerInvariant() is "instagram" or "facebook" or "messenger" or "whatsapp";
+
+    private NotFoundObjectResult UnknownChannel() => NotFound(new ApiError("channel_not_found", "Unknown channel."));
 
     [HttpPost]
     [RequestSizeLimit(MaxBodyBytes)]
@@ -70,6 +86,7 @@ public sealed class WebhooksController(WebhookIngestService ingest) : Controller
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> Receive(string channel, Guid channelId, CancellationToken ct)
     {
+        if (LegacyMetaBlocked(channel)) return UnknownChannel();
         using var reader = new StreamReader(Request.Body);
         var body = await reader.ReadToEndAsync(ct);
         var r = await ingest.HandleAsync(channel, channelId, ToRequest(Request), body, ct);
@@ -78,7 +95,7 @@ public sealed class WebhooksController(WebhookIngestService ingest) : Controller
             WebhookOutcome.Accepted => Ok(new { accepted = r.NewMessages }),
             WebhookOutcome.InvalidSignature => Unauthorized(new ApiError("invalid_signature", "Signature verification failed.")),
             WebhookOutcome.BadPayload => BadRequest(new ApiError("bad_payload", "Payload could not be parsed.")),
-            _ => NotFound(new ApiError("channel_not_found", "Unknown channel.")),
+            _ => UnknownChannel(),
         };
     }
 
@@ -86,6 +103,7 @@ public sealed class WebhooksController(WebhookIngestService ingest) : Controller
     [HttpGet]
     public async Task<IActionResult> Handshake(string channel, Guid channelId, CancellationToken ct)
     {
+        if (LegacyMetaBlocked(channel)) return UnknownChannel();
         var challenge = await ingest.VerifyChallengeAsync(channel, channelId, ToRequest(Request), ct);
         return challenge is null ? Forbid() : Content(challenge, "text/plain");
     }

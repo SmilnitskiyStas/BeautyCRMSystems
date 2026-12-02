@@ -13,9 +13,42 @@ internal static class HttpSend
     public static Task PostAsync(HttpClient http, HttpRequestMessage req, string what, CancellationToken ct, bool telegramCodes = false) =>
         PostForBodyAsync(http, req, what, ct, telegramCodes, readBody: false);
 
+    private static async Task<int?> TelegramRetryAfterAsync(HttpResponseMessage res, CancellationToken ct)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(await res.Content.ReadAsStringAsync(ct));
+            return doc.RootElement.ValueKind == JsonValueKind.Object && doc.RootElement.TryGetProperty("parameters", out var p)
+                && p.ValueKind == JsonValueKind.Object && p.TryGetProperty("retry_after", out var ra)
+                && ra.ValueKind == JsonValueKind.Number && ra.TryGetInt32(out var s) && s > 0 ? s : null;
+        }
+        catch (Exception ex) when (ex is JsonException or HttpRequestException or IOException) { return null; }
+    }
+
+    private static async Task<bool> IsMetaTransientAsync(HttpResponseMessage res, CancellationToken ct)
+    {
+        try { return HttpChannelAccountVerifier.IsMetaThrottle(await res.Content.ReadAsStringAsync(ct)); }
+        catch (Exception ex) when (ex is HttpRequestException or IOException) { return false; }
+    }
+
+    /// <summary>Meta Graph: 401 або error.code 190 (OAuthException) = токен недійсний. Тіло далі не передається.</summary>
+    private static async Task<bool> IsMetaTokenErrorAsync(HttpResponseMessage res, CancellationToken ct)
+    {
+        if (res.StatusCode == HttpStatusCode.Unauthorized) return true;
+        try
+        {
+            using var doc = JsonDocument.Parse(await res.Content.ReadAsStringAsync(ct));
+            return doc.RootElement.ValueKind == JsonValueKind.Object && doc.RootElement.TryGetProperty("error", out var e)
+                && e.ValueKind == JsonValueKind.Object && e.TryGetProperty("code", out var c)
+                && c.ValueKind == JsonValueKind.Number && c.TryGetInt32(out var n) && n == 190;
+        }
+        catch (Exception ex) when (ex is JsonException or HttpRequestException or IOException) { return false; }
+    }
+
     /// <summary>Як <see cref="PostAsync"/>, але повертає тіло успішної відповіді (TASK-750: Telegram result.message_id); null, якщо тіло не прочитано.</summary>
     public static async Task<string?> PostForBodyAsync(
-        HttpClient http, HttpRequestMessage req, string what, CancellationToken ct, bool telegramCodes = false, bool readBody = true)
+        HttpClient http, HttpRequestMessage req, string what, CancellationToken ct, bool telegramCodes = false, bool readBody = true,
+        bool metaCodes = false)
     {
         HttpResponseMessage res;
         try { res = await http.SendAsync(req, ct); }
@@ -32,8 +65,17 @@ internal static class HttpSend
             var code = (int)res.StatusCode;
             var msg = $"{what} failed with HTTP {code}"; // never include URL/token
             if (res.StatusCode == HttpStatusCode.TooManyRequests || code >= 500)
+                throw new TransientChannelException(msg)
+                {
+                    RetryAfterSec = telegramCodes && res.StatusCode == HttpStatusCode.TooManyRequests ? await TelegramRetryAfterAsync(res, ct) : null,
+                };
+            // Meta віддає ліміти й тимчасові збої і з HTTP 400: повтор, а не постійна помилка.
+            if (metaCodes && res.StatusCode == HttpStatusCode.BadRequest && !await IsMetaTokenErrorAsync(res, ct)
+                && await IsMetaTransientAsync(res, ct))
                 throw new TransientChannelException(msg);
-            throw new PermanentChannelException(msg, telegramCodes ? await ClassifyTelegramAsync(res, ct) : null);
+            var classified = telegramCodes ? await ClassifyTelegramAsync(res, ct)
+                : metaCodes && await IsMetaTokenErrorAsync(res, ct) ? ChannelSendCodes.TokenInvalid : null;
+            throw new PermanentChannelException(msg, classified);
         }
     }
 
@@ -41,6 +83,7 @@ internal static class HttpSend
     private static async Task<string?> ClassifyTelegramAsync(HttpResponseMessage res, CancellationToken ct)
     {
         if (res.StatusCode == HttpStatusCode.Forbidden) return ChannelSendCodes.BotBlocked;
+        if (res.StatusCode == HttpStatusCode.Unauthorized) return ChannelSendCodes.TokenInvalid;
         if (res.StatusCode != HttpStatusCode.BadRequest) return null;
         try
         {

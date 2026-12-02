@@ -71,7 +71,7 @@ public sealed class TelegramCommandsApiTests(AuthApiFixture fx) : IClassFixture<
         var e = NewEnv(); var (_, owner, _, _) = await TenantAsync();
         var id = Guid.NewGuid();
 
-        var created = await Put(e, owner, id, new { type = "telegram", name = "bot", isActive = true, token = BotToken, webhookSecret = "s" });
+        var created = await Put(e, owner, id, new { type = "telegram", name = "bot", isActive = true, token = BotToken });
         Assert.Equal(HttpStatusCode.OK, created.StatusCode);
         Assert.Equal(2, e.Bot.Of("setMyCommands").Count);                       // створення з токеном
         Assert.DoesNotContain(BotToken, await created.Content.ReadAsStringAsync()); // секрети не повертаються

@@ -383,17 +383,25 @@ public static class ChannelSendCodes
     public const string ChatNotFound = "chat_not_found";
     public const string ChannelInactive = "channel_inactive";
     public const string TokenMissing = "token_missing";
+    /// <summary>§36.7/§36.8: вікно відповіді каналу закрите.</summary>
+    public const string ReplyWindowClosed = "reply_window_closed";
     /// <summary>Невідомий/некласифікований збій: API віддає цей код замість сирого last_error.</summary>
     public const string SendFailed = "send_failed";
+    /// <summary>§36.8: провайдер відхилив токен (Telegram 401, Meta 401 / error.code 190).</summary>
+    public const string TokenInvalid = "token_invalid";
     /// <summary>Лише для editMessageReplyMarkup (TASK-750): не помилка надсилання, у beauty_messages.last_error не потрапляє.</summary>
     public const string MessageNotModified = "message_not_modified";
     public const string MessageNotFound = "message_not_found";
 
-    public static bool IsKnown(string? code) => code is BotBlocked or ChatNotFound or ChannelInactive or TokenMissing;
+    public static bool IsKnown(string? code) => code is BotBlocked or ChatNotFound or ChannelInactive or TokenMissing or ReplyWindowClosed or TokenInvalid;
 }
 
 /// <summary>Failure that may succeed on retry (5xx, 429, network).</summary>
-public class TransientChannelException(string message, Exception? inner = null) : Exception(message, inner);
+public class TransientChannelException(string message, Exception? inner = null) : Exception(message, inner)
+{
+    /// <summary>Пауза, яку просить провайдер (Telegram parameters.retry_after), секунди.</summary>
+    public int? RetryAfterSec { get; init; }
+}
 
 internal static class Crypto
 {

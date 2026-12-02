@@ -478,11 +478,15 @@ export function useUpdateChannel() {
   });
 }
 
-export function useConnectChannel() {
+/** `onDone` тут, а не в `mutate()`: спрацьовує й тоді, коли форма вже розмонтована. */
+export function useConnectChannel(onDone?: () => void) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (input: { id: ChannelId; secret: string }) => beautyApi.connectChannel(input),
-    onSuccess: (next) => qc.setQueryData<ChannelConfig[]>(beautyKeys.channels, (l) => replaceChannel(l, next)),
+    onSuccess: (next) => {
+      qc.setQueryData<ChannelConfig[]>(beautyKeys.channels, (l) => replaceChannel(l, next));
+      onDone?.();
+    },
   });
 }
 
@@ -491,11 +495,15 @@ export function useSyncTelegramCommands() {
   return useMutation({ mutationFn: (id: ChannelId) => beautyApi.syncTelegramCommands(id) });
 }
 
-export function useDisconnectChannel() {
+/** `onDone` тут, а не в `mutate()`: спрацьовує й тоді, коли форма вже розмонтована. */
+export function useDisconnectChannel(onDone?: () => void) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (id: ChannelId) => beautyApi.disconnectChannel(id),
-    onSuccess: (next) => qc.setQueryData<ChannelConfig[]>(beautyKeys.channels, (l) => replaceChannel(l, next)),
+    onSuccess: (next) => {
+      qc.setQueryData<ChannelConfig[]>(beautyKeys.channels, (l) => replaceChannel(l, next));
+      onDone?.();
+    },
   });
 }
 

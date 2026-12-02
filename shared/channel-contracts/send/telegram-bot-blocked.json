@@ -1,0 +1,32 @@
+{
+  "channel": {
+    "type": "telegram",
+    "isActive": true,
+    "token": "123456:TEST-TOKEN"
+  },
+  "message": {
+    "to": "555",
+    "text": "Привіт",
+    "lastInboundMinutesAgo": null
+  },
+  "request": {
+    "method": "POST",
+    "url": "https://api.telegram.org/bot123456:TEST-TOKEN/sendMessage",
+    "headers": {},
+    "json": {
+      "chat_id": "555",
+      "text": "Привіт"
+    }
+  },
+  "response": {
+    "status": 403,
+    "json": {
+      "ok": false,
+      "description": "Forbidden: bot was blocked by the user"
+    }
+  },
+  "expect": {
+    "outcome": "permanent",
+    "code": "bot_blocked"
+  }
+}

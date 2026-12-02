@@ -195,6 +195,7 @@ export class PgBeautyData implements BeautyDataPort {
     const ext = externalMessageId ? externalMessageId.slice(0, 256) : null;
     const dbStatus = status === "sent" ? "sent" : status === "failed" ? "failed" : "pending";
     const now = this.now();
+    if (status === "sent") await this.writeChannelError(id, null);
     await this.db.tx(async (c) => {
       const { rows } = await c.query<{ idempotency_key: string | null }>(
         `UPDATE beauty_messages SET status = $2::varchar, updated_at = $3,
@@ -228,8 +229,25 @@ export class PgBeautyData implements BeautyDataPort {
     return rows[0]?.n ?? 0;
   }
 
+  /**
+   * §36.3: beauty_channels.last_error (воркер має колонковий GRANT UPDATE лише на last_error, last_error_at).
+   * Окрема транзакція, best-effort: без GRANT (старе розгортання) статус повідомлення все одно записується.
+   * null = після успішної відправки очистити лише коди token_* (збій підписки на події лишається).
+   */
+  private async writeChannelError(messageId: string, code: "token_invalid" | "token_missing" | null): Promise<void> {
+    const sql = `UPDATE beauty_channels ch SET last_error = $2::varchar, last_error_at = $3::timestamptz
+       FROM beauty_messages m JOIN beauty_conversations conv ON conv.id = m.conversation_id
+       WHERE m.id = $1 AND ch.id = conv.channel_id` + (code === null ? " AND ch.last_error IN ('token_invalid', 'token_missing')" : "");
+    try {
+      await this.db.tx((c) => c.query(sql, [messageId, code, code === null ? null : this.now()]));
+    } catch (err) {
+      console.warn(`channel_last_error_update_failed code=${(err as { code?: unknown } | null)?.code ?? "unknown"}`);
+    }
+  }
+
   async recordSendFailure(id: string, attempt: number, error: string, final: boolean): Promise<void> {
     const now = this.now();
+    if (final && (error === "token_invalid" || error === "token_missing")) await this.writeChannelError(id, error);
     const err = error.length > 1000 ? error.slice(0, 1000) : error;
     await this.db.tx(async (c) => {
       const { rows } = await c.query<{ idempotency_key: string | null }>(

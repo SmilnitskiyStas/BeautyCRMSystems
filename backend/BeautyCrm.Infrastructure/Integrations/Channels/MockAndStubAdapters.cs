@@ -49,7 +49,11 @@ public sealed class MockTelegramAdapter(IChannelCredentialsProvider? c = null) :
 {
     public Task<string?> GetBotUsernameAsync(CancellationToken ct) => Task.FromResult<string?>("mock_bot");
 }
-public sealed class MockInstagramAdapter(IChannelCredentialsProvider? c = null) : MockChannelAdapter(ChannelIds.Instagram, c);
+public sealed class MockInstagramAdapter(IChannelCredentialsProvider? c = null) : MockChannelAdapter(ChannelIds.Instagram, c), IMetaEntryParser
+{
+    public IReadOnlyList<InboundMessage> ParseEntries(string type, string routingKey, IReadOnlyList<System.Text.Json.JsonElement> entries) =>
+        type == ChannelIds.Instagram ? InstagramMetaParser.Parse(entries, routingKey) : [];
+}
 
 /// <summary>Placeholder for channels not implemented in release 1 (Viber, WhatsApp, Messenger, widget).</summary>
 public class NotImplementedChannelAdapter(string channel) : IChannelAdapter

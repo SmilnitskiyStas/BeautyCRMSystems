@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using BeautyCrm.Application.Features.BeautyChannels;
 using Microsoft.Extensions.Configuration;
 
 namespace BeautyCrm.Infrastructure.Integrations.Channels.Inbox;
@@ -14,26 +15,31 @@ public sealed record InboxClientDto(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? PhoneMasked = null,
     bool PhonePending = false);
 
-/// <param name="Title">Ім'я клієнта, інакше «Клієнт {канал}». <c>external_chat_id</c> не віддається ніколи.</param>
+/// <param name="ReplyWindowEndsAt">§36.7: лише для каналу з вікном відповіді й хоча б одним вхідним.</param>
+/// <param name="Title">Ім'я клієнта, інакше ім'я з месенджера, інакше «Клієнт {канал}». <c>external_chat_id</c> не віддається ніколи.</param>
 /// <param name="AiPausedUntil">Null при <c>aiState=handoff</c> = пауза безстроково (до «Повернути ШІ»).</param>
 public record InboxConversationDto(
     Guid Id, InboxChannelDto Channel, InboxLocationDto? Location, InboxClientDto? Client, string Title, string AiState,
     string? HandoffReason, DateTimeOffset? AiPausedUntil, DateTimeOffset? AwaitingStaffSince, DateTimeOffset? LastMessageAt,
-    string LastMessagePreview, string? LastMessageSenderType, int UnreadCount);
+    string LastMessagePreview, string? LastMessageSenderType, int UnreadCount,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateTimeOffset? LastInboundAt = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateTimeOffset? ReplyWindowEndsAt = null);
 
 public sealed record InboxConversationDetailDto(
     Guid Id, InboxChannelDto Channel, InboxLocationDto? Location, InboxClientDto? Client, string Title, string AiState,
     string? HandoffReason, DateTimeOffset? AiPausedUntil, DateTimeOffset? AwaitingStaffSince, DateTimeOffset? LastMessageAt,
-    string LastMessagePreview, string? LastMessageSenderType, int UnreadCount, bool CanReply, string? ReplyBlockedReason)
+    string LastMessagePreview, string? LastMessageSenderType, int UnreadCount, bool CanReply, string? ReplyBlockedReason,
+    DateTimeOffset? LastInboundAt = null, DateTimeOffset? ReplyWindowEndsAt = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ChannelTextLimit? TextLimit = null)
     : InboxConversationDto(Id, Channel, Location, Client, Title, AiState, HandoffReason, AiPausedUntil, AwaitingStaffSince,
-        LastMessageAt, LastMessagePreview, LastMessageSenderType, UnreadCount);
+        LastMessageAt, LastMessagePreview, LastMessageSenderType, UnreadCount, LastInboundAt, ReplyWindowEndsAt);
 
 public sealed record InboxListMeta(int NeedsReplyCount);
 public sealed record InboxListDto(IReadOnlyList<InboxConversationDto> Items, string? NextCursor, InboxListMeta Meta);
 
 public sealed record InboxUserDto(Guid Id, string Name);
 
-/// <param name="FailureCode">Лише для <c>failed</c>: bot_blocked | chat_not_found | channel_inactive | token_missing | send_failed.</param>
+/// <param name="FailureCode">Лише для <c>failed</c>: bot_blocked | chat_not_found | channel_inactive | token_missing | reply_window_closed | send_failed.</param>
 public sealed record InboxMessageDto(
     Guid Id, string Direction, string SenderType, InboxUserDto? SenderUser, string Kind, string Body, string Status,
     string? FailureCode, DateTimeOffset SentAt, DateTimeOffset CreatedAt,
@@ -66,8 +72,9 @@ public static class InboxErrors
     public const string ChannelUnsupported = "channel_unsupported";
     public const string IdempotencyConflict = "idempotency_conflict";
     public const string InvalidText = "invalid_text";
-    /// <summary>L8: текст у межах 3500 кодових точок, але понад 4096 одиниць UTF-16 (ліміт Telegram sendMessage).</summary>
+    /// <summary>L8, §36.7: текст у межах 3500 кодових точок, але понад <c>textLimit</c> каналу.</summary>
     public const string InvalidLength = "invalid_length";
+    public const string ReplyWindowClosed = ChannelSendCodes.ReplyWindowClosed;
     public const string InvalidFilter = "invalid_filter";
     public const string InvalidCursor = "invalid_cursor";
     public const string RateLimited = "rate_limited";
@@ -77,8 +84,6 @@ public static class InboxErrors
 public sealed class InboxOptions
 {
     public const int MaxTextLength = 3500;
-    /// <summary>Ліміт Telegram sendMessage в одиницях UTF-16 (емодзі = 2 одиниці), L8.</summary>
-    public const int MaxUtf16Length = 4096;
     public int ReplyPerUserPerMinute { get; init; } = 20;
     public int ReplyPerConversationPerMinute { get; init; } = 10;
     public int ReplyPerTenantPerHour { get; init; } = 300;

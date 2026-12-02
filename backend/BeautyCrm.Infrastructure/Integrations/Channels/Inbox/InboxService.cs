@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using BeautyCrm.Application.Features.BeautyAuth;
+using BeautyCrm.Application.Features.BeautyChannels;
 using BeautyCrm.Application.Features.BeautyChatBooking;
 using BeautyCrm.Application.Features.BeautyCommon;
 using BeautyCrm.Application.Features.BeautyCoupons;
@@ -21,7 +22,7 @@ using AiStatus = BeautyCrm.Infrastructure.AI.Beauty.AiActionStatus;
 namespace BeautyCrm.Infrastructure.Integrations.Channels.Inbox;
 
 /// <summary>
-/// Inbox розмов для менеджера (TASK-739, §22.6.5, ADR-012 §2.6): список, деталі, відповідь у Telegram через outbox, «Повернути ШІ»,
+/// Inbox розмов для менеджера (TASK-739, §22.6.5, ADR-012 §2.6): список, деталі, відповідь у канал з inboxReply (§36.7) через outbox, «Повернути ШІ»,
 /// прочитане. Tenant лише з автентифікованого <see cref="Actor"/> і scope (RLS FORCE); чужий id -> 404. Лише owner/admin.
 /// Конвеєр ШІ (held, таймер, шаблони) сюди не входить: сервіс лише читає стан і виконує дії менеджера.
 /// Логи: id, коди й лічильники; текст повідомлень, імена, телефони, external_chat_id не логуються.
@@ -33,6 +34,8 @@ public sealed partial class InboxService(
     private const string Held = "held";
     private const string Processed = "processed";
     private const int PreviewLength = 120;
+    /// <summary>§36.7: inbox закриває вікно відповіді трохи раніше за відправника, щоб прийняте повідомлення встигло піти.</summary>
+    private static readonly TimeSpan ReplyWindowMargin = TimeSpan.FromSeconds(60);
 
     [GeneratedRegex(@"\s+")]
     private static partial Regex Whitespace();
@@ -64,6 +67,15 @@ public sealed partial class InboxService(
         ChannelType.Viber => "Клієнт Viber",
         _ => "Клієнт віджета",
     };
+
+    private static ChannelCapabilities Caps(ChannelType type) => ChannelCapabilities.For(EnumText<ChannelType>.ToDb(type));
+
+    private static DateTimeOffset? WindowEndsAt(ChannelCapabilities caps, DateTimeOffset? lastInboundAt) =>
+        caps.ReplyWindowHours is { } hours ? lastInboundAt?.AddHours(hours) : null;
+
+    /// <summary>Лише для каналу з вікном; без жодного вхідного вікно вважається закритим.</summary>
+    private static bool WindowClosed(ChannelCapabilities caps, DateTimeOffset? lastInboundAt, DateTimeOffset now) =>
+        caps.ReplyWindowHours is not null && (WindowEndsAt(caps, lastInboundAt) is not { } ends || now >= ends - ReplyWindowMargin);
 
     private const string LocationKind = "location", LocationBody = "[локація]";
 
@@ -131,6 +143,8 @@ public sealed partial class InboxService(
         public string? LastBody { get; init; }
         public MessageSenderType? LastSender { get; init; }
         public int Unread { get; init; }
+        public DateTimeOffset? LastInboundAt { get; init; }
+        public string? ContactName { get; init; }
     }
 
     private IQueryable<Row> Project(IQueryable<Conversation> q) => q.Select(c => new Row
@@ -159,22 +173,31 @@ public sealed partial class InboxService(
             .OrderByDescending(m => m.SentAt).ThenByDescending(m => m.CreatedAt).Select(m => (MessageSenderType?)m.SenderType).FirstOrDefault(),
         Unread = db.Messages.Count(m => m.ConversationId == c.Id && m.Direction == MessageDirection.Inbound
             && (c.StaffLastReadAt == null || m.CreatedAt > c.StaffLastReadAt)),
+        LastInboundAt = db.Messages.Where(m => m.ConversationId == c.Id && m.Direction == MessageDirection.Inbound)
+            .Max(m => (DateTimeOffset?)m.SentAt),
+        // ім'я з месенджера не показується замість імені видаленого клієнта
+        ContactName = c.Client != null && c.Client.DeletedAt != null ? null : c.ContactDisplayName,
     });
 
     private static InboxConversationDto ToDto(Row r) => new(
         r.Id, new InboxChannelDto(r.ChannelId, EnumText<ChannelType>.ToDb(r.ChannelType), r.ChannelName),
         r.LocationId is { } lid ? new InboxLocationDto(lid, r.LocationName ?? "") : null,
         r.ClientId is { } cid ? new InboxClientDto(cid, r.ClientName ?? "", PhoneNormalizer.Mask(r.ClientPhone), r.ClientPhonePending) : null,
-        TitleFor(r.ClientName, r.ChannelType), r.AiState, r.HandoffReason, r.AiPausedUntil, r.AwaitingStaffSince, r.LastMessageAt,
-        Preview(r.LastBody), r.LastSender is { } s ? EnumText<MessageSenderType>.ToDb(s) : null, r.Unread);
+        TitleFor(!string.IsNullOrWhiteSpace(r.ClientName) ? r.ClientName : r.ContactName, r.ChannelType), r.AiState, r.HandoffReason, r.AiPausedUntil, r.AwaitingStaffSince, r.LastMessageAt,
+        Preview(r.LastBody), r.LastSender is { } s ? EnumText<MessageSenderType>.ToDb(s) : null, r.Unread,
+        r.LastInboundAt, WindowEndsAt(Caps(r.ChannelType), r.LastInboundAt));
 
-    private static InboxConversationDetailDto ToDetailDto(Row r)
+    private static InboxConversationDetailDto ToDetailDto(Row r, DateTimeOffset now)
     {
         var d = ToDto(r);
+        var caps = Caps(r.ChannelType);
         // unsupported важливіше за inactive: тип каналу не зміниться, вмикання каналу не допоможе
-        var blocked = r.ChannelType != ChannelType.Telegram ? InboxErrors.ChannelUnsupported : !r.ChannelActive ? InboxErrors.ChannelInactive : null;
+        var blocked = !caps.InboxReply ? InboxErrors.ChannelUnsupported
+            : !r.ChannelActive ? InboxErrors.ChannelInactive
+            : WindowClosed(caps, r.LastInboundAt, now) ? InboxErrors.ReplyWindowClosed : null;
         return new InboxConversationDetailDto(d.Id, d.Channel, d.Location, d.Client, d.Title, d.AiState, d.HandoffReason, d.AiPausedUntil,
-            d.AwaitingStaffSince, d.LastMessageAt, d.LastMessagePreview, d.LastMessageSenderType, d.UnreadCount, blocked is null, blocked);
+            d.AwaitingStaffSince, d.LastMessageAt, d.LastMessagePreview, d.LastMessageSenderType, d.UnreadCount, blocked is null, blocked,
+            d.LastInboundAt, d.ReplyWindowEndsAt, caps.InboxReply ? caps.TextLimit : null);
     }
 
     // ------------------------------------------------------------------ список
@@ -322,7 +345,7 @@ public sealed partial class InboxService(
             upcoming = appts.Select(a => new InboxAppointmentDto(a.Id, a.StartsAt, a.Service, a.Location,
                 new InboxReminderPlanDto(a.ReminderMethod, a.ReminderOffsets), a.ClientConfirmedAt)).ToList();
         }
-        return new InboxDetailDto(ToDetailDto(row), messages, hasMore, proposal, upcoming);
+        return new InboxDetailDto(ToDetailDto(row, now), messages, hasMore, proposal, upcoming);
     }
 
     // ------------------------------------------------------------------ відповідь менеджера
@@ -346,20 +369,19 @@ public sealed partial class InboxService(
             return Error.Validation(InboxErrors.InvalidText, $"text must be 1..{InboxOptions.MaxTextLength} characters of plain text without control characters.");
         }
 
-        // L8: 3500 кодових точок можуть дати до 7000 одиниць UTF-16, а Telegram приймає ≤ 4096 - відхиляємо, не обрізаємо мовчки.
-        if (body.Length > InboxOptions.MaxUtf16Length)
-        {
-            Audit(InboxErrors.InvalidLength);
-            return Error.Validation(InboxErrors.InvalidLength, $"text must be at most {InboxOptions.MaxUtf16Length} UTF-16 code units (emoji count as 2).");
-        }
-
         var conv = await db.Conversations.AsNoTracking().Where(c => c.Id == id)
-            .Select(c => new { c.Id, Type = c.Channel!.Type, Active = c.Channel.IsActive, c.AiState }).FirstOrDefaultAsync(ct);
+            .Select(c => new
+            {
+                Type = c.Channel!.Type, Active = c.Channel.IsActive,
+                LastInboundAt = db.Messages.Where(m => m.ConversationId == c.Id && m.Direction == MessageDirection.Inbound)
+                    .Max(m => (DateTimeOffset?)m.SentAt),
+            }).FirstOrDefaultAsync(ct);
         if (conv is null) { Audit(InboxErrors.ConversationNotFound); return NotFound(); }
-        if (conv.Type != ChannelType.Telegram)
+        var caps = Caps(conv.Type);
+        if (!caps.InboxReply)
         {
             Audit(InboxErrors.ChannelUnsupported);
-            return Error.Conflict(InboxErrors.ChannelUnsupported, "Replies are supported for Telegram only.");
+            return Error.Conflict(InboxErrors.ChannelUnsupported, "Replies are not supported for this channel.");
         }
         if (!conv.Active)
         {
@@ -367,11 +389,30 @@ public sealed partial class InboxService(
             return Error.Conflict(InboxErrors.ChannelInactive, "The channel is not active.");
         }
 
+        // L8, §36.7: ліміт каналу (3500 кодових точок можуть його перевищити) - відхиляємо, не обрізаємо мовчки.
+        if (caps.TextLimit is { } limit)
+        {
+            var bytes = limit.Unit == ChannelTextLimit.Utf8Bytes;
+            if ((bytes ? Encoding.UTF8.GetByteCount(body) : body.Length) > limit.Max)
+            {
+                Audit(InboxErrors.InvalidLength);
+                return Error.Validation(InboxErrors.InvalidLength,
+                    $"text must be at most {limit.Max} {(bytes ? "UTF-8 bytes" : "UTF-16 code units (emoji count as 2)")}.");
+            }
+        }
+
         var key = ReplyKey(id, idempotencyKey);
         if (await FindReplayAsync(key, body, actor, ct) is { } replay)
         {
             Audit(replay.IsOk ? "idempotent_replay" : replay.Error!.Code, replay.Value?.Message.Id);
             return replay;
+        }
+
+        // після replay: повтор прийнятого запиту дає 202 і тоді, коли вікно вже закрилось
+        if (WindowClosed(caps, conv.LastInboundAt, clock.GetUtcNow()))
+        {
+            Audit(InboxErrors.ReplyWindowClosed);
+            return Error.Conflict(InboxErrors.ReplyWindowClosed, "The reply window of this channel is closed.");
         }
 
         if (!throttle.TryAcquireReply(actor.TenantId, actor.UserId, id, out var wait))

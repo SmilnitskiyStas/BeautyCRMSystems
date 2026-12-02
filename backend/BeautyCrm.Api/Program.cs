@@ -58,6 +58,7 @@ builder.Services
     .AddBeautyPayments(builder.Configuration) // ADR-028: Payments:Provider=mock|monobank (тестовий режим); підміняє mock IPaymentService
     .AddBeautyAuthData()
     .AddBeautyAuthApi(builder.Configuration, builder.Environment) // JWT, ролі, rate limit; без Auth:JwtSigningKey додаток не стартує
+    .AddBeautyWebhookRateLimit(builder.Configuration) // /api/beauty/webhooks/* за IP (§36.4)
     .AddBeautyAiApi(builder.Configuration) // налаштування ШІ (TASK-716): ліміт ключів, мапінг винятків ШІ, swagger-фільтр секрету
     .AddBeautyPublicBookingApi(builder.Configuration, builder.Environment) // публічний запис /api/public/{slug} (TASK-688)
     .AddBeautyProductOrdersApi(builder.Configuration, builder.Environment) // замовлення товарів клієнтами (ADR-026, §33)

@@ -284,6 +284,60 @@ Area: docs, database
 
 Description: `.claude/docs/database.md` описує таблиці до ADR-022 і лише розділи «Склад, етап 2a/2b» і «роздрібна ціна / категорії». Таблиць `beauty_products`, `beauty_product_orders`, `beauty_product_order_lines` (ADR-025/026) у розділах таблиць немає. Таблиця `beauty_product_images` (ADR-027) описана в розділі 8. Повний опис складу й замовлень — окремою задачею documentation-writer зі звіряння з міграціями.
 
+### KI-032: Instagram — повідомлення без тексту (фото, голосові) не потрапляють у inbox
+Severity: medium
+Status: open
+Discovered in: ADR-029 етапи 1–2 (реалізація, security/correctness-рев'ю 2026-12-02)
+Area: backend, channels
+
+Description: вхідні Instagram-події без текстового поля (фото, голосові, стікери) не створюють повідомлення в inbox. Клієнт бачить у месенджері відповідь, а в CRM запису немає.
+Resolution: відкрито. Розширити адаптер обробкою вкладень (окремий ADR або уточнення ADR-029 §2.7) або явно позначати такі події в inbox як «вкладення не підтримуються».
+
+### KI-033: Зміна акаунта на каналі з історією неможлива з UI
+Severity: medium
+Status: accepted-risk
+Discovered in: ADR-029 етапи 1–2 (глухий кут зміни акаунта)
+Area: backend, frontend
+
+Description: `409 external_account_change_forbidden` блокує зміну зовнішнього акаунта на каналі, що має розмови. Щоб перейти на інший акаунт, салон має створити новий канал, а старий закрити; з UI шляху «змінити акаунт» немає. Це навмисно, щоб історія не змішувалась, але для салону це глухий кут.
+Resolution: відкрито. Варіанти (окрема задача, потребує рішення людини): міграція історії в новий канал або кнопка «створити новий канал на місці старого» з архівацією. До того — підтримка вручну через оператора платформи.
+
+### KI-034: L1 security-рев'ю ADR-029 — прив'язка не покриває канали, створені до міграції
+Severity: medium
+Status: open
+Discovered in: security-review ADR-029 етапи 1–2 (L1)
+Area: security, backend, database
+
+Description: глобальна унікальність `(type, external_account_id)` і прив'язка токеном діють лише на канали, збережені після релізу. Канали з `external_account_id = NULL`, створені до міграції, не проходять lookup і не захищені від «зайняття» чужого акаунта.
+Resolution: відкрито. Перепідключення наявних Instagram-каналів (runbook §2g) закриває більшість випадків; залишок — окрема перевірка й блокування старих рядків.
+
+### KI-035: L2 security-рев'ю ADR-029 — призупинений tenant приймає Meta webhook
+Severity: medium
+Status: open
+Discovered in: security-review ADR-029 етапи 1–2 (L2)
+Area: security, backend
+
+Description: маршрутизація Meta-події знаходить канал і tenant за підписаним ключем, але не перевіряє, що tenant не призупинений. Подія зберігається, поки канал активний.
+Resolution: відкрито. Додати перевірку статусу tenant у шляху `channel_external_lookup` або в `InboundIngestCore`, з тестом на призупинений tenant.
+
+### KI-036: L3 security-рев'ю ADR-029 — per-IP ліміт фактично спільний на провайдера
+Severity: low
+Status: accepted-risk
+Discovered in: security-review ADR-029 етапи 1–2 (L3)
+Area: security, infra
+
+Description: `Webhooks:RateLimit:PermitPerMinutePerIp` рахується за IP відправника. Усі події Meta надходять з невеликого набору IP провайдера, тому ліміт фактично спільний для всіх салонів. Надмірна активність одного салону може впливати на інші.
+Accept-risk: прийнято до появи фактичного обсягу трафіку. Перевіряти метрику відхилень `429` на `/webhooks/*`.
+
+### KI-037: L4 security-рев'ю ADR-029 — порівняння verify-token розкриває довжину
+Severity: low
+Status: open
+Discovered in: security-review ADR-029 етапи 1–2 (L4)
+Area: security, backend
+
+Description: порівняння `hub.verify_token` за сталий час (ADR-029 §2.4) не вирівнює довжину: різниця довжин повертається раніше. Атакуючий може визначити довжину `VerifyToken`. Ризик низький, бо токен не є секретом підпису, але порушує заявлену властивість.
+Resolution: відкрито. Порівнювати хеші (HMAC або SHA-256 обох рядків) за сталий час.
+
 ## Resolved Issues
 
 ### KI-011: Неявне перетворення null у Result<T> давало 201 з порожнім тілом

@@ -514,7 +514,7 @@ public sealed class ConversationPipelineTests : IClassFixture<PostgresRlsFixture
     }
 
     [SkippableFact]
-    public async Task disabled_assistant_does_nothing_and_messages_stay_received()
+    public async Task disabled_assistant_does_nothing_and_messages_are_held_for_staff()
     {
         var h = H(ChatHarness.Opts(enabled: false)); var s = await h.SeedAsync();
         var (conv, _) = await h.IngestAsync(s, "привіт");
@@ -526,17 +526,20 @@ public sealed class ConversationPipelineTests : IClassFixture<PostgresRlsFixture
 
         Assert.Empty(h.Ai.Calls);
         Assert.Empty(await h.OutboundAsync(s));
-        Assert.All(await h.MessagesAsync(s), m => Assert.Equal("received", m.Status));
+        Assert.All(await h.MessagesAsync(s), m => Assert.Equal("held", m.Status));
     }
 
     [SkippableFact]
-    public async Task channel_without_assistant_flag_skips_messages_without_reply()
+    public async Task channel_without_assistant_flag_holds_messages_for_staff_without_reply()
     {
         var h = H(); var s = await h.SeedAsync(channelSettings: null);
         await h.SayAsync(s, "привіт");
         Assert.Empty(h.Ai.Calls);
         Assert.Empty(await h.OutboundAsync(s));
-        Assert.Equal("skipped", (await h.MessagesAsync(s)).Single().Status);
+        Assert.Equal("held", (await h.MessagesAsync(s)).Single().Status);
+        var conv = await h.ConversationAsync(s);
+        Assert.Equal(("active", "Anna"), (conv.AiState, conv.ContactDisplayName));
+        Assert.NotNull(conv.AwaitingStaffSince);
     }
 
     // ------------------------------------------------------------------ 12. handoff і пауза

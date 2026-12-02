@@ -2,16 +2,20 @@ using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using BeautyCrm.Infrastructure.Data.Beauty;
+using BeautyCrm.Infrastructure.Data;
+using BeautyCrm.Infrastructure.Data.Beauty;
 using BeautyCrm.Tests.Auth;
 using BeautyCrm.Tests.Regression;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using static BeautyCrm.Tests.Auth.AuthApiFixture;
 
 namespace BeautyCrm.Tests.Security;
 
 /// <summary>
-/// TASK-689: M5 (Instagram appSecret != verifyToken), L3 (ключ дедуплікації включає channelId), L4 (PUT /channels/{id}: колізія id -> 409).
+/// TASK-689: M5 (Instagram appSecret != verifyToken, ADR-029: лише за legacy-прапорцем), L3 (ключ дедуплікації включає channelId), L4 (PUT /channels/{id}: колізія id -> 409).
 /// Повний HTTP-конвеєр із реальними адаптерами (mock-адаптерів у Production немає) на PostgreSQL з роллю без BYPASSRLS.
 /// </summary>
 public sealed class ChannelSecurityTests : IClassFixture<AuthApiFixture>, IDisposable
@@ -63,74 +67,70 @@ public sealed class ChannelSecurityTests : IClassFixture<AuthApiFixture>, IDispo
         return await ctx.Messages.CountAsync();
     }
 
-    // ---------- M5 ----------
+    // ---------- M5 / ADR-029 §2.5-2.6 ----------
 
-    [SkippableFact]
-    public async Task instagram_uses_separate_appSecret_for_signature_and_verifyToken_for_handshake()
+    /// <summary>Секрети каналу, збережені до ADR-029 (PUT їх для Meta-каналів більше не приймає).</summary>
+    private Task<string> SecretAsync(Guid tenantId, Guid channelId) =>
+        Channels.StoredChannelSecrets.WebhookSecretAsync(_factory!.Services, _fx.Db, tenantId, channelId);
+
+    private async Task SeedLegacySecretsAsync(Guid tenantId, Guid channelId, string? appSecret, string? verifyToken)
     {
-        NeedDb();
-        var s = await _h.CreateSalonAsync();
-        var id = Guid.NewGuid();
-        var put = await Put(s.OwnerToken, id, new
-        {
-            type = "instagram", name = "ig", isActive = true, token = "IGTOKEN-ABCD", webhookSecret = "legacy-webhook-secret",
-            appSecret = "app-secret-xyz-1", verifyToken = "verify-token-xyz-2",
-        });
-        Assert.Equal(HttpStatusCode.OK, put.StatusCode);
-        var raw = await put.Content.ReadAsStringAsync();
-        var dto = JsonDocument.Parse(raw).RootElement;
-        Assert.True(dto.GetProperty("hasAppSecret").GetBoolean());
-        Assert.True(dto.GetProperty("hasVerifyToken").GetBoolean());
-        foreach (var secret in new[] { "app-secret-xyz-1", "verify-token-xyz-2", "legacy-webhook-secret", "IGTOKEN" })
-            Assert.DoesNotContain(secret, raw);
-        var list = await (await _fx.Send(HttpMethod.Get, "/api/beauty/channels", bearer: s.OwnerToken, client: _client)).Content.ReadAsStringAsync();
-        foreach (var secret in new[] { "app-secret-xyz-1", "verify-token-xyz-2", "legacy-webhook-secret" })
-            Assert.DoesNotContain(secret, list);
-
-        // POST: лише HMAC(appSecret)
-        var ok = await PostWebhook("instagram", id, IgBody("m-ok"), ("X-Hub-Signature-256", Hmac("app-secret-xyz-1", IgBody("m-ok"))));
-        Assert.Equal(HttpStatusCode.OK, ok.StatusCode);
-        foreach (var wrong in new[] { "legacy-webhook-secret", "verify-token-xyz-2", "IGTOKEN-ABCD" })
-        {
-            var body = IgBody("m-" + wrong.Length);
-            var denied = await PostWebhook("instagram", id, body, ("X-Hub-Signature-256", Hmac(wrong, body)));
-            Assert.Equal(HttpStatusCode.Unauthorized, denied.StatusCode);
-        }
-        Assert.Equal(1, await MessageCountAsync(s.Tenant.TenantId));
-
-        // GET handshake: лише verifyToken
-        var good = await Handshake(id, "verify-token-xyz-2");
-        Assert.Equal(HttpStatusCode.OK, good.StatusCode);
-        Assert.Equal("chal-123", await good.Content.ReadAsStringAsync());
-        foreach (var wrong in new[] { "app-secret-xyz-1", "legacy-webhook-secret", "", "nope" })
-            Assert.Equal(HttpStatusCode.Forbidden, (await Handshake(id, wrong)).StatusCode);
+        var protector = _factory!.Services.GetRequiredService<ISecretProtector>();
+        await using var ctx = _fx.Db.CreateContext(tenantId);
+        var channel = await ctx.Channels.SingleAsync(x => x.Id == channelId);
+        channel.CredentialsEncrypted = ChannelSecrets.Write(protector,
+            new ChannelSecretSet("IGTOKEN-ABCD", "legacy-webhook-secret", appSecret, verifyToken));
+        await ctx.SaveChangesAsync();
     }
 
     [SkippableFact]
-    public async Task instagram_without_appSecret_or_verifyToken_rejects_everything_even_with_legacy_webhookSecret()
+    public async Task meta_channel_rejects_per_channel_secrets()
+    {
+        NeedDb();
+        var s = await _h.CreateSalonAsync();
+        var put = await Put(s.OwnerToken, Guid.NewGuid(), new { type = "instagram", name = "ig", isActive = true, token = "IGTOKEN-ABCD", appSecret = "x1" });
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, put.StatusCode);
+        Assert.Equal("secret_not_applicable", await RegressionHarness.CodeAsync(put));
+    }
+
+    [SkippableFact]
+    public async Task legacy_instagram_url_is_404_by_default_and_keeps_secret_separation_behind_the_flag()
     {
         NeedDb();
         var s = await _h.CreateSalonAsync();
         var id = Guid.NewGuid();
-        Assert.Equal(HttpStatusCode.OK, (await Put(s.OwnerToken, id, new
-        {
-            type = "instagram", name = "ig", isActive = true, token = "IGTOKEN-ABCD", webhookSecret = "legacy-webhook-secret",
-        })).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await Put(s.OwnerToken, id, new { type = "instagram", name = "ig", isActive = true, token = "IGTOKEN-ABCD" })).StatusCode);
+        await SeedLegacySecretsAsync(s.Tenant.TenantId, id, "app-secret-xyz-1", "verify-token-xyz-2");
 
-        var body = IgBody("m-legacy");
-        Assert.Equal(HttpStatusCode.Unauthorized,
-            (await PostWebhook("instagram", id, body, ("X-Hub-Signature-256", Hmac("legacy-webhook-secret", body)))).StatusCode);
-        Assert.Equal(HttpStatusCode.Forbidden, (await Handshake(id, "legacy-webhook-secret")).StatusCode);
-        Assert.Equal(0, await MessageCountAsync(s.Tenant.TenantId));
+        var body = IgBody("m-ok");
+        var signed = ("X-Hub-Signature-256", Hmac("app-secret-xyz-1", body));
+        var off = await PostWebhook("instagram", id, body, signed);
+        Assert.Equal(HttpStatusCode.NotFound, off.StatusCode);
+        Assert.Equal("channel_not_found", await RegressionHarness.CodeAsync(off));
+        Assert.Equal(HttpStatusCode.NotFound, (await Handshake(id, "verify-token-xyz-2")).StatusCode);
 
-        // додавання лише appSecret не вмикає handshake, а часткове оновлення зберігає решту секретів
-        Assert.Equal(HttpStatusCode.OK, (await Put(s.OwnerToken, id, new
+        using var legacy = _factory!.WithWebHostBuilder(b => b.UseSetting("Channels:Meta:AllowLegacyPerChannelWebhook", "true"));
+        using var client = legacy.CreateClient();
+        var req = new HttpRequestMessage(HttpMethod.Post, $"/api/beauty/webhooks/instagram/{id}")
         {
-            type = "instagram", name = "ig2", isActive = true, appSecret = "app-secret-xyz-1",
-        })).StatusCode);
-        Assert.Equal(HttpStatusCode.OK,
-            (await PostWebhook("instagram", id, body, ("X-Hub-Signature-256", Hmac("app-secret-xyz-1", body)))).StatusCode);
-        Assert.Equal(HttpStatusCode.Forbidden, (await Handshake(id, "app-secret-xyz-1")).StatusCode);
+            Content = new StringContent(body, Encoding.UTF8, "application/json"),
+        };
+        req.Headers.Add(signed.Item1, signed.Item2);
+        Assert.Equal(HttpStatusCode.OK, (await client.SendAsync(req)).StatusCode);
+        foreach (var wrong in new[] { "legacy-webhook-secret", "verify-token-xyz-2", "IGTOKEN-ABCD" })
+        {
+            var denied = new HttpRequestMessage(HttpMethod.Post, $"/api/beauty/webhooks/instagram/{id}")
+            {
+                Content = new StringContent(body, Encoding.UTF8, "application/json"),
+            };
+            denied.Headers.Add("X-Hub-Signature-256", Hmac(wrong, body));
+            Assert.Equal(HttpStatusCode.Unauthorized, (await client.SendAsync(denied)).StatusCode);
+        }
+        Assert.Equal(1, await MessageCountAsync(s.Tenant.TenantId));
+
+        string Url(string token) => $"/api/beauty/webhooks/instagram/{id}?hub.mode=subscribe&hub.verify_token={token}&hub.challenge=chal-123";
+        Assert.Equal("chal-123", await (await client.GetAsync(Url("verify-token-xyz-2"))).Content.ReadAsStringAsync());
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync(Url("app-secret-xyz-1"))).StatusCode);
     }
 
     // ---------- L3 ----------
@@ -143,22 +143,25 @@ public sealed class ChannelSecurityTests : IClassFixture<AuthApiFixture>, IDispo
         NeedDb();
         var s = await _h.CreateSalonAsync();
         var (a, b) = (Guid.NewGuid(), Guid.NewGuid());
-        foreach (var (id, secret) in new[] { (a, "secret-bot-a"), (b, "secret-bot-b") })
+        foreach (var id in new[] { a, b })
             Assert.Equal(HttpStatusCode.OK, (await Put(s.OwnerToken, id, new
             {
-                type = "telegram", name = "bot", isActive = true, token = "123456:ABCDEF", webhookSecret = secret,
+                type = "telegram", name = "bot", isActive = true, token = "123456:ABCDEF",
             })).StatusCode);
+        var secretA = await SecretAsync(s.Tenant.TenantId, a);
+        var secretB = await SecretAsync(s.Tenant.TenantId, b);
+        Assert.NotEqual(secretA, secretB);
 
         static (string, string) H(string secret) => ("X-Telegram-Bot-Api-Secret-Token", secret);
-        var ra = await PostWebhook("telegram", a, TgBody, H("secret-bot-a"));
-        var rb = await PostWebhook("telegram", b, TgBody, H("secret-bot-b")); // той самий chat_id:message_id в іншому боті
+        var ra = await PostWebhook("telegram", a, TgBody, H(secretA));
+        var rb = await PostWebhook("telegram", b, TgBody, H(secretB)); // той самий chat_id:message_id в іншому боті
         Assert.Equal(1, (await Read<JsonElement>(ra)).GetProperty("accepted").GetInt32());
         Assert.Equal(1, (await Read<JsonElement>(rb)).GetProperty("accepted").GetInt32());
         Assert.Equal(2, await MessageCountAsync(s.Tenant.TenantId));
 
         // повторна доставка в той самий канал дедуплікується
-        Assert.Equal(0, (await Read<JsonElement>(await PostWebhook("telegram", a, TgBody, H("secret-bot-a")))).GetProperty("accepted").GetInt32());
-        Assert.Equal(0, (await Read<JsonElement>(await PostWebhook("telegram", b, TgBody, H("secret-bot-b")))).GetProperty("accepted").GetInt32());
+        Assert.Equal(0, (await Read<JsonElement>(await PostWebhook("telegram", a, TgBody, H(secretA)))).GetProperty("accepted").GetInt32());
+        Assert.Equal(0, (await Read<JsonElement>(await PostWebhook("telegram", b, TgBody, H(secretB)))).GetProperty("accepted").GetInt32());
         Assert.Equal(2, await MessageCountAsync(s.Tenant.TenantId));
 
         await using var ctx = _fx.Db.CreateContext(s.Tenant.TenantId);
@@ -178,10 +181,18 @@ public sealed class ChannelSecurityTests : IClassFixture<AuthApiFixture>, IDispo
         var id = Guid.NewGuid();
         Assert.Equal(HttpStatusCode.OK, (await Put(one.OwnerToken, id, new
         {
-            type = "telegram", name = "tenant-one-bot", isActive = true, token = "123456:ABCDEF", webhookSecret = "secret-one",
+            type = "telegram", name = "tenant-one-bot", isActive = true, token = "123456:ABCDEF",
         })).StatusCode);
+        var secretOne = await SecretAsync(one.Tenant.TenantId, id);
 
-        var clash = await Put(two.OwnerToken, id, new { type = "telegram", name = "hijack", isActive = true, token = "999999:ZZZZZZ", webhookSecret = "evil" });
+        // M1: клієнтський webhookSecret відхиляється й не змінює збережений; порожній рядок його не стирає
+        var chosen = await Put(one.OwnerToken, id, new { name = "tenant-one-bot", isActive = true, webhookSecret = "chosen-by-client" });
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, chosen.StatusCode);
+        Assert.Equal("secret_not_applicable", await RegressionHarness.CodeAsync(chosen));
+        Assert.Equal(HttpStatusCode.OK, (await Put(one.OwnerToken, id, new { name = "tenant-one-bot", isActive = true, webhookSecret = "" })).StatusCode);
+        Assert.Equal(secretOne, await SecretAsync(one.Tenant.TenantId, id));
+
+        var clash = await Put(two.OwnerToken, id, new { type = "telegram", name = "hijack", isActive = true, token = "999999:ZZZZZZ" });
         Assert.Equal(HttpStatusCode.Conflict, clash.StatusCode);
         Assert.Equal("channel_id_conflict", await RegressionHarness.CodeAsync(clash));
         Assert.DoesNotContain("tenant-one-bot", await clash.Content.ReadAsStringAsync());
@@ -190,7 +201,7 @@ public sealed class ChannelSecurityTests : IClassFixture<AuthApiFixture>, IDispo
         var list = await Read<JsonElement>(await _fx.Send(HttpMethod.Get, "/api/beauty/channels", bearer: one.OwnerToken, client: _client));
         Assert.Equal("tenant-one-bot", Assert.Single(list.EnumerateArray()).GetProperty("name").GetString());
         Assert.Empty((await Read<JsonElement>(await _fx.Send(HttpMethod.Get, "/api/beauty/channels", bearer: two.OwnerToken, client: _client))).EnumerateArray());
-        Assert.Equal(HttpStatusCode.OK, (await PostWebhook("telegram", id, TgBody, ("X-Telegram-Bot-Api-Secret-Token", "secret-one"))).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await PostWebhook("telegram", id, TgBody, ("X-Telegram-Bot-Api-Secret-Token", secretOne))).StatusCode);
 
         // власний повторний PUT (оновлення) працює
         Assert.Equal(HttpStatusCode.OK, (await Put(one.OwnerToken, id, new { name = "renamed", isActive = true })).StatusCode);

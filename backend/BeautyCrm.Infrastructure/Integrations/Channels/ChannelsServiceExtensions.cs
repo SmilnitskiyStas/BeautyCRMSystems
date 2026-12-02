@@ -1,3 +1,4 @@
+using BeautyCrm.Application.Features.BeautyChannels;
 using BeautyCrm.Infrastructure.Integrations.Channels.Inbox;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -23,8 +24,23 @@ public static class ChannelsServiceExtensions
         else
         {
             services.AddSingleton<IChannelAdapter>(sp => new TelegramAdapter(new HttpClient(), sp.GetRequiredService<IChannelCredentialsProvider>()));
-            services.AddSingleton<IChannelAdapter>(sp => new InstagramAdapter(new HttpClient(), sp.GetRequiredService<IChannelCredentialsProvider>()));
+            services.AddSingleton<IChannelAdapter>(sp => new InstagramAdapter(new HttpClient(), sp.GetRequiredService<IChannelCredentialsProvider>(),
+                sp.GetRequiredService<MetaPlatformOptions>().GraphApiVersion));
         }
+        services.TryAddSingleton(sp => MetaPlatformOptions.Read(sp.GetRequiredService<IConfiguration>()));
+        // Підключення каналу (§36.3): whoami, setWebhook, subscribed_apps. HttpClient без IHttpClientFactory: URL з токеном не логується.
+        services.TryAddSingleton(_ => new ChannelProviderHttp(new HttpClient()));
+        if (useMocks)
+        {
+            services.TryAddSingleton<IChannelAccountVerifier, MockChannelAccountVerifier>();
+            services.TryAddSingleton<IChannelWebhookRegistrar, NoopChannelWebhookRegistrar>();
+        }
+        else
+        {
+            services.TryAddSingleton<IChannelAccountVerifier, HttpChannelAccountVerifier>();
+            services.TryAddScoped<IChannelWebhookRegistrar, HttpChannelWebhookRegistrar>();
+        }
+        services.TryAddScoped<MetaWebhookService>(); // §36.4: спільний webhook Meta
         services.AddSingleton<IChannelAdapter, ViberAdapter>();
         services.AddSingleton<IChannelAdapter, WhatsAppAdapter>();
         services.AddSingleton<IChannelAdapter, MessengerAdapter>();
