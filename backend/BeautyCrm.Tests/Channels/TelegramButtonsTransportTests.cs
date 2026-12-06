@@ -287,16 +287,19 @@ public class TelegramButtonsTransportTests
         var rec = new TgRecorder();
         await A(rec).SyncCommandsAsync(default);
         var calls = rec.Of("setMyCommands");
-        Assert.Equal(2, calls.Count);
+        Assert.Equal(3, calls.Count);
         using var d0 = JsonDocument.Parse(calls[0].Body);
         using var d1 = JsonDocument.Parse(calls[1].Body);
         Assert.False(d0.RootElement.TryGetProperty("language_code", out _));
+        using var d2 = JsonDocument.Parse(calls[2].Body);
         Assert.Equal("uk", d1.RootElement.GetProperty("language_code").GetString());
-        foreach (var d in new[] { d0, d1 })
+        Assert.Equal("pl", d2.RootElement.GetProperty("language_code").GetString());
+        foreach (var d in new[] { d0, d1, d2 })
             Assert.Equal(["start", "book", "my", "cancel", "stop", "reminders", "settings", "language", "marketing", "help"],
                 d.RootElement.GetProperty("commands").EnumerateArray().Select(c => c.GetProperty("command").GetString()!).ToArray());
         Assert.Equal("Book", d0.RootElement.GetProperty("commands")[1].GetProperty("description").GetString()); // типове меню - англійською
         Assert.Equal("Записатися", d1.RootElement.GetProperty("commands")[1].GetProperty("description").GetString());
+        Assert.Equal(TelegramAdapter.BotCommandsFor("pl")[1].Description, d2.RootElement.GetProperty("commands")[1].GetProperty("description").GetString());
     }
 
     [Fact]
