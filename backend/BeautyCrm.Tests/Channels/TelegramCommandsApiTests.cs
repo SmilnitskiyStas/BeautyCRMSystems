@@ -73,23 +73,23 @@ public sealed class TelegramCommandsApiTests(AuthApiFixture fx) : IClassFixture<
 
         var created = await Put(e, owner, id, new { type = "telegram", name = "bot", isActive = true, token = BotToken });
         Assert.Equal(HttpStatusCode.OK, created.StatusCode);
-        Assert.Equal(2, e.Bot.Of("setMyCommands").Count);                       // створення з токеном
+        Assert.Equal(3, e.Bot.Of("setMyCommands").Count);                       // створення з токеном
         Assert.DoesNotContain(BotToken, await created.Content.ReadAsStringAsync()); // секрети не повертаються
 
         Assert.Equal(HttpStatusCode.OK, (await Put(e, owner, id, new { name = "bot2", isActive = true })).StatusCode);
-        Assert.Equal(2, e.Bot.Of("setMyCommands").Count);                       // ні токен, ні активність не змінились
+        Assert.Equal(3, e.Bot.Of("setMyCommands").Count);                       // ні токен, ні активність не змінились
 
         Assert.Equal(HttpStatusCode.OK, (await Put(e, owner, id, new { name = "bot2", isActive = true, token = BotToken + "x" })).StatusCode);
-        Assert.Equal(4, e.Bot.Of("setMyCommands").Count);                       // новий токен
+        Assert.Equal(6, e.Bot.Of("setMyCommands").Count);                       // новий токен
 
         Assert.Equal(HttpStatusCode.OK, (await Put(e, owner, id, new { name = "bot2", isActive = false })).StatusCode);
-        Assert.Equal(4, e.Bot.Of("setMyCommands").Count);                       // вимкнення не синхронізує
+        Assert.Equal(6, e.Bot.Of("setMyCommands").Count);                       // вимкнення не синхронізує
         Assert.Equal(HttpStatusCode.OK, (await Put(e, owner, id, new { name = "bot2", isActive = true })).StatusCode);
-        Assert.Equal(6, e.Bot.Of("setMyCommands").Count);                       // false -> true
+        Assert.Equal(9, e.Bot.Of("setMyCommands").Count);                       // false -> true
 
         var ig = Guid.NewGuid();
         Assert.Equal(HttpStatusCode.OK, (await Put(e, owner, ig, new { type = "instagram", name = "ig", isActive = true, token = "igtoken" })).StatusCode);
-        Assert.Equal(6, e.Bot.Of("setMyCommands").Count);                       // не Telegram
+        Assert.Equal(9, e.Bot.Of("setMyCommands").Count);                       // не Telegram
     }
 
     [SkippableFact]
@@ -116,7 +116,7 @@ public sealed class TelegramCommandsApiTests(AuthApiFixture fx) : IClassFixture<
         var before = e.Bot.Of("setMyCommands").Count;
         Assert.Equal(HttpStatusCode.NoContent, (await Sync(e, owner, tg)).StatusCode);
         Assert.Equal(HttpStatusCode.NoContent, (await Sync(e, admin, tg)).StatusCode);
-        Assert.Equal(before + 4, e.Bot.Of("setMyCommands").Count);
+        Assert.Equal(before + 6, e.Bot.Of("setMyCommands").Count);
 
         var missing = await Sync(e, owner, Guid.NewGuid());
         Assert.Equal((HttpStatusCode.NotFound, "channel_not_found"), (missing.StatusCode, await Code(missing)));

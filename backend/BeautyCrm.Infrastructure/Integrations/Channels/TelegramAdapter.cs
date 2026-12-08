@@ -406,12 +406,13 @@ public sealed class TelegramAdapter(HttpClient http, IChannelCredentialsProvider
         catch (JsonException) { return null; }
     }
 
-    /// <summary>setMyCommands двічі: без language_code (англійська) і з language_code=uk (українська) (§23.4). Тайм-аут <see cref="CommandsTimeout"/> на обидва виклики.</summary>
+    /// <summary>setMyCommands тричі: без language_code (англійська), language_code=uk (українська) і pl (польська) (§23.4). Тайм-аут <see cref="CommandsTimeout"/> на обидва виклики.</summary>
     public async Task SyncCommandsAsync(CancellationToken ct)
     {
         var token = Token();
         var commands = BotCommandsFor(ChatLanguages.Default).Select(c => new { command = c.Command, description = c.Description }).ToArray();
         var commandsUk = BotCommandsFor(ChatLanguages.Uk).Select(c => new { command = c.Command, description = c.Description }).ToArray();
+        var commandsPl = BotCommandsFor(ChatLanguages.Pl).Select(c => new { command = c.Command, description = c.Description }).ToArray();
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         cts.CancelAfter(CommandsTimeout);
         try
@@ -419,6 +420,8 @@ public sealed class TelegramAdapter(HttpClient http, IChannelCredentialsProvider
             using (var req = Call(token, "setMyCommands", new { commands }))
                 await HttpSend.PostAsync(http, req, "Telegram setMyCommands", cts.Token, telegramCodes: true);
             using (var req = Call(token, "setMyCommands", new { commands = commandsUk, language_code = "uk" }))
+                await HttpSend.PostAsync(http, req, "Telegram setMyCommands", cts.Token, telegramCodes: true);
+            using (var req = Call(token, "setMyCommands", new { commands = commandsPl, language_code = "pl" }))
                 await HttpSend.PostAsync(http, req, "Telegram setMyCommands", cts.Token, telegramCodes: true);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested) { throw new TransientChannelException("Telegram setMyCommands timeout"); }

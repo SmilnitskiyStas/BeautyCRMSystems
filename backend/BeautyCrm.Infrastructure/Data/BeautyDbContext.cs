@@ -518,7 +518,7 @@ public class BeautyDbContext : DbContext
                     "offer_until IS NOT NULL OR (offer_campaign_id IS NULL AND offer_coupon_id IS NULL)");
                 t.HasCheckConstraint("ck_beauty_conversations_offer_until_set",
                     "offer_until IS NULL OR offer_campaign_id IS NOT NULL OR offer_coupon_id IS NOT NULL");
-                t.HasCheckConstraint("ck_beauty_conversations_language", "language IS NULL OR language IN ('en', 'uk')");
+                t.HasCheckConstraint("ck_beauty_conversations_language", "language IS NULL OR language IN ('en', 'uk', 'pl')");
                 t.HasCheckConstraint("ck_beauty_conversations_contact_display_name",
                     "contact_display_name IS NULL OR char_length(contact_display_name) BETWEEN 1 AND 60");
             });

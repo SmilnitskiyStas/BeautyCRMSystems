@@ -11,7 +11,7 @@ public static partial class ChatStrings
     /// <summary>Текст за ключем у мові <paramref name="lang"/> (нормалізується; невідома -> типова). Відсутній ключ - помилка програміста.</summary>
     public static string Get(string? lang, string key)
     {
-        var dict = ChatLanguages.Normalize(lang) == ChatLanguages.Uk ? Uk : En;
+        var dict = ChatLanguages.Normalize(lang) switch { ChatLanguages.Uk => Uk, ChatLanguages.Pl => Pl, _ => En };
         return dict.TryGetValue(key, out var v) ? v : throw new KeyNotFoundException($"Chat string '{key}' is missing for '{lang}'.");
     }
 

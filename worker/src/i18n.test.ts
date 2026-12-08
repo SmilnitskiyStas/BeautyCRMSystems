@@ -12,6 +12,8 @@ const placeholders = (s: string) => [...s.matchAll(/\{(\d+)\}/g)].map((m) => m[1
 describe("worker i18n", () => {
   it("dictionaries_have-identical-key-sets_and-placeholders", () => {
     expect(Object.keys(STRINGS.en).sort()).toEqual(Object.keys(STRINGS.uk).sort());
+    expect(Object.keys(STRINGS.pl).sort()).toEqual(Object.keys(STRINGS.uk).sort());
+    for (const k of Object.keys(STRINGS.uk)) expect(placeholders(STRINGS.pl[k]!), `pl:${k}`).toBe(placeholders(STRINGS.uk[k]!));
     for (const k of Object.keys(STRINGS.uk)) {
       expect(STRINGS.uk[k]!.trim(), k).not.toBe("");
       expect(STRINGS.en[k]!.trim(), k).not.toBe("");
@@ -34,6 +36,15 @@ describe("worker i18n", () => {
     expect(formatVisitShort(d, KYIV, "uk")).toBe("пт, 30.10 о 14:30");
     expect(formatVisitShort(d, KYIV, "en")).toBe("Fri, Oct 30 at 2:30 PM");
     expect(formatVisitShort(d, KYIV)).toBe("Fri, Oct 30 at 2:30 PM");
+  });
+  it("polish_is-supported_with-24h-dates_and-suffix-money", () => {
+    expect(normalizeLang("pl")).toBe("pl");
+    const d = new Date("2026-10-30T12:30:00Z");
+    expect(formatVisitShort(d, KYIV, "pl")).toMatch(/^pt, 30\.10 o 14:30$/);
+    expect(formatVisitLong(new Date("2026-01-12T12:30:00Z"), KYIV, "pl")).toBe("12 stycznia 2026 o 14:30");
+    expect(formatMoney("pl", 900)).toBe("900 ₴");
+    expect(tr("pl", "confirm.hello")).not.toBe(tr("en", "confirm.hello"));
+    expect(buildReminderText({ service: "Manicure", startsAt: d, timeZone: KYIV, locationName: null, locationAddress: null, lang: "pl" })).toContain("pt, 30.10 o 14:30");
   });
   it("formatVisitLong_localizes-month_and-survives-bad-zone", () => {
     const d = new Date("2026-01-12T12:30:00Z");

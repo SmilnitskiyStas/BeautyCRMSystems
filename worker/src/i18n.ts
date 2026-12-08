@@ -1,13 +1,14 @@
+import { PL } from "./i18n.pl";
 // Мова клієнтських текстів воркера (Telegram-чат клієнта): словники uk/en з однаковим набором ключів,
-// дата/час/місяці/ціна за мовою. Мова зберігається в beauty_conversations.language (en|uk, NULL = типова en);
+// дата/час/місяці/ціна за мовою. Мова зберігається в beauty_conversations.language (en|uk|pl, NULL = типова en);
 // дзеркалить backend (BeautyCrm.Infrastructure.AI.Beauty.Conversations.ChatLanguages/ChatStrings/ChatFormat).
 
-export type Lang = "en" | "uk";
-export const LANGS: readonly Lang[] = ["en", "uk"];
+export type Lang = "en" | "uk" | "pl";
+export const LANGS: readonly Lang[] = ["en", "uk", "pl"];
 /** Нові користувачі й NULL у БД -> англійська. */
 export const DEFAULT_LANG: Lang = "en";
 
-export const isLang = (v: unknown): v is Lang => v === "en" || v === "uk";
+export const isLang = (v: unknown): v is Lang => v === "en" || v === "uk" || v === "pl";
 /** Невідоме/порожнє -> типова мова (en). */
 export const normalizeLang = (v: unknown): Lang => (typeof v === "string" && isLang(v.trim().toLowerCase()) ? (v.trim().toLowerCase() as Lang) : DEFAULT_LANG);
 
@@ -87,7 +88,7 @@ const EN: Record<string, string> = {
   "unsubscribe.note_buttons": "To stop receiving offers, write “Stop” or tap the “Stop offers” button.",
 };
 
-export const STRINGS: Readonly<Record<Lang, Readonly<Record<string, string>>>> = { uk: UK, en: EN };
+export const STRINGS: Readonly<Record<Lang, Readonly<Record<string, string>>>> = { uk: UK, en: EN, pl: PL };
 
 /** Рядок за ключем і мовою з підстановкою `{0}`, `{1}`…; відсутній ключ повертається як є (не валить розсилку). */
 export function tr(lang: unknown, key: string, ...args: (string | number)[]): string {
@@ -96,7 +97,7 @@ export function tr(lang: unknown, key: string, ...args: (string | number)[]): st
   return s.replace(/\{(\d+)\}/g, (m, i: string) => (args[Number(i)] === undefined ? m : String(args[Number(i)])));
 }
 
-const LOCALE: Record<Lang, string> = { uk: "uk-UA", en: "en-US" };
+const LOCALE: Record<Lang, string> = { uk: "uk-UA", en: "en-US", pl: "pl-PL" };
 const cache = new Map<string, Intl.DateTimeFormat>();
 function fmt(lang: Lang, tz: string, key: string, opts: Intl.DateTimeFormatOptions): Intl.DateTimeFormat {
   const k = `${lang}|${tz}|${key}`;
@@ -117,6 +118,10 @@ export function formatVisitShort(date: Date, tz: string, lang?: unknown): string
     const o = parts(fmt(l, tz, "short", { weekday: "short", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }), date);
     return `${o.weekday}, ${o.day}.${o.month} о ${o.hour}:${o.minute}`;
   }
+  if (l === "pl") {
+    const o = parts(fmt(l, tz, "short", { weekday: "short", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }), date);
+    return `${o.weekday!.replace(/\.$/, "")}, ${o.day}.${o.month} o ${o.hour}:${o.minute}`;
+  }
   const o = parts(fmt(l, tz, "short", { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit", hourCycle: "h12" }), date);
   return `${o.weekday}, ${o.month} ${o.day} at ${o.hour}:${o.minute} ${o.dayPeriod}`;
 }
@@ -127,13 +132,14 @@ export function formatVisitLong(date: Date, timeZone: string, lang?: unknown): s
   let tz = timeZone;
   try { fmt(l, tz, "probe", {}).format(date); } catch { tz = "UTC"; }
   const day = fmt(l, tz, "long-date", { day: "numeric", month: "long", year: "numeric" }).format(date);
+  if (l === "pl") return `${day} o ${fmt(l, tz, "long-time", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(date)}`;
   if (l === "uk") return `${day} о ${fmt(l, tz, "long-time", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(date)}`;
   return `${day} at ${fmt(l, tz, "long-time", { hour: "numeric", minute: "2-digit", hourCycle: "h12" }).format(date)}`;
 }
 
-/** Ціна: uk «900 ₴», en «₴900»; для інших валют «900 USD» в обох. */
+/** Ціна: uk/pl «900 ₴», en «₴900»; для інших валют «900 USD» в обох. */
 export function formatMoney(lang: unknown, amount: number, currency = "UAH"): string {
   const n = Number.isInteger(amount) ? String(amount) : amount.toFixed(2).replace(/\.?0+$/, "");
   if (!/^(uah|грн|₴)$/i.test(currency)) return `${n} ${currency}`;
-  return normalizeLang(lang) === "uk" ? `${n} ₴` : `₴${n}`;
+  return normalizeLang(lang) === "en" ? `₴${n}` : `${n} ₴`;
 }

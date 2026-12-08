@@ -686,9 +686,9 @@ public sealed partial class ConversationTurnProcessor
                 await Commit(CbSpec(t, res, limited ? null : Sys(StopText(t.Lang))) with { TxWork = c => ReminderStop.StopAsync(conv.Id, c, "button") });
                 return;
             }
-            case ButtonResultCodes.LanguageEn or ButtonResultCodes.LanguageUk:
+            case ButtonResultCodes.LanguageEn or ButtonResultCodes.LanguageUk or ButtonResultCodes.LanguagePl:
             {
-                var newLang = r.Code == ButtonResultCodes.LanguageUk ? ChatLanguages.Uk : ChatLanguages.En;
+                var newLang = r.Code == ButtonResultCodes.LanguageUk ? ChatLanguages.Uk : r.Code == ButtonResultCodes.LanguagePl ? ChatLanguages.Pl : ChatLanguages.En;
                 await Commit(CbSpec(t, res, LanguageSetReply(newLang, buttons, conv.Language is null)) with { TxWork = c => SetLanguageAsync(conv.Id, newLang, c) });
                 return;
             }

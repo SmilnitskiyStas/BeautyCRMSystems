@@ -9627,3 +9627,29 @@ BEGIN
 END $EF$;
 COMMIT;
 
+START TRANSACTION;
+
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261206150114_beauty_conversation_language_pl') THEN
+    ALTER TABLE beauty_conversations DROP CONSTRAINT ck_beauty_conversations_language;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261206150114_beauty_conversation_language_pl') THEN
+    ALTER TABLE beauty_conversations ADD CONSTRAINT ck_beauty_conversations_language CHECK (language IS NULL OR language IN ('en', 'uk', 'pl'));
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261206150114_beauty_conversation_language_pl') THEN
+    INSERT INTO "__EFMigrationsHistory" (migration_id, product_version)
+    VALUES ('20261206150114_beauty_conversation_language_pl', '8.0.11');
+    END IF;
+END $EF$;
+COMMIT;
+
