@@ -19,6 +19,11 @@ namespace BeautyCrm.Tests.Data;
 /// </summary>
 public sealed class PostgresRlsFixture : IAsyncLifetime
 {
+    // xUnit 2.x створює class fixtures усіх класів майже одночасно (maxParallelThreads на це не впливає):
+    // понад сотня контейнерів перевантажує Docker на CI. Місце тримається весь час життя fixture.
+    private static readonly SemaphoreSlim ContainerSlots = new(6);
+    private bool _holdsSlot;
+
     private PostgreSqlContainer? _container;
     private string? _adminServerCs;
     private readonly string _suffix = Guid.NewGuid().ToString("N")[..12];
@@ -39,6 +44,8 @@ public sealed class PostgresRlsFixture : IAsyncLifetime
             _adminServerCs = Environment.GetEnvironmentVariable("BEAUTY_TEST_PG_ADMIN");
             if (string.IsNullOrWhiteSpace(_adminServerCs))
             {
+                await ContainerSlots.WaitAsync();
+                _holdsSlot = true;
                 _container = new PostgreSqlBuilder("postgres:16-alpine").Build();
                 await _container.StartAsync();
                 _adminServerCs = _container.GetConnectionString();
@@ -46,6 +53,7 @@ public sealed class PostgresRlsFixture : IAsyncLifetime
         }
         catch (Exception ex) when (!requireDb)
         {
+            ReleaseSlot();
             SkipReason = "No PostgreSQL for RLS tests: set BEAUTY_TEST_PG_ADMIN or start Docker. " +
                          $"({ex.GetType().Name}: {ex.Message})";
             return;
@@ -115,8 +123,22 @@ public sealed class PostgresRlsFixture : IAsyncLifetime
             await Exec(admin, $"DROP ROLE IF EXISTS {AppRole}");
         }
 
-        if (_container is not null)
-            await _container.DisposeAsync();
+        try
+        {
+            if (_container is not null)
+                await _container.DisposeAsync();
+        }
+        finally
+        {
+            ReleaseSlot();
+        }
+    }
+
+    private void ReleaseSlot()
+    {
+        if (!_holdsSlot) return;
+        _holdsSlot = false;
+        ContainerSlots.Release();
     }
 
     private static async Task Exec(NpgsqlConnection conn, string sql)
