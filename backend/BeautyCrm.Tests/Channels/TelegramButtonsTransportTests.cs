@@ -558,7 +558,7 @@ public sealed class TelegramButtonsDbTests : IClassFixture<PostgresRlsFixture>
         Assert.Equal("""{"chat_id":"100","message_id":55,"reply_markup":{"inline_keyboard":[]}}""", Assert.Single(h.Bot.Of("editMessageReplyMarkup")).Body);
         Assert.Equal(ChannelActionResult.Ok, await port.AnswerCallbackAsync(t, ch, "77", default));
         Assert.Equal(ChannelActionResult.Ok, await port.SyncCommandsAsync(t, ch, default));
-        Assert.Equal(2, h.Bot.Of("setMyCommands").Count);
+        Assert.Equal(3, h.Bot.Of("setMyCommands").Count);
         Assert.Contains($"telegram_commands_synced channel={ch}", h.Logs.All);
     }
 
@@ -607,7 +607,7 @@ public sealed class TelegramButtonsDbTests : IClassFixture<PostgresRlsFixture>
             var (tt, cc, p, s) = await PortAsync(h, type, token, active); using var __ = s;
             Assert.Equal(expected, await p.SyncCommandsAsync(tt, cc, default));
         }
-        Assert.Equal(2, h.Bot.Of("setMyCommands").Count); // лише успішний sync вище; відхилені канали Telegram не викликали
+        Assert.Equal(3, h.Bot.Of("setMyCommands").Count); // лише успішний sync вище; відхилені канали Telegram не викликали
     }
 
     [SkippableFact]
@@ -615,7 +615,7 @@ public sealed class TelegramButtonsDbTests : IClassFixture<PostgresRlsFixture>
     {
         var h = Build(); var (t, ch) = await SeedAsync(h);
         await h.Poller.SyncCommandsAsync(ch, default);
-        Assert.Equal(2, h.Bot.Of("setMyCommands").Count);
+        Assert.Equal(3, h.Bot.Of("setMyCommands").Count);
         Assert.Contains($"telegram_commands_synced channel={ch}", h.Logs.All);
 
         h.Bot.Responder = _ => new HttpResponseMessage(HttpStatusCode.BadGateway);
