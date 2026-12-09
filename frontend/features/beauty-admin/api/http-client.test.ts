@@ -157,9 +157,13 @@ describe("F2: реальний режим - час у зоні закладу", 
       ["b1", "10:00"],
       ["b2", "14:30"],
     ]);
-    expect(o.kpis.map((k) => k.label)).toEqual(["Записів сьогодні", "Виручка за день", "Нові клієнти", "Вільних слотів"]);
-    expect(o.kpis[3].value).toBe("7");
-    expect(o.dateLabel).toBe("28 жовтня");
+    expect(o.kpis).toEqual([
+      { id: "appointments", value: 2, completed: 1 },
+      { id: "revenue", value: 1500 },
+      { id: "newClients", value: 1 },
+      { id: "freeSlots", value: 7 },
+    ]);
+    expect(o.date).toBe("2026-10-28");
   });
 
   it("§30.5: без kpi.revenue плитки виручки немає (не 0 ₴); ціни записів без значення лишаються відсутніми", async () => {
@@ -170,8 +174,8 @@ describe("F2: реальний режим - час у зоні закладу", 
       appointments: [appt("b1", "2026-10-28T08:00:00+00:00", { priceFinal: undefined, priceOriginal: undefined })],
     };
     const o = await httpBeautyApi.getOverview(null);
-    expect(o.kpis.map((k) => k.label)).toEqual(["Записів сьогодні", "Нові клієнти", "Вільних слотів"]);
-    expect(JSON.stringify(o)).not.toContain("0 ₴");
+    expect(o.kpis.map((k) => k.id)).toEqual(["appointments", "newClients", "freeSlots"]);
+    expect(JSON.stringify(o)).not.toContain("priceFinal");
   });
 
   it("§30.5: маскований контакт у картці клієнта; відсутні ціни історії не дають суми 0", async () => {
@@ -182,8 +186,8 @@ describe("F2: реальний режим - час у зоні закладу", 
     };
     const c = await httpBeautyApi.getClient("c1");
     expect(c!.contactLine).toBe("+••••••••••33 · o•••@x.ua");
-    expect(c!.kpis.map((k) => k.label)).not.toContain("Витрачено");
-    expect(c!.visits[0].sum).toBe("—");
+    expect(c!.kpis.map((k) => k.id)).not.toContain("spent");
+    expect(c!.visits[0].price).toBeUndefined();
   });
 
   it("огляд для закладу передає locationId", async () => {
@@ -199,7 +203,7 @@ describe("F2: реальний режим - час у зоні закладу", 
       history: [appt("h1", "2026-10-25T22:30:00+00:00", { status: "completed" })],
     };
     const c = await httpBeautyApi.getClient("c1");
-    expect(c!.visits[0].dateLabel).toBe("26 жовтня, 00:30");
+    expect(c!.visits[0].startsAt).toBe("2026-10-26T00:30");
   });
 });
 

@@ -1,0 +1,147 @@
+{
+  "title": "Kanały",
+  "summary": "Połączone: {connected} z {total} · AI odpowiada w {ai}",
+  "subtitle": "Kanały kontaktu z klientami",
+  "connected": "Połączony",
+  "notConnected": "Niepołączony",
+  "error": "Błąd",
+  "account": {
+    "linked": "Połączone konto",
+    "verified": "Zweryfikowano",
+    "lastInbound": "Ostatnia wiadomość od klienta",
+    "errorTitle": "Błąd kanału:",
+    "errorTitleAt": "Błąd kanału ({time}):",
+    "rebind": "Konto nie jest jeszcze połączone, więc wiadomości nie będą przychodzić. Wklej token ponownie."
+  },
+  "lastError": {
+    "token_invalid": "Komunikator odrzucił token, wiadomości nie są wysyłane. Wklej nowy token.",
+    "token_missing": "Dla kanału nie ustawiono tokenu. Wklej go ponownie.",
+    "telegram_set_webhook_failed": "Token zapisany, ale nie udało się skonfigurować dostarczania wiadomości z Telegrama. Zapisz token ponownie.",
+    "instagram_subscribe_failed": "Token zapisany, ale nie udało się włączyć subskrypcji wiadomości konta Instagram. Zapisz token ponownie.",
+    "unknown": "kanał zgłosił błąd ({code})."
+  },
+  "connect": {
+    "updated": "Token zaktualizowany",
+    "done": "Kanał połączony",
+    "updateTitle": "Zaktualizuj token",
+    "howTitle": "Jak połączyć",
+    "keysNote": "Klucze są przechowywane w postaci zaszyfrowanej, a po połączeniu widoczne tylko częściowo.",
+    "failed": "Nie udało się połączyć kanału.",
+    "busy": "Łączenie…",
+    "saveToken": "Zapisz nowy token",
+    "submit": "Połącz {name}"
+  },
+  "telegram": {
+    "assistant": "Asystent AI w kanale",
+    "assistantNote": "Bot w Telegramie odpowiada klientom i prowadzi rezerwacje. Po wyłączeniu bot nie korzysta z asystenta AI w tym kanale.",
+    "buttons": "Przyciski na czacie",
+    "buttonsNote": "Bot dodaje przyciski pod wiadomościami: potwierdzenie wizyty, wybór godziny, odwołanie. Po wyłączeniu bot podpowie, co napisać.",
+    "buttonsOff": "Przyciski działają tylko przy włączonym asystencie czatu. Teraz jest wyłączony.",
+    "flow": "Rezerwacja krok po kroku",
+    "flowNote": "Klient wybiera przyciskami usługę, specjalistę, salon i godzinę, bez AI na kolejnych krokach. Po wyłączeniu rezerwacja odbywa się w swobodnej rozmowie.",
+    "flowOff": "Rezerwacja krok po kroku wymaga włączonego asystenta AI i przycisków na czacie.",
+    "syncBusy": "Aktualizowanie…",
+    "sync": "Zaktualizuj menu komend bota",
+    "syncNote": "Zaktualizuj, jeśli zmienił się token bota lub w Telegramie nie widać komend /start, /my, /cancel.",
+    "syncDone": "Menu komend bota zaktualizowane."
+  },
+  "settings": {
+    "disconnected": "Kanał odłączony",
+    "inbox": "Odbieraj wiadomości we wspólnej skrzynce",
+    "inboxNoteAi": "Wiadomości z kanału pojawiają się w sekcji „Asystent AI → Zgłoszenia”.",
+    "inboxNote": "Wiadomości z kanału pojawiają się w sekcji „Wiadomości”.",
+    "booking": "Rezerwacje klientów przez kanał",
+    "bookingNote": "Klient wybiera salon, specjalistę, usługę i godzinę prosto na czacie. Wizyta trafia do kalendarza.",
+    "ai": "Agent AI rozmawia z klientami",
+    "aiNote": "Odpowiada o cenach, promocjach i wolnych terminach, proponuje rezerwację.",
+    "saveFailed": "Nie udało się zapisać zmian.",
+    "later": "Agent AI i rezerwacje przez ten kanał pojawią się później.",
+    "modeLabel": "Jak działa agent AI",
+    "greeting": "Powitanie klienta",
+    "handoffTitle": "Przekazywanie rozmowy menedżerowi",
+    "handoff": {
+      "negative": "Skarga lub negatywna opinia",
+      "payment": "Pytania o płatność i zwroty",
+      "human": "Klient prosi o kontakt z człowiekiem"
+    },
+    "disconnectFailed": "Nie udało się odłączyć kanału.",
+    "disconnectWarning": "Token i połączenie konta zostaną usunięte. Rozmowy pozostaną.",
+    "key": "Klucz połączenia: {key}",
+    "disconnecting": "Odłączanie…",
+    "confirmDisconnect": "Tak, odłącz",
+    "keep": "Zostaw",
+    "disconnect": "Odłącz kanał"
+  },
+  "mode": {
+    "suggest": {
+      "label": "Tylko podpowiada",
+      "hint": "AI przygotowuje szkic, a wysyła go człowiek."
+    },
+    "confirm": {
+      "label": "Przygotowuje, potwierdzam ja",
+      "hint": "AI pisze odpowiedź i tworzy wizytę, ale czeka na potwierdzenie."
+    },
+    "auto": {
+      "label": "Odpowiada samodzielnie",
+      "hint": "AI samodzielnie odpowiada i rezerwuje zgodnie z ustalonymi zasadami, trudne przypadki przekazuje menedżerowi."
+    }
+  },
+  "preview": {
+    "title": "Tak widzi to klient",
+    "label": "Podgląd rozmowy",
+    "connectFirst": "Połącz kanał, aby zobaczyć, jak będzie wyglądać rozmowa.",
+    "booked": "Wizyta utworzona na czacie od razu pojawiła się w kalendarzu specjalisty.",
+    "openCalendar": "Zobacz w kalendarzu",
+    "newRequest": "Nowe zgłoszenie pojawi się w sekcji „Asystent AI → Zgłoszenia”.",
+    "newMessage": "Nowa wiadomość pojawi się w sekcji „Wiadomości”.",
+    "openRequests": "Otwórz zgłoszenia",
+    "openInbox": "Otwórz wiadomości"
+  },
+  "notify": {
+    "title": "Powiadomienia dla zespołu",
+    "text": "Administrator dostanie powiadomienie o nowej wiadomości, rezerwacji przez kanał lub rozmowie przekazanej przez AI człowiekowi.",
+    "where": "Dokąd",
+    "whereValue": "Telegram administratora",
+    "when": "Kiedy",
+    "whenValue": "Zawsze, w godzinach pracy"
+  },
+  "meta": {
+    "tg": {
+      "description": "Bot do rezerwacji i wiadomości od klientów.",
+      "field": "Token bota",
+      "placeholder": "Wklej token z BotFather",
+      "how": "Utwórz bota w @BotFather, skopiuj token i wklej go poniżej. Klienci będą mogli pisać do bota i rezerwować wizyty."
+    },
+    "ig": {
+      "description": "Wiadomości Direct konta firmowego.",
+      "field": "Token dostępu Instagram",
+      "placeholder": "Wklej token dostępu",
+      "how": "Wklej token dostępu konta firmowego Instagram. Serwer sprawdzi go i sam rozpozna konto."
+    },
+    "fb": {
+      "description": "Wiadomości na stronę salonu.",
+      "field": "Strona na Facebooku",
+      "placeholder": "Nazwa strony",
+      "how": "Połączenie z Facebook Messenger nie jest jeszcze dostępne."
+    },
+    "wa": {
+      "description": "Wiadomości na numer firmowy.",
+      "field": "Numer telefonu",
+      "placeholder": "+48",
+      "how": "Połączenie z WhatsApp Business nie jest jeszcze dostępne."
+    },
+    "vb": {
+      "description": "Bot dla klientów w Viberze.",
+      "field": "Token bota",
+      "placeholder": "Wklej token Viber",
+      "how": "Połączenie z Viberem nie jest jeszcze dostępne."
+    },
+    "web": {
+      "name": "Widżet na stronie",
+      "description": "Czat i przycisk rezerwacji na stronie internetowej.",
+      "field": "Adres strony",
+      "placeholder": "https://",
+      "how": "Podłączenie widżetu na stronie nie jest jeszcze dostępne."
+    }
+  }
+}

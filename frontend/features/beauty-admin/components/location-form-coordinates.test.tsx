@@ -16,7 +16,7 @@ vi.mock("../api", () => ({
 
 import { LocationForm } from "./location-form";
 
-const loc: BeautyLocation = { id: "c", name: "Центр", address: "вул. 1", phone: null, timezone: "Europe/Kyiv", isActive: true, latitude: 50.45, longitude: 30.52 };
+const loc: BeautyLocation = { id: "c", name: "Центр", address: "вул. 1", phone: null, timezone: "Europe/Kyiv", currency: "UAH", isActive: true, latitude: 50.45, longitude: 30.52 };
 
 function renderForm(location: BeautyLocation | null) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
@@ -28,7 +28,7 @@ function renderForm(location: BeautyLocation | null) {
 }
 
 beforeEach(() => {
-  createLocation.mockReset().mockImplementation(async (i) => ({ id: "n", name: i.name, timezone: i.timezone }));
+  createLocation.mockReset().mockImplementation(async (i) => ({ id: "n", name: i.name, timezone: i.timezone, currency: "UAH" }));
   updateLocation.mockReset().mockImplementation(async (_id, i) => ({ ...loc, ...i }));
 });
 

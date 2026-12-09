@@ -1,3 +1,5 @@
+import ukAuth from "@/messages/uk/auth.json";
+
 /** Типи автентифікації. Відповідають `.claude/docs/beauty-contracts.md` §10 (UserDto, TokenResponse). */
 
 export type Role = "owner" | "admin" | "deputy" | "specialist";
@@ -49,12 +51,8 @@ export type LoginResult =
   | { kind: "session"; user: SessionUser }
   | { kind: "selection"; businesses: Business[]; ticketExpiresInSeconds: number };
 
-export const ROLE_LABEL: Record<Role, string> = {
-  owner: "Директор",
-  admin: "Адміністратор",
-  deputy: "Заступник",
-  specialist: "Спеціаліст",
-};
+/** Українські назви ролей (джерело: `messages/uk/auth.json`); у UI - `t(`roles.${role}`)`. */
+export const ROLE_LABEL: Record<Role, string> = ukAuth.roles;
 
 /** Демо-режим без backend: `NEXT_PUBLIC_USE_MOCK=1`. */
 export const USE_MOCK = process.env.NEXT_PUBLIC_USE_MOCK === "1";

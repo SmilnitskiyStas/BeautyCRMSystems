@@ -1,12 +1,12 @@
 "use client";
 
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { humanizeError } from "@/features/beauty-auth/errors";
+import { useErrorText } from "@/features/beauty-auth/use-error-text";
 import { beautyApi } from "../api";
 import { detailsCsv, downloadCsv } from "../analytics/csv";
 import { collectDetailsItems, detailsParams, type DetailsTarget } from "../analytics/details";
 import { detailsTitle } from "../analytics/series";
-import { completedWord, moneyExact, percentValue, shortDate } from "../format";
+import { useAnalyticsText } from "../use-i18n-helpers";
 import { useNetworkDetails } from "../hooks/use-finance";
 import type { DetailsItem, DetailsSummary } from "../types";
 import { Badge, Chip, PrimaryButton, SecondaryButton, TextLink } from "./ui";
@@ -24,26 +24,28 @@ function Stat({ label, value, strong, tone }: { label: string; value: string; st
 
 /** Підсумок періоду: усі складові окремо (§24.8.1). Від'ємний чистий дохід підсвічується, а не лише мінусом. */
 function Summary({ s }: { s: DetailsSummary }) {
+  const { t, fmt } = useAnalyticsText();
   return (
     <dl data-testid="details-summary" className="m-0 grid grid-cols-2 gap-2">
-      <Stat label="Виручка" value={moneyExact(s.revenue)} strong />
-      <Stat label="Собівартість" value={moneyExact(s.cost)} />
-      <Stat label="Виплата майстру" value={moneyExact(s.masterPayout)} />
-      <Stat label="Чистий дохід" value={moneyExact(s.netIncome)} strong tone={s.netIncome < 0 ? "bad" : undefined} />
-      <Stat label="Маржа" value={percentValue(s.marginPercent)} />
-      <Stat label="Завершено" value={String(s.completed)} />
-      <Stat label="Знижки" value={moneyExact(s.discountTotal)} />
-      <Stat label="Без собівартості" value={String(s.withoutCost)} />
+      <Stat label={t("details.revenue")} value={fmt.moneyExact(s.revenue)} strong />
+      <Stat label={t("details.cost")} value={fmt.moneyExact(s.cost)} />
+      <Stat label={t("details.payout")} value={fmt.moneyExact(s.masterPayout)} />
+      <Stat label={t("details.net")} value={fmt.moneyExact(s.netIncome)} strong tone={s.netIncome < 0 ? "bad" : undefined} />
+      <Stat label={t("details.margin")} value={fmt.percent(s.marginPercent)} />
+      <Stat label={t("details.completed")} value={String(s.completed)} />
+      <Stat label={t("details.discounts")} value={fmt.moneyExact(s.discountTotal)} />
+      <Stat label={t("details.withoutCost")} value={String(s.withoutCost)} />
     </dl>
   );
 }
 
 function ItemCard({ i, showDate }: { i: DetailsItem; showDate: boolean }) {
+  const { t, fmt } = useAnalyticsText();
   return (
     <li data-testid="details-item" data-cost-missing={i.costMissing || undefined} className="flex flex-col gap-2 rounded-xl bg-white p-3">
       <div className="flex flex-col gap-0.5">
         <span className="text-[15px] font-semibold break-words">
-          {showDate ? `${shortDate(i.localDate)}, ` : ""}
+          {showDate ? `${fmt.shortDate(i.localDate)}, ` : ""}
           {i.localTime} · {i.service.name}
         </span>
         <span className="text-[13px] break-words text-(--muted)">
@@ -51,26 +53,26 @@ function ItemCard({ i, showDate }: { i: DetailsItem; showDate: boolean }) {
         </span>
       </div>
       <dl className="m-0 grid grid-cols-[1fr_auto] gap-x-3 gap-y-1 text-sm">
-        <dt className="text-(--muted)">Ціна продажу</dt>
-        <dd className="m-0 text-right font-semibold">{moneyExact(i.priceFinal)}</dd>
+        <dt className="text-(--muted)">{t("details.salePrice")}</dt>
+        <dd className="m-0 text-right font-semibold">{fmt.moneyExact(i.priceFinal)}</dd>
         {i.discount > 0 || i.promotion ? (
           <>
-            <dt className="text-(--muted)">Знижка{i.promotion ? `: ${i.promotion.name}` : ""}</dt>
-            <dd className="m-0 text-right">{i.discount > 0 ? `−${moneyExact(i.discount)}` : moneyExact(0)}</dd>
+            <dt className="text-(--muted)">{i.promotion ? t("details.discountPromo", { name: i.promotion.name }) : t("details.discount")}</dt>
+            <dd className="m-0 text-right">{i.discount > 0 ? `−${fmt.moneyExact(i.discount)}` : fmt.moneyExact(0)}</dd>
           </>
         ) : null}
-        <dt className="text-(--muted)">Собівартість</dt>
-        <dd className="m-0 text-right">{i.costMissing || i.cost === null ? "не задана" : moneyExact(i.cost)}</dd>
-        <dt className="text-(--muted)">Виплата майстру</dt>
+        <dt className="text-(--muted)">{t("details.cost")}</dt>
+        <dd className="m-0 text-right">{i.costMissing || i.cost === null ? t("details.costMissing") : fmt.moneyExact(i.cost)}</dd>
+        <dt className="text-(--muted)">{t("details.payout")}</dt>
         <dd className="m-0 text-right">
-          {i.costMissing || i.masterPayout === null ? "—" : `${moneyExact(i.masterPayout)}${i.masterPercent ? ` (${percentValue(i.masterPercent)})` : ""}`}
+          {i.costMissing || i.masterPayout === null ? "—" : `${fmt.moneyExact(i.masterPayout)}${i.masterPercent ? ` (${fmt.percent(i.masterPercent)})` : ""}`}
         </dd>
-        <dt className="font-semibold">Чистий внесок</dt>
-        <dd className={`m-0 text-right font-semibold ${i.net < 0 ? "text-[#9B1C1C]" : ""}`}>{moneyExact(i.net)}</dd>
+        <dt className="font-semibold">{t("details.contribution")}</dt>
+        <dd className={`m-0 text-right font-semibold ${i.net < 0 ? "text-[#9B1C1C]" : ""}`}>{fmt.moneyExact(i.net)}</dd>
       </dl>
       {i.costMissing ? (
         <Badge tone="wait" className="self-start">
-          без собівартості
+          {t("details.badge")}
         </Badge>
       ) : null}
     </li>
@@ -92,6 +94,9 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
  * Даних клієнтів тут немає за контрактом (§24.6.3).
  */
 export function AnalyticsDetailsPanel({ target, returnFocus, onClose }: { target: DetailsTarget; returnFocus: HTMLElement | null; onClose: () => void }) {
+  const tx = useAnalyticsText();
+  const { t, fmt } = tx;
+  const errors = useErrorText();
   const titleId = useId();
   const root = useRef<HTMLDivElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -142,15 +147,15 @@ export function AnalyticsDetailsPanel({ target, returnFocus, onClose }: { target
     try {
       const params = detailsParams(target, locationId);
       const got = await collectDetailsItems({ items, hasMore: last.hasMore, nextCursor: last.nextCursor }, (cursor) => beautyApi.getNetworkDetails({ ...params, cursor, take: 200 }));
-      downloadCsv(detailsCsv(first.summary, got.items, { fromDate: first.fromDate, toDate: first.toDate }, got.truncated));
-      setCsv({ busy: false, error: null, note: got.truncated ? `У файлі перші ${got.items.length} із ${first.summary.completed} записів.` : null });
+      downloadCsv(detailsCsv(first.summary, got.items, { fromDate: first.fromDate, toDate: first.toDate }, got.truncated, tx));
+      setCsv({ busy: false, error: null, note: got.truncated ? t("details.truncated", { shown: got.items.length, total: first.summary.completed }) : null });
     } catch (e) {
-      setCsv({ busy: false, error: humanizeError(e, "Не вдалося підготувати файл. Спробуйте ще раз."), note: null });
+      setCsv({ busy: false, error: errors.error(e, t("details.fileFailed")), note: null });
     }
   }
 
   const s = first?.summary;
-  const nextError = q.isFetchNextPageError ? humanizeError(q.error, "Не вдалося завантажити наступні записи.") : null;
+  const nextError = q.isFetchNextPageError ? errors.error(q.error, t("details.nextFailed")) : null;
   return (
     <div className="fixed inset-0 z-50 flex justify-end">
       <div aria-hidden="true" className="absolute inset-0 bg-black/40" onClick={onClose} />
@@ -164,17 +169,17 @@ export function AnalyticsDetailsPanel({ target, returnFocus, onClose }: { target
       >
         <div className="flex items-start justify-between gap-3">
           <h2 id={titleId} ref={heading} tabIndex={-1} className="beauty-display min-w-0 text-xl font-semibold break-words outline-none">
-            {detailsTitle(target, target.granularity)}
+            {detailsTitle(target, target.granularity, tx)}
           </h2>
-          <SecondaryButton onClick={onClose} aria-label="Закрити деталі" className="flex-none">
-            Закрити
+          <SecondaryButton onClick={onClose} aria-label={t("details.close")} className="flex-none">
+            {t("close")}
           </SecondaryButton>
         </div>
 
         {chips.length > 1 ? (
-          <div className="flex flex-wrap gap-2" role="group" aria-label="Заклад">
+          <div className="flex flex-wrap gap-2" role="group" aria-label={t("location")}>
             <Chip variant="soft" pressed={locationId === null} onClick={() => setLocationId(null)}>
-              Усі заклади
+              {t("allLocations")}
             </Chip>
             {chips.map((l) => (
               <Chip key={l.locationId} variant="soft" pressed={locationId === l.locationId} onClick={() => setLocationId(l.locationId)}>
@@ -186,12 +191,12 @@ export function AnalyticsDetailsPanel({ target, returnFocus, onClose }: { target
 
         {q.isPending ? (
           <div role="status" aria-live="polite" className="rounded-xl bg-white p-4 text-sm text-(--muted)">
-            Завантаження…
+            {t("details.loading")}
           </div>
         ) : q.isError ? (
           <div role="alert" className="flex flex-col items-start gap-3 rounded-xl bg-white p-4 text-sm">
-            <span>{humanizeError(q.error, "Не вдалося завантажити деталі.")}</span>
-            <SecondaryButton onClick={() => void q.refetch()}>Спробувати ще раз</SecondaryButton>
+            <span>{errors.error(q.error, t("details.loadFailed"))}</span>
+            <SecondaryButton onClick={() => void q.refetch()}>{t("retry")}</SecondaryButton>
           </div>
         ) : s ? (
           <>
@@ -199,24 +204,29 @@ export function AnalyticsDetailsPanel({ target, returnFocus, onClose }: { target
             {s.withoutCost > 0 ? (
               <div role="status" data-testid="details-without-cost" className="flex flex-col items-start gap-1 rounded-xl bg-[#FFF1CC] p-3 text-sm text-[#5C3900]">
                 <span>
-                  {s.withoutCost} {completedWord(s.withoutCost)} без собівартості ({moneyExact(s.revenueWithoutCost)} виручки) — чистий дохід завищено.
+                  {t("withoutCostBanner", { count: s.withoutCost, sum: fmt.moneyExact(s.revenueWithoutCost) })}
                 </span>
-                <TextLink href="/beauty/services">Задати собівартість →</TextLink>
+                <TextLink href="/beauty/services">{t("setCost")}</TextLink>
               </div>
             ) : null}
 
             {first.locations.length > 0 ? (
-              <Section title="По закладах">
-                <ul aria-label="Розбивка по закладах" className="m-0 flex list-none flex-col gap-2 p-0">
+              <Section title={t("details.byLocation")}>
+                <ul aria-label={t("details.byLocationList")} className="m-0 flex list-none flex-col gap-2 p-0">
                   {first.locations.map((l) => (
                     <li key={l.locationId} data-testid="details-location" className="flex flex-col gap-1 rounded-xl bg-white p-3 text-sm">
                       <span className="font-semibold break-words">{l.name}</span>
                       <span className="text-(--muted)">
-                        Виручка {moneyExact(l.revenue)} · собівартість {moneyExact(l.cost)} · виплата {moneyExact(l.masterPayout)}
+                        {t("details.locationCosts", { revenue: fmt.moneyExact(l.revenue), cost: fmt.moneyExact(l.cost), payout: fmt.moneyExact(l.masterPayout) })}
                       </span>
                       <span>
-                        Чистий дохід <strong className={l.netIncome < 0 ? "text-[#9B1C1C]" : ""}>{moneyExact(l.netIncome)}</strong> · маржа {percentValue(l.marginPercent)} · завершено {l.completed}
-                        {l.withoutCost > 0 ? ` · без собівартості ${l.withoutCost}` : ""}
+                        {t.rich("details.locationNet", {
+                          b: (chunks) => <strong className={l.netIncome < 0 ? "text-[#9B1C1C]" : ""}>{chunks}</strong>,
+                          net: fmt.moneyExact(l.netIncome),
+                          margin: fmt.percent(l.marginPercent),
+                          completed: l.completed,
+                        })}
+                        {l.withoutCost > 0 ? ` · ${t("details.locationWithoutCost", { count: l.withoutCost })}` : ""}
                       </span>
                     </li>
                   ))}
@@ -224,11 +234,11 @@ export function AnalyticsDetailsPanel({ target, returnFocus, onClose }: { target
               </Section>
             ) : null}
 
-            <Section title="Записи">
+            <Section title={t("details.records")}>
               {items.length === 0 ? (
-                <p className="m-0 rounded-xl bg-white p-3 text-sm text-(--muted)">Завершених записів немає</p>
+                <p className="m-0 rounded-xl bg-white p-3 text-sm text-(--muted)">{t("details.empty")}</p>
               ) : (
-                <ul aria-label="Завершені записи" className="m-0 flex list-none flex-col gap-2 p-0">
+                <ul aria-label={t("details.list")} className="m-0 flex list-none flex-col gap-2 p-0">
                   {items.map((i) => (
                     <ItemCard key={i.appointmentId} i={i} showDate={target.granularity !== "day"} />
                   ))}
@@ -242,7 +252,7 @@ export function AnalyticsDetailsPanel({ target, returnFocus, onClose }: { target
               {q.hasNextPage ? (
                 <div>
                   <SecondaryButton disabled={q.isFetchingNextPage} onClick={() => void q.fetchNextPage()}>
-                    {q.isFetchingNextPage ? "Завантажуємо…" : "Показати ще"}
+                    {t(q.isFetchingNextPage ? "details.loadingMore" : "details.more")}
                   </SecondaryButton>
                 </div>
               ) : null}
@@ -250,7 +260,7 @@ export function AnalyticsDetailsPanel({ target, returnFocus, onClose }: { target
 
             <div className="flex flex-col items-start gap-2">
               <PrimaryButton disabled={csv.busy} onClick={() => void exportCsv()}>
-                {csv.busy ? "Готуємо файл…" : "Експорт CSV"}
+                {t(csv.busy ? "details.preparing" : "exportCsv")}
               </PrimaryButton>
               {csv.error ? (
                 <p role="alert" className="m-0 text-sm text-[#9B1C1C]">

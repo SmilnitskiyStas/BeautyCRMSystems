@@ -1,14 +1,16 @@
+import type { Translator } from "@/lib/i18n";
+import { ukT } from "@/lib/i18n/uk";
 import type { TimeInterval, Weekday, WorkingHours } from "./types";
 
 /** Формат `working_hours` з контракту §9: `{"mon":[{"from":"09:00","to":"18:00"}], ...}`; відсутній день = вихідний. */
-export const WEEKDAYS: { key: Weekday; label: string; short: string }[] = [
-  { key: "mon", label: "Понеділок", short: "Пн" },
-  { key: "tue", label: "Вівторок", short: "Вт" },
-  { key: "wed", label: "Середа", short: "Ср" },
-  { key: "thu", label: "Четвер", short: "Чт" },
-  { key: "fri", label: "Пʼятниця", short: "Пт" },
-  { key: "sat", label: "Субота", short: "Сб" },
-  { key: "sun", label: "Неділя", short: "Нд" },
+export const WEEKDAYS: { key: Weekday }[] = [
+  { key: "mon" },
+  { key: "tue" },
+  { key: "wed" },
+  { key: "thu" },
+  { key: "fri" },
+  { key: "sat" },
+  { key: "sun" },
 ];
 
 export const DEFAULT_INTERVAL: TimeInterval = { from: "09:00", to: "18:00" };
@@ -25,24 +27,24 @@ export const defaultHours = (): WorkingHours =>
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 /** Помилка для одного дня або `null`. */
-export function validateDay(intervals: TimeInterval[] | undefined): string | null {
+export function validateDay(intervals: TimeInterval[] | undefined, t: Translator<"staff"> = ukT("staff")): string | null {
   if (!intervals || intervals.length === 0) return null;
-  if (intervals.length > MAX_INTERVALS_PER_DAY) return `Не більше ${MAX_INTERVALS_PER_DAY} інтервалів на день.`;
+  if (intervals.length > MAX_INTERVALS_PER_DAY) return t("hours.tooMany", { max: MAX_INTERVALS_PER_DAY });
   for (const i of intervals) {
-    if (!TIME.test(i.from) || !TIME.test(i.to)) return "Вкажіть початок і кінець у форматі ГГ:ХХ.";
-    if (i.from >= i.to) return "Початок має бути раніше за кінець.";
+    if (!TIME.test(i.from) || !TIME.test(i.to)) return t("hours.format");
+    if (i.from >= i.to) return t("hours.order");
   }
   const sorted = [...intervals].sort((a, b) => a.from.localeCompare(b.from));
   for (let k = 1; k < sorted.length; k++) {
-    if (sorted[k].from < sorted[k - 1].to) return "Інтервали не повинні перетинатися.";
+    if (sorted[k].from < sorted[k - 1].to) return t("hours.overlap");
   }
   return null;
 }
 
-export function validateHours(h: WorkingHours): Partial<Record<Weekday, string>> {
+export function validateHours(h: WorkingHours, t: Translator<"staff"> = ukT("staff")): Partial<Record<Weekday, string>> {
   const errors: Partial<Record<Weekday, string>> = {};
   for (const d of WEEKDAYS) {
-    const e = validateDay(h[d.key]);
+    const e = validateDay(h[d.key], t);
     if (e) errors[d.key] = e;
   }
   return errors;
@@ -61,9 +63,9 @@ export function normalizeHours(h: WorkingHours): WorkingHours {
 export const hasWorkingDays = (h: WorkingHours) => WEEKDAYS.some((d) => (h[d.key]?.length ?? 0) > 0);
 
 /** «Пн–Пт 09:00–18:00; Сб 10:00–15:00» або «Немає робочих днів». */
-export function summarizeHours(h: WorkingHours): string {
+export function summarizeHours(h: WorkingHours, t: Translator<"staff"> = ukT("staff")): string {
   const parts = WEEKDAYS.filter((d) => (h[d.key]?.length ?? 0) > 0).map(
-    (d) => `${d.short} ${h[d.key]!.map((i) => `${i.from}–${i.to}`).join(", ")}`,
+    (d) => `${t(`weekdayShort.${d.key}`)} ${h[d.key]!.map((i) => `${i.from}–${i.to}`).join(", ")}`,
   );
-  return parts.length ? parts.join("; ") : "Немає робочих днів";
+  return parts.length ? parts.join("; ") : t("hours.noDays");
 }

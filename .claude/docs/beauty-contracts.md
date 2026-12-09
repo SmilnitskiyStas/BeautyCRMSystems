@@ -6871,3 +6871,127 @@ POST, строго в такому порядку:
 | C8 | security-reviewer | рев'ю C1, C3, C4, C5 | `docs/reviews/` | C1–C6 |
 | C9 | documentation-writer | runbook (env, Meta-застосунок), індекс ADR, `.env.example` | `.claude/docs/runbook.md`, `.claude/docs/adr/README.md` | C4 |
 
+## §37. Валюта закладу (ADR-030, v0.46, 2026-12-06, `API-CONTRACT-LOCATION-CURRENCY-V1`, статус: accepted)
+
+Джерело рішень — **ADR-030 §2.4** (`.claude/docs/adr/ADR-030-admin-i18n-polish-and-location-currency.md`, `accepted` 2026-12-06). При розбіжності діє ADR. Розділ адитивно доповнює: заклади (§16, уточнення TASK-697 v0.16), §18 (`LocationDto`), §28.11 (`LocationRequest`), §33 (валюта замовлень товарів: §33.13, §33.15, §33.16 п. 2). Там, де ці розділи кажуть «UAH» як єдину валюту, діє цей розділ. Помилка має формат `{code, message, ...extras}`. Мова інтерфейсу сюди не входить: у V1 вона живе лише в cookie `beauty_locale` (ADR-030 §2.2), backend її не знає.
+
+### §37.1. Модель і схема (міграція `beauty_location_currency`, адитивна, без backfill; власник — database-engineer; застосування на staging і будь-який `Down` — human gate)
+```sql
+ALTER TABLE beauty_locations
+  ADD COLUMN currency char(3) NOT NULL DEFAULT 'UAH',
+  ADD CONSTRAINT ck_beauty_locations_currency CHECK (currency IN ('UAH','PLN'));
+
+ALTER TABLE beauty_product_orders
+  DROP CONSTRAINT ck_beauty_product_orders_currency,           -- було: currency = 'UAH'
+  ADD  CONSTRAINT ck_beauty_product_orders_currency CHECK (currency IN ('UAH','PLN'));
+```
+- `ADD COLUMN … DEFAULT` не перезаписує таблицю (PostgreSQL 11+). Наявні заклади отримують `UAH`. Дефолт `UAH` у БД лишається назавжди, бо це зворотна сумісність для mobile, control plane (§27) і старих клієнтів, які поля не шлють.
+- **Whitelist, не regex.** Допустимі лише `UAH` і `PLN`, верхній регістр, ISO 4217. Нова валюта означає нову міграцію CHECK, новий рядок цього розділу й тести форматування.
+- **Семантика сум.** Колонок валюти в інших таблицях немає. Усі грошові `decimal` без власної валюти (`service_prices.price` з `location_id`, `appointments.price_original/price_final`, ціни продажу й собівартість складу, суми закладу в аналітиці) означають суми **у валюті свого закладу**. Суми без закладу (мережеві ціни `service_prices.location_id IS NULL`, купони з фіксованою знижкою, кампанії, огляд і аналітика мережі) означають суми **у валюті мережі**, тобто спільній валюті закладів tenant (§37.4). Конвертації валют немає.
+- **Знімок валюти замовлення товару.** `beauty_product_orders.currency` = `beauty_locations.currency` закладу замовлення на момент створення, у транзакції створення P2 (§33.16). Після вставки значення не змінює жоден маршрут, воркер чи міграція. EF: `Location.Currency` (string, обов'язкове); константа `ProductOrderService.Currency = "UAH"` видаляється.
+- **EF-модель:** `Location.Currency` може мати `HasDefaultValue("UAH")` для відповідності схемі, але при створенні значення завжди явно задає `LocationService` (§37.3). Дефолт БД діє лише для рядків, вставлених поза сервісом (seed, SQL control plane).
+- **`Down`:** `RAISE EXCEPTION`, якщо існує хоч один рядок `beauty_locations` або `beauty_product_orders` з `currency <> 'UAH'`. Інакше повертає `CHECK (currency = 'UAH')` у `beauty_product_orders` і видаляє колонку. Up → Down → Up перевіряється на копії.
+
+### §37.2. RLS і GRANT
+- Нових таблиць, політик, функцій і `SECURITY DEFINER` немає. Колонка лежить в існуючій tenant-таблиці: чинна політика `tenant_isolation` (ENABLE + FORCE) на `beauty_locations` покриває її без змін, `DO`-блок перевірки FORCE не потрібен.
+- `beautycrm_app`: табличні GRANT на `beauty_locations` і `beauty_product_orders` покривають нову колонку й новий CHECK. Нових GRANT немає.
+- `beautycrm_worker`: прав не змінювати. Воркер у V1 валюту не використовує (тексти нагадувань і розсилок поза обсягом, ADR-030 §5).
+- **`beautycrm_catalog` колонку `currency` НЕ отримує.** Його доступ до `beauty_locations` — колонкові GRANT (міграція `20261109075625_beauty_public_location_catalog`), тож нова колонка йому автоматично недоступна. Додавати її до GRANT заборонено без окремого рішення про публічний `/book` (ADR-030 §5). `scripts/dev/setup-db.ps1` і `deploy/staging/db/grants.sql` не змінюються, тест `staging-grants-sync` лишається зеленим.
+- DB-тест: під роллю `beautycrm_catalog` запит `SELECT currency FROM beauty_locations` → `42501 permission denied`. Під `beautycrm_app` з `app.tenant_id` іншого tenant рядки закладів (і їхня валюта) не видні.
+- `worker/src/testing/schema.sql` перегенерувати за конвенцією (без BOM, LF).
+
+### §37.3. API закладів (`/api/beauty`, дельта §16 v0.16, §18, §28.11)
+**DTO:**
+```ts
+type Currency = "UAH" | "PLN";
+
+// LocationDto: адитивне поле, завжди присутнє, для всіх staff-ролей (owner, admin, specialist)
+interface LocationDto { id; name; address?; phone?; timezone: string; currency: Currency; isActive; workingHours; latitude; longitude; }
+
+// LocationRequest (POST /locations, PUT /locations/{id}): адитивне необов'язкове поле
+interface LocationRequest { name; address?; phone?; timezone; isActive?; latitude?; longitude?; currency?: Currency | null; }
+```
+- `currency` є в **усіх** staff-відповідях, що серіалізують `LocationDto`: `GET /locations`, `201` на `POST /locations`, `200` на `PUT /locations/{id}` і `PUT /locations/{id}/working-hours` та інших місцях, де повертається цей DTO (backend-developer перелічує їх у task log).
+- **Не змінюються:** `PublicLocationDto`, `PublicLocationRefDto`, `GET /api/public/{slug}/locations`, публічний каталог закладів (§29), AI-tool `list_locations`. Публічний `/book` поза обсягом V1.
+- `timezone` у `LocationDto` і далі обов'язковий (колонка `NOT NULL`). Правила `invalid_timezone` і `timezone_locked` не змінюються.
+
+**Семантика поля:**
+| Маршрут | `currency` відсутнє або `null` | `"UAH"` / `"PLN"` | інше значення |
+|---|---|---|---|
+| `POST /locations` | `UAH` | задається | `422 invalid_currency` |
+| `PUT /locations/{id}` | без змін | те саме, що в БД → без змін і без перевірок 409; інше → зміна з перевірками нижче | `422 invalid_currency` |
+
+«Інше значення» — будь-що, крім точних рядків `"UAH"`/`"PLN"`: нижній регістр (`"pln"`), пробіли, число, об'єкт. Нормалізації немає. Дефолти за мовою інтерфейсу (§37.6) ставить **лише frontend**: backend мови не знає, і його дефолт завжди `UAH`.
+
+**Помилки:**
+| HTTP | `code` | Маршрути | Extras | Коли |
+|---|---|---|---|---|
+| 422 | `invalid_currency` | POST, PUT | — | значення поза whitelist |
+| 409 | `currency_locked` | PUT | — | валюта змінюється, а в закладу є хоч один рядок у `beauty_appointments` (будь-який статус, зокрема скасовані й минулі), `beauty_product_orders` (будь-який статус) або `beauty_payments`, пов'язаний із записом чи замовленням цього закладу |
+| 409 | `currency_mismatch` | POST, PUT | `networkCurrency: Currency` | після операції в tenant були б заклади (активні **й неактивні**, крім цього) з іншою валютою |
+
+**Порядок перевірок.** `POST`: роль (`403 forbidden_role`) → 422 полів у чинному порядку, `invalid_currency` після `invalid_timezone` → `409 location_name_taken` → `409 currency_mismatch`. `PUT`: роль → 422 (так само) → `404 location_not_found` → блокування → `409 location_name_taken` → `has_future_appointments` → `timezone_locked` → `currency_locked` → `currency_mismatch`. Будь-який 409 означає, що нічого не змінено, зокрема інші поля запиту.
+
+**Гонки.** `POST` (завжди) і `PUT` зі зміною валюти беруть у транзакції `pg_advisory_xact_lock` за tenant у просторі `location_currency`, потім `FOR UPDATE` рядка закладу (для PUT), і лише після цього рахують `currency_mismatch` і `currency_locked`. Advisory-блокування уточнює ADR-030 §2.4 («`FOR UPDATE` рядків закладів»): блокування рядків не закриває гонку двох перших закладів у порожньому tenant, бо блокувати ще нічого. Створення запису вже тримає `FOR SHARE` на рядку закладу (§16 v0.16), тож запис не розминеться з `currency_locked`. Для замовлень товарів див. §37.5. Порядок блокувань без циклів: advisory `location_currency` → рядок закладу.
+
+### §37.4. Інваріант V1: одна валюта на tenant
+- Усі заклади tenant (активні й неактивні) мають одну валюту. Сервер гарантує це кодом `409 currency_mismatch` (§37.3). CHECK на рівні БД немає, бо обмеження між рядками CHECK не виражає.
+- **Валюта мережі** — спільна валюта закладів tenant. Якщо закладів ще немає (онбординг), це `UAH`. Окремого ендпоінта немає: клієнт бере `currency` будь-якого закладу з `GET /locations?includeInactive=true` (для specialist — з активних).
+- Причина: мережеві ціни, купони з фіксованою сумою, кампанії й аналітика мережі підсумовують суми різних закладів. Без моделі конвертації змішаний tenant дав би хибні суми.
+- Наслідок (прийнятий): змінити валюту tenant з кількома закладами через API в V1 неможливо, бо кожен окремий `PUT` дає `currency_mismatch`. Tenant з одним закладом без історії змінює валюту одним `PUT`. Польський бізнес заводиться як новий tenant з першим закладом у `PLN`.
+- Control plane (§27) і онбординг, які створюють заклад без поля, отримують `UAH`. PL demo-tenant (I18N-10) задає `PLN` явно.
+- Зняття інваріанта (змішані UA і PL заклади в одному tenant) потребує нового ADR з моделлю мережевих сум за валютами (ADR-030 §5).
+
+### §37.5. Замовлення товарів і онлайн-оплата (дельта §33)
+- **Знімок.** P2 у транзакції створення після advisory-блокування tenant (`product_orders`, §33.16) читає заклад з `FOR SHARE` і бере `currency` звідти. Порядок блокувань: advisory `product_orders` → рядок закладу `FOR SHARE` → рівні складу. Зміна валюти закладу (`FOR UPDATE`) і створення замовлення серіалізуються, а `currency_locked` бачить уже вставлене замовлення.
+- `PaymentCharge` (§33.16 п. 2) отримує `order.currency` замість літерала `"UAH"`.
+- **Онлайн-оплата лише для `UAH`.** Правило не залежить від провайдера (`mock` і `monobank` однаково): для замовлення з `currency <> 'UAH'` сервер **ніколи** не викликає `ChargeAsync` і `RefundAsync` і не створює рядків `beauty_payments`.
+- **Гілка «онлайн-оплата недоступна» (публічний API, P1–P5).** Для закладу з `currency <> 'UAH'` маршрути P1 (каталог), P2 (створення), P4 (оплата) і P5 (скасування) відповідають `404 product_orders_disabled` з extra `reason: "online_payment_unavailable"`. Застосунок поводиться за чинним §33.2 і §33.10 A: розділ «Товари» закладу не показується. P3 (читання за токеном) працює як раніше. Причини:
+  1. стан-машина ADR-026 не має переходу до `paid`/`fulfilled` без онлайн-платежу, тож створене замовлення лише заблокувало б склад на 15 хв і прострочилося б;
+  2. публічні DTO §33.5 типізовані `currency: "UAH"`, а mobile поза обсягом V1. Через цю гілку не-UAH сума до публічного клієнта не потрапляє, і версія `API-CONTRACT-PRODUCT-ORDERS-V1.1` не змінюється.
+- **Запобіжник.** Якщо попри це існує замовлення з `currency <> 'UAH'` (seed, ручний SQL), то P4 і CRM `reconcile-payment` відповідають `409 {code: "online_payment_unavailable", order}`: claim не виконується, спроба не витрачається, платіж не створюється. Скасування неоплаченого (P5 і CRM cancel) та ефективний статус `expired` працюють за §33.
+- **CRM (§33.13):** `ProductOrderSummaryDto.currency: Currency`, тобто знімок, а не поточна валюта закладу. UI форматує `total`, `unitPrice`, `lineTotal` і `refundAmount` у `order.currency`. Склад і каталог товарів у CRM (§32) працюють для будь-якої валюти, а суми показуються у валюті закладу.
+- `MonobankPaymentService` не змінюється. `unsupported_currency` (`ccy 980` лише для UAH) лишається останнім запобіжником. Поява цього коду в лозі для не-UAH замовлення означає дефект і має пройти через `resolve-known-issue`.
+- `ProductOrders:MaxOrderTotal` і далі задано в гривнях і діє для UAH-замовлень.
+- **Не в V1:** оплата в закладі («самовивіз з оплатою на місці») для `PLN` потребує ADR, що уточнює ADR-026 (перехід `pending_payment → fulfilled` без онлайн-платежу, продаж під час видачі, довший резерв). Польський платіжний провайдер (Przelewy24, BLIK) потребує окремого ADR. Онлайн-оплата запису (`paymentMethod = card`, §5) для не-UAH закладу поза обсягом разом з `/book`. У PL demo-tenant онлайн-запис і клієнтські канали вимкнені або працюють на mock (ADR-030 Q8).
+
+### §37.6. Frontend адмінки (I18N-07)
+- **Типи:** `type Currency = "UAH" | "PLN"`; `Location.timezone: string` і `Location.currency: Currency` **обов'язкові**; `ProductOrder*.currency: Currency`.
+- **Fallback замість `?? "UTC"`.** У `frontend/lib/i18n/config.ts`: `CURRENCIES`, `FALLBACK_TIME_ZONE = "Europe/Kyiv"`, `FALLBACK_CURRENCY = "UAH"`, `requireTimeZone(v)`, `requireCurrency(v)`. `requireTimeZone` повертає `v`, якщо це непорожній рядок, який приймає `Intl.DateTimeFormat(undefined, {timeZone: v})`. Інакше повертає `FALLBACK_TIME_ZONE` і в dev (`NODE_ENV !== "production"`) пише `console.warn`, бо відсутність поля означає порушення контракту. `requireCurrency` працює так само з whitelist. Усі `?? "UTC"` в адмінці (`api/http-client.ts`, `api/http-inventory.ts`, `mock-analytics.ts`) замінюються цими функціями. `?? "UTC"` у `beauty-booking` (`/book`) не чіпати.
+- **Дефолти форми нового закладу** (backend їх не знає):
+  | Мова UI | `timezone` | `currency` |
+  |---|---|---|
+  | `pl` | `Europe/Warsaw` | `PLN`, якщо в tenant ще немає закладів; інакше валюта мережі |
+  | `uk` | `Europe/Kyiv` | `UAH`, якщо в tenant ще немає закладів; інакше валюта мережі |
+
+  Користувач може змінити обидва поля. Дефолт валюти за валютою мережі не дає гарантованого `currency_mismatch`. Поле «Валюта» — select з whitelist (підписи зі словника, напр. «Гривня (UAH)» / «Złoty (PLN)»). Форма шле `currency` завжди: у POST — обране значення, у PUT — поточне або змінене (те саме значення означає noop).
+- **Тексти помилок** (ключі в namespace `locations`; uk-текст нижче, pl — у словнику). `BY_CODE` у `beauty-auth/errors.ts` отримує ці коди:
+  - `invalid_currency` — «Оберіть валюту зі списку»;
+  - `currency_locked` — «Валюту не можна змінити: у закладі вже є записи, замовлення товарів або платежі»;
+  - `currency_mismatch` — «Усі заклади мережі мають одну валюту ({networkCurrency}). Різні валюти в одній мережі поки не підтримуються»;
+  - `online_payment_unavailable` (CRM reconcile) — «Онлайн-оплата недоступна для валюти цього закладу».
+- **Валюта відображення** (`useMoneyFormat()`, ADR-030 §2.4): для сум, прив'язаних до закладу, береться `location.currency`; для замовлення — `order.currency`; для мережевих і беззакладних сум — валюта мережі (§37.4), а без закладів — `UAH`. Якщо попри інваріант валюти закладів різні, суми показуються з ISO-кодом і в dev пишеться `console.warn`.
+
+### §37.7. Mock-режим (`NEXT_PUBLIC_USE_MOCK=1`)
+- Наявні фікстури закладів отримують `currency: "UAH"` і `timezone: "Europe/Kyiv"` явно. Інших змін у даних немає.
+- Mock-клієнт відтворює правила §37.3–§37.4: `422 invalid_currency`; `409 currency_locked`, якщо в mock-даних є записи або замовлення закладу; `409 currency_mismatch` з `networkCurrency`. Новий заклад без `currency` отримує `UAH`.
+- Фікстура `LocationDto` для тестів:
+```json
+{ "id": "5b0c7e2a-6d1f-4c3b-9a8e-2f1d0c9b8a71", "name": "Salon Mokotów", "address": "ul. Puławska 12, Warszawa", "phone": null,
+  "timezone": "Europe/Warsaw", "currency": "PLN", "isActive": true, "workingHours": null, "latitude": null, "longitude": null }
+```
+  Дані синтетичні, реальних адрес і телефонів не використовувати.
+
+### §37.8. Тест-вимоги
+- **DB (I18N-03):** дефолт `UAH` для наявних і нових рядків; CHECK відхиляє `'EUR'`, `'pln'`; CHECK `beauty_product_orders` приймає `PLN`; RLS-ізоляція без змін; `beautycrm_catalog` → `42501` на `currency`; `Down` з `RAISE` за наявності `PLN`-рядків і успішний за їх відсутності; Up → Down → Up.
+- **Backend (I18N-04):** POST без поля → `UAH`; `invalid_currency` для всіх видів «іншого значення» (§37.3); PUT з тією самою валютою за наявності записів → `200`; `currency_locked` окремо для запису (зокрема скасованого), замовлення й платежу; `currency_mismatch` з неактивним закладом іншої валюти й `networkCurrency` у тілі; гонка двох паралельних POST перших закладів з різними валютами в порожньому tenant → один `201`, один `409 currency_mismatch`; гонка PUT зміни валюти й P2 → або замовлення відхилено/створено до зміни й PUT отримує `currency_locked`, або зміна пройшла до замовлення; знімок валюти замовлення; P1/P2/P4/P5 для `PLN`-закладу → `404 product_orders_disabled` + `reason`; запобіжник P4 і reconcile для `PLN`-замовлення → `409 online_payment_unavailable`, без виклику `IPaymentService` (spy) і без рядка `beauty_payments`; `PublicLocationDto` не містить `currency`.
+- **Frontend (I18N-07):** `requireTimeZone`/`requireCurrency` (валідне значення, відсутнє, невалідне, warn лише в dev); дефолти форми за мовою й за валютою мережі; тексти трьох 409 і `invalid_currency`; форматування сум закладу `PLN` і замовлення за знімком.
+
+### §37.9. Задачі (ID із ADR-030 §7; призначає PM)
+| # | Агент | Обсяг | Залежить від |
+|---|---|---|---|
+| I18N-03 | database-engineer | §37.1–§37.2: міграція, EF `Location.Currency`, тестова схема воркера, DB-тести §37.8 | цей контракт |
+| I18N-04 | backend-developer | §37.3–§37.5: `LocationService` (валідація, `currency_locked`, `currency_mismatch` під advisory-блокуванням), `LocationDto`, знімок валюти в P2 з `FOR SHARE`, гілка `online_payment_unavailable`, тести §37.8 | I18N-03 |
+| I18N-07 | frontend-developer | §37.6–§37.7: типи, `requireTimeZone`/`requireCurrency`, форма закладу, тексти помилок, `useMoneyFormat`, mock. Спершу на mock, інтеграція після I18N-04 | цей контракт, I18N-05 |
+| I18N-10 | database-engineer | PL demo-tenant: заклад `PLN` + `Europe/Warsaw`, синтетичні дані | I18N-04 |
+

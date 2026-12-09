@@ -1,0 +1,26 @@
+{
+  "actions": {
+    "save": "Зберегти",
+    "cancel": "Скасувати",
+    "close": "Закрити",
+    "delete": "Видалити",
+    "retry": "Спробувати ще раз"
+  },
+  "language": {
+    "label": "Мова інтерфейсу",
+    "uk": "Українська",
+    "pl": "Polski"
+  },
+  "counts": {
+    "visits": "{count, plural, one {# запис} few {# записи} many {# записів} other {# запису}}",
+    "completedVisits": "{count, plural, one {# завершений запис} few {# завершені записи} many {# завершених записів} other {# завершеного запису}}"
+  },
+  "emptyValue": "—",
+  "states": {
+    "loading": "Завантаження…",
+    "loadError": "Не вдалося завантажити дані.",
+    "tableLabel": "Таблиця",
+    "tabsLabel": "Розділи",
+    "wait": "Зачекайте…"
+  }
+}

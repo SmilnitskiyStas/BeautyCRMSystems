@@ -103,7 +103,7 @@ describe("файли експорту", () => {
     expect(locationCsv(null, b).content.split("\r\n")[1]).toBe("Разом;0;0;0;0;0,00;0;0;");
   });
   it("акції: колонки порівняння додаються лише з compare", () => {
-    const rows: PromotionStat[] = [{ id: "g", name: "Осінь", period: "постійна", where: "Центр", uses: 3, discountTotal: 300, revenue: 1200, previous: { uses: 1, discountTotal: 100, revenue: 600 } }];
+    const rows: PromotionStat[] = [{ id: "g", name: "Осінь", startsAt: null, endsAt: null, where: ["Центр"], uses: 3, discountTotal: 300, revenue: 1200, previous: { uses: 1, discountTotal: 100, revenue: 600 } }];
     expect(promotionsCsv(rows, "2026-10-01", "2026-10-31", false).content.split("\r\n")[0]).toBe("﻿Акція;Період дії;Заклади;Використань;Виручка, ₴;Віддано знижками, ₴");
     const c = promotionsCsv(rows, "2026-10-01", "2026-10-31", true).content.split("\r\n");
     expect(c[0]).toContain("Використань (попер.);Виручка, ₴ (попер.);Зміна виручки, %");

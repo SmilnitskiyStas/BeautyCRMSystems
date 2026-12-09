@@ -104,7 +104,8 @@ describe("§24.8.1: клікабельні стовпці графіка", () =>
     const b = await bar(/23 жовт/);
     b.focus();
     await user.keyboard("{Enter}");
-    expect(await screen.findByRole("dialog", { name: /Деталі дня/ })).toBeInTheDocument();
+    const dlg = await screen.findByRole("dialog", { name: /Деталі дня/ });
+    await waitFor(() => expect(within(dlg).getByRole("heading", { name: /Деталі дня/ })).toHaveFocus()); // Esc обробляє діалог лише коли фокус у ньому
     await user.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     b.focus();
@@ -139,7 +140,7 @@ describe("§24.8.1: клікабельні стовпці графіка", () =>
     await waitFor(() => expect(within(dlg).getByRole("heading", { name: /Деталі дня/ })).toHaveFocus());
     await user.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(b).toHaveFocus();
+    await waitFor(() => expect(b).toHaveFocus());
   });
 
   it("Tab не виходить за межі діалогу (пастка фокуса)", async () => {

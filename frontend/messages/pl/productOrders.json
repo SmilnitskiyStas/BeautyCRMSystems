@@ -1,0 +1,113 @@
+{
+  "title": "Zamówienia",
+  "subtitle": "Zamówienia produktów od klientów: wydanie, anulowanie ze zwrotem, sprawdzenie płatności",
+  "status": {
+    "pending_payment": "Oczekuje na płatność",
+    "paid": "Opłacone, do wydania",
+    "fulfilled": "Wydane",
+    "cancelled": "Anulowane",
+    "expired": "Przeterminowane",
+    "refunded": "Zwrócono pieniądze"
+  },
+  "filter": {
+    "open": "Opłacone do wydania",
+    "all": "Wszystkie",
+    "fulfilled": "Wydane",
+    "cancelled": "Anulowane",
+    "refunded": "Zwrócone",
+    "expired": "Przeterminowane"
+  },
+  "payment": {
+    "pending": "Oczekuje na płatność",
+    "paid": "Opłacone",
+    "failed": "Nieudana",
+    "refunded": "Zwrócona"
+  },
+  "source": {
+    "web": "Strona",
+    "ios": "Aplikacja iOS",
+    "android": "Aplikacja Android"
+  },
+  "closeReason": {
+    "client": "Anulowane przez klienta",
+    "staff": "Anulowane przez salon",
+    "stock_unavailable": "Produkt skończył się w trakcie płatności",
+    "expired": "Minął czas na płatność",
+    "payment_failed": "Płatność nieudana"
+  },
+  "phoneHidden": "Telefon ukryty, kończy się na {digits}",
+  "paymentInProgress": "Płatność w toku",
+  "refundInProgress": "Zwrot w toku",
+  "cancelPaid": "Kwota {total} zostanie w całości zwrócona klientowi, a produkt wróci do magazynu.",
+  "cancelUnpaid": "Zamówienie nie jest jeszcze opłacone: rezerwacja produktu zostanie zdjęta, pieniądze nie są pobierane.",
+  "cancelRefundButton": "Anuluj i zwróć {total}",
+  "cancelButton": "Anuluj zamówienie",
+  "reasonTooLong": "Powód: do {max} znaków.",
+  "apiError": {
+    "invalid_status": "Błąd techniczny filtra. Odśwież stronę.",
+    "location_not_found": "Nie znaleziono salonu."
+  },
+  "details": {
+    "status": "Status",
+    "location": "Salon",
+    "client": "Klient",
+    "created": "Utworzono",
+    "reservedUntil": "Rezerwacja do",
+    "payment": "Płatność",
+    "attempts": "{status}, próby: {count}",
+    "noPayment": "Nie było jeszcze płatności",
+    "fulfilled": "Wydano",
+    "closed": "Zamknięto",
+    "refunded": "Zwrócono",
+    "note": "Notatka",
+    "linesCaption": "Pozycje zamówienia {number}",
+    "product": "Produkt",
+    "quantity": "Ilość",
+    "price": "Cena",
+    "sum": "Kwota",
+    "total": "Razem: {total}"
+  },
+  "dialog": {
+    "title": "Zamówienie {number}",
+    "fulfilled": "Zamówienie {number} wydane klientowi.",
+    "cancelledRefund": "Zamówienie anulowane. Klient otrzyma zwrot {total}, produkt wrócił do magazynu.",
+    "cancelled": "Zamówienie anulowane.",
+    "paymentConfirmed": "Płatność potwierdzona: zamówienie opłacone i gotowe do wydania.",
+    "paymentChecked": "Płatność sprawdzona. Status: {status}.",
+    "fulfilling": "Wydawanie…",
+    "confirmFulfill": "Potwierdź wydanie",
+    "back": "Wstecz",
+    "cancelling": "Anulowanie…",
+    "fulfill": "Wydaj",
+    "checking": "Sprawdzanie…",
+    "checkPayment": "Sprawdź płatność",
+    "cancel": "Anuluj",
+    "close": "Zamknij",
+    "fulfillText": "Potwierdź przekazanie produktu klientowi ({name}). Po wydaniu zamówienie zostaje zamknięte, a stan zdjęty z magazynu.",
+    "clientFallback": "klient",
+    "reason": "Powód (opcjonalnie)",
+    "reasonHint": "Do {max} znaków. Widoczne tylko dla pracowników. Wpisano: {count}.",
+    "paymentPending": "Płatność jest jeszcze przetwarzana. Zamówienie można anulować po sprawdzeniu płatności."
+  },
+  "list": {
+    "notFound": "Nie znaleziono zamówienia {number} dla tych warunków.",
+    "emptyOpen": "Brak opłaconych zamówień do wydania.",
+    "empty": "Brak zamówień dla tych warunków.",
+    "caption": "Zamówienia produktów",
+    "date": "Data",
+    "positions": "Pozycje",
+    "openAria": "Otwórz zamówienie {number}"
+  },
+  "search": {
+    "numberError": "Podaj numer cyframi, na przykład 1042.",
+    "statusGroup": "Status zamówienia",
+    "from": "Utworzone od",
+    "to": "Utworzone do",
+    "aria": "Szukanie po numerze",
+    "number": "Numer zamówienia",
+    "hint": "Działa razem z filtrami statusu i okresu",
+    "find": "Szukaj",
+    "reset": "Wyczyść"
+  },
+  "size": "{lines} {lines, plural, one {pozycja} few {pozycje} many {pozycji} other {pozycji}}, {items} szt."
+}

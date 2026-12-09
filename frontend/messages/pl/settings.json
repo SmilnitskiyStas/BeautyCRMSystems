@@ -1,0 +1,133 @@
+{
+  "validation": {
+    "number": "Podaj liczbę",
+    "integer": "Tylko liczba całkowita",
+    "window": "Od 0 do 720",
+    "percent": "Od 0 do 100",
+    "maxChars": "Maksymalna liczba znaków: {max}",
+    "termsTooLong": "Własny tekst warunków może mieć maksymalnie {max} znaków."
+  },
+  "saveFailed": "Nie udało się zapisać ustawień. Spróbuj ponownie.",
+  "readOnly": "Te ustawienia może zmieniać tylko właściciel. Widzisz aktualne wartości.",
+  "window": {
+    "label": "Okno odwołania, godzin przed wizytą",
+    "suffix": "godz.",
+    "hint": "Od 0 do 720. Odwołanie w tym czasie przed rozpoczęciem (włącznie z granicą) jest uznawane za późne."
+  },
+  "refund": {
+    "inWindow": "Zwrot przy odwołaniu na {w} godz. lub mniej",
+    "outside": "Zwrot przy odwołaniu wcześniej niż {w} godz.",
+    "hint": "Od 0 do 100.",
+    "title": "Zwrot środków"
+  },
+  "fee": {
+    "title": "Prowizja",
+    "deduct": "Potrącaj prowizję z kwoty zwrotu",
+    "hintOn": "Od 0 do 100. Odejmowana od kwoty zwrotu.",
+    "hintOff": "Nie jest stosowana, gdy prowizja jest wyłączona, ale wartość musi być od 0 do 100."
+  },
+  "example": "Przykład: płatność {amount}, odwołanie na {w} godz. lub mniej — zwrócimy <b>{inWindow}</b>; wcześniej — <b>{outside}</b>.",
+  "client": {
+    "legend": "Co widzi klient",
+    "show": "Pokazuj klientowi warunki odwołania w aplikacji",
+    "showHint": "Zasady zwrotu środków obowiązują niezależnie od tego, czy klient widzi tekst.",
+    "custom": "Własny tekst warunków (opcjonalnie)",
+    "placeholder": "Na przykład: Bezpłatne odwołanie na dobę przed wizytą.",
+    "customHint": "Jeśli pole jest wypełnione, klient zobaczy ten tekst zamiast automatycznego. Pozostaw puste, aby pokazywać tekst automatyczny.",
+    "preview": "Tak zobaczy to klient",
+    "hidden": "Blok warunków jest ukryty"
+  },
+  "saved": "Ustawienia zapisane.",
+  "saving": "Zapisywanie…",
+  "title": "Ustawienia",
+  "subtitle": "Zwroty, przypomnienia dla klientów i asystent AI",
+  "telegramState": {
+    "none": "Nie połączono",
+    "pending": "Oczekuje na potwierdzenie w bocie",
+    "awaitingConfirmation": "Potwierdź w Telegramie",
+    "active": "Połączono"
+  },
+  "announce": {
+    "awaiting": "Czat odebrany. Potwierdź połączenie w Telegramie.",
+    "active": "Powiadomienia Telegram połączone.",
+    "pending": "Link utworzony. Otwórz go w Telegramie.",
+    "disconnected": "Powiadomienia Telegram rozłączone.",
+    "incomplete": "Łączenie niedokończone."
+  },
+  "revoke": {
+    "user_unlink": "Telegram rozłączony.",
+    "bot_stop": "Powiadomienia wyłączone poleceniem /stop w bocie.",
+    "declined": "Połączenie anulowane w bocie.",
+    "replaced": "Poprzedni link zastąpiono nowym.",
+    "expired": "Link wygasł. Utwórz nowy.",
+    "bot_blocked": "Bot zablokowany w Telegramie — połącz ponownie.",
+    "chat_not_found": "Nie znaleziono czatu w Telegramie — połącz ponownie.",
+    "user_deactivated": "Twoje konto zostało wyłączone, więc powiadomienia rozłączono.",
+    "role_changed": "Rola się zmieniła, więc powiadomienia rozłączono.",
+    "tenant_inactive": "Działalność salonu zawieszona, więc powiadomienia rozłączono."
+  },
+  "telegramError": {
+    "telegram_alerts_disabled": "Powiadomienia w Telegramie są na razie niedostępne",
+    "forbidden_role": "Powiadomienia Telegram może połączyć tylko właściciel",
+    "telegram_already_linked": "Telegram jest już połączony. Najpierw go rozłącz",
+    "telegram_channel_unavailable": "Salon nie ma aktywnego bota Telegram. Połącz go w sekcji „Kanały”",
+    "telegram_channel_required": "Wybierz bota do powiadomień",
+    "channel_not_found": "Nie znaleziono bota",
+    "telegram_bot_unavailable": "Nie udało się połączyć z Telegramem. Spróbuj później",
+    "rate_limited": "Zbyt wiele prób. Spróbuj później"
+  },
+  "actionFailed": "Nie udało się wykonać działania. Spróbuj ponownie.",
+  "countdown": {
+    "validUntil": "Ważny do {time}",
+    "left": "(pozostało {left})",
+    "expired": "— link wygasł"
+  },
+  "claim": {
+    "confirmed": "Potwierdzono w bocie: {date}",
+    "notYou": "Jeśli to nie Ty — naciśnij „Rozłącz”",
+    "received": "Czat odebrany. Otwórz Telegram i naciśnij przycisk potwierdzenia w odpowiedniej wiadomości bota."
+  },
+  "link": {
+    "copied": "Link skopiowany.",
+    "copyFailed": "Nie udało się skopiować. Użyj przycisku „Otwórz Telegram”.",
+    "creating": "Tworzenie linku…",
+    "ttl": "Link jest ważny {minutes} min.",
+    "instructions": "Otwórz Telegram przez link i naciśnij „Start” w bocie. Następnie potwierdź połączenie w bocie.",
+    "instructionsNamed": "Otwórz Telegram przez link i naciśnij „Start” w bocie „{name}”. Następnie potwierdź połączenie w bocie.",
+    "open": "Otwórz Telegram (w nowej karcie)",
+    "copy": "Kopiuj link",
+    "once": "Link jest wyświetlany tylko raz i nie jest już dostępny. Utwórz nowy, aby kontynuować.",
+    "renew": "Utwórz nowy link"
+  },
+  "stateLabel": "Stan: {state}",
+  "attention": "Uwaga: {text}",
+  "disabledNote": "Na razie niedostępne. Powiadomienia w Telegramie nie są jeszcze włączone dla Twojej firmy.",
+  "pickBot": "Wybierz bota do powiadomień",
+  "connect": "Połącz",
+  "needConsent": "Aby połączyć, zaznacz zgodę.",
+  "pickBotFromList": "Wybierz bota z listy.",
+  "connected": {
+    "plain": "Połączono.",
+    "date": "Połączono {date}.",
+    "bot": "Połączono, bot „{name}”.",
+    "dateBot": "Połączono {date}, bot „{name}”."
+  },
+  "delivery": {
+    "last": "Ostatnie dostarczenie: {date}.",
+    "none": "Nie wysłano jeszcze powiadomień."
+  },
+  "disconnect": {
+    "button": "Rozłącz",
+    "running": "Rozłączanie…",
+    "title": "Rozłączyć powiadomienia Telegram?",
+    "info": "Powiadomienia magazynowe przestaną przychodzić w Telegramie, a identyfikator Twojego czatu zostanie usunięty. Można połączyć ponownie w dowolnej chwili."
+  },
+  "cardTitle": "Powiadomienia magazynowe w Telegramie",
+  "notifications": {
+    "title": "Powiadomienia",
+    "subtitle": "Służbowe powiadomienia magazynowe w Telegramie dla właściciela",
+    "unavailable": "Powiadomienia magazynowe w Telegramie są dostępne tylko dla właściciela po włączeniu modułu „Magazyn”.",
+    "toSettings": "Do ustawień",
+    "link": "Powiadomienia magazynowe w Telegramie"
+  }
+}

@@ -1,20 +1,19 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { currencySymbol } from "../service-costs";
+import { useInventoryText } from "../use-i18n-helpers";
 import { todayInZone } from "../../beauty-shared/zone-time";
 import { useBatches, useCreateReceipt, useCreateTransfer, useCreateWriteOff, useInventoryProducts, useSuppliers } from "../hooks/use-inventory";
 import {
-  REASON_LABEL,
+  REASONS,
   REASONS_NEEDING_NOTE,
   emptyLine,
-  formatQuantity,
   formatYmd,
-  humanizeInventoryError,
   nextAttempt,
   parsePrice,
   parseQuantity,
   shortageLines,
-  unitShort,
   validateLines,
   validateReceiptHeader,
   validateWriteOffHeader,
@@ -30,14 +29,9 @@ import { PrimaryButton, SecondaryButton } from "./ui";
 
 export type OperationKindForm = "receipt" | "write_off" | "transfer";
 
-const TITLE: Record<OperationKindForm, string> = { receipt: "Надходження товару", write_off: "Списання товару", transfer: "Переміщення між закладами" };
-const SUBMIT: Record<OperationKindForm, string> = { receipt: "Зберегти надходження", write_off: "Списати", transfer: "Перемістити" };
-
 /** Ключі рядків для React (лише локальні, на сервер не йдуть). */
 let lineSeq = 0;
 const newLine = () => emptyLine(`l${++lineSeq}`);
-
-const REASONS = Object.keys(REASON_LABEL) as WriteOffReason[];
 
 /**
  * Форми надходження / списання / переміщення (§32.4–§32.5) у `ModalDialog`. Усі `POST` шлють `Idempotency-Key`: ключ живе, поки
@@ -56,6 +50,8 @@ export function OperationDialog({
   onClose: () => void;
   onDone: (op: Operation) => void;
 }) {
+  const inv = useInventoryText();
+  const t = inv.t;
   const manageable = scope.locations.filter((l) => l.canManage && (kind === "write_off" || l.isActive));
   const fromOptions = scope.locations.filter((l) => l.canManage);
   const [locationId, setLocationId] = useState(
@@ -101,8 +97,8 @@ export function OperationDialog({
       cur.total += b.quantity;
       map.set(b.product.id, cur);
     }
-    return [...map.values()].sort((a, b) => a.ref.name.localeCompare(b.ref.name, "uk"));
-  }, [batchesQ.items]);
+    return [...map.values()].sort((a, b) => inv.fmt.collator().compare(a.ref.name, b.ref.name));
+  }, [batchesQ.items, inv]);
 
   const unitOf = (id: string): StockUnit | undefined =>
     kind === "receipt" ? products.items.find((p) => p.id === id)?.unit : stockProducts.find((p) => p.ref.id === id)?.ref.unit;
@@ -121,15 +117,15 @@ export function OperationDialog({
 
   function validate(): boolean {
     const h: Record<string, string> = {};
-    if (!locationId) h.locationId = "Оберіть заклад.";
-    if (kind === "receipt") Object.assign(h, validateReceiptHeader({ receivedOn, documentNumber, note }, today));
-    if (kind === "write_off") Object.assign(h, validateWriteOffHeader({ reason, note }));
+    if (!locationId) h.locationId = t("valid.pickLocation");
+    if (kind === "receipt") Object.assign(h, validateReceiptHeader({ receivedOn, documentNumber, note }, today, t));
+    if (kind === "write_off") Object.assign(h, validateWriteOffHeader({ reason, note }, t));
     if (kind === "transfer") {
-      if (!toLocationId) h.toLocationId = "Оберіть заклад призначення.";
-      else if (toLocationId === locationId) h.toLocationId = "Оберіть інший заклад призначення.";
-      if (note.trim().length > 500) h.note = "Коментар: до 500 символів.";
+      if (!toLocationId) h.toLocationId = t("valid.pickTarget");
+      else if (toLocationId === locationId) h.toLocationId = t("valid.otherTarget");
+      if (note.trim().length > 500) h.note = t("valid.comment500");
     }
-    const le = validateLines(lines, { unitOf, trackExpiry }, { mode: kind === "receipt" ? "receipt" : "stock", today, canEditCosts });
+    const le = validateLines(lines, { unitOf, trackExpiry }, { mode: kind === "receipt" ? "receipt" : "stock", today, canEditCosts }, t);
     setHeaderErrors(h);
     setLineErrors(le);
     const ok = Object.keys(h).length === 0 && Object.keys(le).length === 0;
@@ -177,18 +173,14 @@ export function OperationDialog({
       const short = shortageLines(e);
       if (short.length > 0) {
         const name = (id: string) => stockProducts.find((p) => p.ref.id === id)?.ref;
-        setServerError(
-          "Недостатньо товару на залишку: " +
-            short
-              .map((s) => {
-                const p = name(s.productId);
-                const fmt = (n: number) => (p ? formatQuantity(n, p.unit) : String(n));
-                return `рядок ${s.line + 1}${p ? ` («${p.name}»)` : ""} - потрібно ${fmt(s.requested)}, доступно ${fmt(s.available)}`;
-              })
-              .join("; ") +
-            ".",
-        );
-      } else setServerError(humanizeInventoryError(e, "Не вдалося зберегти операцію. Спробуйте ще раз."));
+        const text = short.map((s) => {
+          const p = name(s.productId);
+          const q = (n: number) => (p ? inv.quantity(n, p.unit) : String(n));
+          const values = { line: s.line + 1, requested: q(s.requested), available: q(s.available) };
+          return p ? t("operation.shortageLineNamed", { ...values, name: p.name }) : t("operation.shortageLine", values);
+        });
+        setServerError(t("operation.shortage", { lines: text.join("; ") }));
+      } else setServerError(inv.error(e, t("operation.saveError")));
     }
   }
 
@@ -204,16 +196,16 @@ export function OperationDialog({
 
   return (
     <ModalDialog
-      title={TITLE[kind]}
+      title={t(`operation.title.${kind}`)}
       onClose={onClose}
       busy={pending}
       actions={
         <>
           <PrimaryButton disabled={pending || confirming} onClick={submit}>
-            {pending ? "Зберігаємо…" : SUBMIT[kind]}
+            {pending ? t("shared.saving") : t(`operation.submit.${kind}`)}
           </PrimaryButton>
           <SecondaryButton disabled={pending} onClick={onClose}>
-            Скасувати
+            {t("shared.cancel")}
           </SecondaryButton>
         </>
       }
@@ -225,14 +217,14 @@ export function OperationDialog({
         }}
         noValidate
         ref={attachInvalid}
-        aria-label={TITLE[kind]}
+        aria-label={t(`operation.title.${kind}`)}
         className="flex flex-col gap-4"
       >
         <RequiredNote />
         <ErrorSummary count={Object.keys(headerErrors).length + Object.values(lineErrors).reduce((n, e) => n + Object.keys(e).length, 0)} />
         <div className="grid gap-3 sm:grid-cols-2">
           <SelectField
-            label={kind === "transfer" ? "Звідки" : "Заклад"}
+            label={kind === "transfer" ? t("operation.from") : t("shared.location")}
             required
             value={locationId}
             onChange={(v) => {
@@ -245,11 +237,11 @@ export function OperationDialog({
           />
           {kind === "transfer" ? (
             <SelectField
-              label="Куди"
+              label={t("operation.to")}
               required
               value={toLocationId}
               onChange={setToLocationId}
-              placeholder="Оберіть заклад"
+              placeholder={t("operation.pickLocation")}
               options={scope.locations.filter((l) => l.canManage && l.isActive && l.id !== locationId).map((l) => ({ value: l.id, label: l.name }))}
               error={headerErrors.toLocationId}
             />
@@ -257,30 +249,30 @@ export function OperationDialog({
           {kind === "receipt" ? (
             <>
               <SelectField
-                label="Постачальник"
+                label={t("shared.supplier")}
                 value={supplierId}
                 onChange={setSupplierId}
-                placeholder="Не вказано (з картки товару)"
+                placeholder={t("operation.supplierDefault")}
                 options={suppliers.items.map((s) => ({ value: s.id, label: s.name }))}
               />
-              <InputField label="Номер документа" value={documentNumber} onChange={setDocumentNumber} maxLength={64} error={headerErrors.documentNumber} />
-              <InputField label="Дата надходження" type="date" value={receivedOn} onChange={setReceivedOn} error={headerErrors.receivedOn} hint="Порожньо - сьогодні" />
+              <InputField label={t("operation.documentNumber")} value={documentNumber} onChange={setDocumentNumber} maxLength={64} error={headerErrors.documentNumber} />
+              <InputField label={t("operation.receivedOn")} type="date" value={receivedOn} onChange={setReceivedOn} error={headerErrors.receivedOn} hint={t("operation.emptyToday")} />
             </>
           ) : null}
           {kind === "write_off" ? (
             <SelectField
-              label="Причина"
+              label={t("operation.reason")}
               required
               value={reason}
               onChange={setReason}
-              placeholder="Оберіть причину"
-              options={REASONS.map((r) => ({ value: r, label: REASON_LABEL[r] }))}
+              placeholder={t("operation.pickReason")}
+              options={REASONS.map((r) => ({ value: r, label: t(`reason.${r}`) }))}
               error={headerErrors.reason}
             />
           ) : null}
         </div>
         <InputField
-          label={noteRequired ? "Коментар" : "Коментар (необов’язково)"}
+          label={noteRequired ? t("operation.comment") : t("operation.commentOptional")}
           required={noteRequired}
           value={note}
           onChange={setNote}
@@ -289,14 +281,14 @@ export function OperationDialog({
         />
 
         <fieldset className="m-0 flex min-w-0 flex-col gap-3 border-0 p-0">
-          <legend className="mb-1 text-[13px] font-semibold">Позиції</legend>
+          <legend className="mb-1 text-[13px] font-semibold">{t("operation.positions")}</legend>
           {kind !== "receipt" && locationId && batchesQ.isPending ? (
             <p role="status" className="text-sm text-(--muted)">
-              Завантажуємо залишки закладу…
+              {t("operation.loadingStock")}
             </p>
           ) : null}
           {kind !== "receipt" && !batchesQ.isPending && stockProducts.length === 0 ? (
-            <p className="text-sm text-(--muted)">У цьому закладі немає товарів на залишку.</p>
+            <p className="text-sm text-(--muted)">{t("operation.noStock")}</p>
           ) : null}
           {lines.map((l, i) => (
             <LineEditor
@@ -311,13 +303,14 @@ export function OperationDialog({
               productOptions={
                 kind === "receipt"
                   ? products.items.map((p) => ({ value: p.id, label: p.name }))
-                  : stockProducts.map((p) => ({ value: p.ref.id, label: `${p.ref.name} (є: ${formatQuantity(p.total, p.ref.unit)})` }))
+                  : stockProducts.map((p) => ({ value: p.ref.id, label: t("operation.productHave", { name: p.ref.name, quantity: inv.quantity(p.total, p.ref.unit) }) }))
               }
               batchOptions={batchesQ.items
                 .filter((b) => b.product.id === l.productId)
                 .map((b) => {
                   const expired = b.expiresOn !== null && b.expiresOn < today;
-                  const label = `${b.lotNumber ? `${b.lotNumber}, ` : ""}${b.expiresOn ? `до ${formatYmd(b.expiresOn)}` : "без терміну"}, ${formatQuantity(b.quantity, b.product.unit)}${expired ? " - прострочена" : ""}`;
+                  const base = `${b.lotNumber ? `${b.lotNumber}, ` : ""}${b.expiresOn ? t("operation.batchUntil", { date: formatYmd(b.expiresOn) }) : t("operation.batchNoExpiry")}, ${inv.quantity(b.quantity, b.product.unit)}`;
+                  const label = expired ? t("operation.batchExpired", { label: base }) : base;
                   return { value: b.id, label, disabled: kind === "transfer" && expired };
                 })}
               onChange={(patch) => setLine(l.key, patch)}
@@ -326,7 +319,7 @@ export function OperationDialog({
           ))}
           {lines.length < 100 ? (
             <div>
-              <SecondaryButton onClick={() => setLines((cur) => [...cur, newLine()])}>Додати позицію</SecondaryButton>
+              <SecondaryButton onClick={() => setLines((cur) => [...cur, newLine()])}>{t("operation.addLine")}</SecondaryButton>
             </div>
           ) : null}
         </fieldset>
@@ -334,18 +327,18 @@ export function OperationDialog({
         {confirming ? (
           <div role="group" aria-labelledby="op-confirm-t" aria-describedby="op-confirm-d" className="flex flex-col gap-3 rounded-xl bg-[#FFF1CC] p-4 text-[#5C3900]">
             <p id="op-confirm-t" ref={confirmTitle} tabIndex={-1} className="text-sm font-semibold outline-none">
-              Підтвердіть операцію
+              {t("operation.confirmTitle")}
             </p>
             <p id="op-confirm-d" className="text-sm">
               {kind === "write_off"
-                ? `Списати ${lines.length} поз. із закладу «${fromName}»? Рух не редагується: помилку виправляють лише новим списанням з причиною «${REASON_LABEL.correction}».`
-                : `Перемістити ${lines.length} поз. із «${fromName}» до «${toName}»? Переміщення відбувається одразу, партії зберігають терміни придатності.`}
+                ? t("operation.confirmWriteOff", { count: lines.length, from: fromName, reason: t("reason.correction") })
+                : t("operation.confirmTransfer", { count: lines.length, from: fromName, to: toName })}
             </p>
             <div className="flex flex-wrap gap-2">
               <PrimaryButton disabled={pending} onClick={() => void send()}>
-                {kind === "write_off" ? "Так, списати" : "Так, перемістити"}
+                {kind === "write_off" ? t("operation.yesWriteOff") : t("operation.yesTransfer")}
               </PrimaryButton>
-              <SecondaryButton onClick={() => setConfirming(false)}>Назад</SecondaryButton>
+              <SecondaryButton onClick={() => setConfirming(false)}>{t("shared.back")}</SecondaryButton>
             </div>
           </div>
         ) : null}
@@ -380,53 +373,55 @@ function LineEditor({
   onChange: (patch: Partial<LineDraft>) => void;
   onRemove?: () => void;
 }) {
+  const inv = useInventoryText();
+  const t = inv.t;
   const n = index + 1;
   return (
-    <div role="group" aria-label={`Позиція ${n}`} className="flex flex-col gap-3 rounded-xl border border-(--line-strong) p-3">
+    <div role="group" aria-label={t("operation.line", { n })} className="flex flex-col gap-3 rounded-xl border border-(--line-strong) p-3">
       <SelectField
-        label={`Товар (позиція ${n})`}
+        label={t("operation.lineProduct", { n })}
         required
         value={line.productId}
         onChange={(v) => onChange({ productId: v, batchId: "" })}
-        placeholder="Оберіть товар"
+        placeholder={t("operation.pickProduct")}
         options={productOptions}
         error={errors?.productId}
       />
       <InputField
-        label="Кількість"
+        label={t("shared.quantity")}
         required
         inputMode={quantityInputMode(unit)}
         value={line.quantity}
         onChange={(v) => onChange({ quantity: v })}
-        suffix={unit ? unitShort(unit) : undefined}
-        hint={unit && (unit === "pcs" || unit === "pack") ? "Лише ціле число" : undefined}
+        suffix={unit ? inv.unit(unit) : undefined}
+        hint={unit && (unit === "pcs" || unit === "pack") ? t("operation.integerOnly") : undefined}
         error={errors?.quantity}
       />
       {kind === "receipt" ? (
         <div className="grid gap-3 sm:grid-cols-2">
-          <InputField label="Термін придатності" type="date" value={line.expiresOn} onChange={(v) => onChange({ expiresOn: v })} error={errors?.expiresOn} hint={`Не раніше ${formatYmd(today)}`} />
-          <InputField label="Номер партії" value={line.lotNumber} onChange={(v) => onChange({ lotNumber: v })} maxLength={64} error={errors?.lotNumber} />
+          <InputField label={t("operation.expiry")} type="date" value={line.expiresOn} onChange={(v) => onChange({ expiresOn: v })} error={errors?.expiresOn} hint={t("operation.notEarlier", { date: formatYmd(today) })} />
+          <InputField label={t("operation.lot")} value={line.lotNumber} onChange={(v) => onChange({ lotNumber: v })} maxLength={64} error={errors?.lotNumber} />
           {canEditCosts ? (
-            <InputField label="Закупівельна ціна за одиницю" inputMode="decimal" value={line.unitCost} onChange={(v) => onChange({ unitCost: v })} suffix="₴" error={errors?.unitCost} hint="Порожньо - ціна з картки товару" />
+            <InputField label={t("operation.unitCost")} inputMode="decimal" value={line.unitCost} onChange={(v) => onChange({ unitCost: v })} suffix={currencySymbol(inv.fmt)} error={errors?.unitCost} hint={t("operation.unitCostHint")} />
           ) : null}
         </div>
       ) : (
         <SelectField
-          label="Партія"
+          label={t("operation.batch")}
           value={line.batchId}
           onChange={(v) => onChange({ batchId: v })}
-          placeholder={kind === "transfer" ? "Автоматично (найближчий термін, без прострочених)" : "Автоматично (найближчий термін)"}
+          placeholder={kind === "transfer" ? t("operation.autoTransfer") : t("operation.auto")}
           options={batchOptions}
           disabled={!line.productId}
         />
       )}
       {errors && Object.keys(errors).length > 0 ? (
-        <p className="sr-only">У позиції {n} є помилки</p>
+        <p className="sr-only">{t("operation.lineHasErrors", { n })}</p>
       ) : null}
       {onRemove ? (
         <div>
-          <SecondaryButton onClick={onRemove} aria-label={`Видалити позицію ${n}`}>
-            Видалити позицію
+          <SecondaryButton onClick={onRemove} aria-label={t("operation.removeLineN", { n })}>
+            {t("operation.removeLine")}
           </SecondaryButton>
         </div>
       ) : null}

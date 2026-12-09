@@ -1,0 +1,18 @@
+{
+  "locations": {
+    "title": "Utwórz salon",
+    "action": "Przejdź do salonów"
+  },
+  "staff": {
+    "title": "Dodaj specjalistów",
+    "action": "Przejdź do specjalistów"
+  },
+  "services": {
+    "title": "Dodaj usługi i ceny",
+    "action": "Przejdź do usług"
+  },
+  "title": "Od czego zacząć",
+  "progress": "Wykonane kroki: {done} z {total}",
+  "done": "(wykonane)",
+  "notDone": "(niewykonane)"
+}

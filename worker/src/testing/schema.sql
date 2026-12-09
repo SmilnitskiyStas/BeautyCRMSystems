@@ -9627,3 +9627,26 @@ BEGIN
 END $EF$;
 COMMIT;
 
+START TRANSACTION;
+
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261206153307_beauty_location_currency') THEN
+    ALTER TABLE beauty_locations ADD COLUMN IF NOT EXISTS currency character(3) NOT NULL DEFAULT 'UAH';
+    ALTER TABLE beauty_locations DROP CONSTRAINT IF EXISTS ck_beauty_locations_currency;
+    ALTER TABLE beauty_locations ADD CONSTRAINT ck_beauty_locations_currency CHECK (currency IN ('UAH','PLN'));
+    ALTER TABLE beauty_product_orders DROP CONSTRAINT IF EXISTS ck_beauty_product_orders_currency;
+    ALTER TABLE beauty_product_orders ADD CONSTRAINT ck_beauty_product_orders_currency CHECK (currency IN ('UAH','PLN'));
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261206153307_beauty_location_currency') THEN
+    INSERT INTO "__EFMigrationsHistory" (migration_id, product_version)
+    VALUES ('20261206153307_beauty_location_currency', '8.0.11');
+    END IF;
+END $EF$;
+COMMIT;
+

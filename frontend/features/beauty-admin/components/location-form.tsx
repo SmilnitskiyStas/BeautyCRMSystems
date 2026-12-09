@@ -1,9 +1,11 @@
 "use client";
 
 import { useId, useState, type FormEvent } from "react";
-import { humanizeError } from "@/features/beauty-auth/errors";
-import { useCreateLocation, useUpdateLocation } from "../hooks/use-beauty-admin";
-import { coordinateText, DEFAULT_TIMEZONE, parseCoordinates, timeZoneOptions, validateLocation, type LocationErrors } from "../locations-logic";
+import { useErrorText } from "@/features/beauty-auth/use-error-text";
+import { useLocale, useT, type Currency } from "@/lib/i18n";
+import { CURRENCIES } from "@/lib/i18n/config";
+import { useCreateLocation, useManagedLocations, useUpdateLocation } from "../hooks/use-beauty-admin";
+import { coordinateText, NEW_LOCATION_DEFAULTS, parseCoordinates, timeZoneOptions, validateLocation, type LocationErrors } from "../locations-logic";
 import type { BeautyLocation, LocationInput } from "../types";
 import { CheckRow, ErrorBanner, SuccessBanner, TextField, ERROR_TEXT } from "./staff-parts";
 import { Card, FIELD_INPUT, FIELD_LABEL, PrimaryButton, SecondaryButton } from "./ui";
@@ -13,22 +15,22 @@ const inputOf = (l: BeautyLocation, isActive = l.isActive !== false): LocationIn
   name: l.name,
   address: l.address ?? "",
   phone: l.phone ?? "",
-  timezone: l.timezone ?? DEFAULT_TIMEZONE,
+  timezone: l.timezone,
+  currency: l.currency,
   isActive,
   isDiscoverable: l.isDiscoverable === true,
 });
 
-const NO_COORDS_TEXT = "Щоб показувати заклад у пошуку, вкажіть координати.";
-
 /** Поле часової зони: пошук по IANA-зонах через datalist (друк `Kyiv` -> `Europe/Kyiv`). */
 function TimeZoneField({ value, onChange, error }: { value: string; onChange: (v: string) => void; error?: string }) {
+  const t = useT("locations");
   const id = useId();
   const listId = `${id}-list`;
   const describedBy = [`${id}-hint`, error ? `${id}-err` : ""].filter(Boolean).join(" ");
   return (
     <div className="flex flex-col gap-1.5">
       <label htmlFor={id} className={FIELD_LABEL}>
-        Часова зона<span aria-hidden="true"> *</span>
+        {t("fields.timezone")}<span aria-hidden="true"> *</span>
       </label>
       <input
         id={id}
@@ -49,7 +51,7 @@ function TimeZoneField({ value, onChange, error }: { value: string; onChange: (v
         ))}
       </datalist>
       <p id={`${id}-hint`} className="text-[13px] text-(--muted)">
-        Почніть вводити назву міста, наприклад Kyiv або Warsaw.
+        {t("form.timezoneHint")}
       </p>
       {error ? (
         <p id={`${id}-err`} className={ERROR_TEXT}>
@@ -73,13 +75,21 @@ export function LocationForm({
   onClose?: () => void;
   onCreated?: (created: BeautyLocation) => void;
 }) {
+  const t = useT("locations");
+  const tc = useT("common");
+  const errorText = useErrorText();
   const create = useCreateLocation();
   const update = useUpdateLocation(location?.id ?? "");
   const isEdit = location !== null;
   const wasActive = location ? location.isActive !== false : true;
+  const locale = useLocale();
+  const network = useManagedLocations(!isEdit).data;
+  const currencyId = useId();
   const [values, setValues] = useState<LocationInput>(
-    location ? inputOf(location) : { name: "", address: "", phone: "", timezone: DEFAULT_TIMEZONE, isActive: true, isDiscoverable: false },
+    location ? inputOf(location) : { name: "", address: "", phone: "", timezone: NEW_LOCATION_DEFAULTS[locale].timezone, isActive: true, isDiscoverable: false },
   );
+  // Поки користувач не обрав валюту нового закладу: валюта мережі, а без закладів - за мовою.
+  const currency = values.currency ?? network?.[0]?.currency ?? NEW_LOCATION_DEFAULTS[locale].currency;
   const coordsHintId = useId();
   const discoverHintId = useId();
   const discoverErrId = useId();
@@ -94,20 +104,21 @@ export function LocationForm({
     setSaved(null);
     if (k === "isActive") setConfirmingOff(false);
   };
-  const liveCoords = parseCoordinates(lat, lon);
+  const liveCoords = parseCoordinates(lat, lon, t);
   const noCoordsWarning = values.isDiscoverable === true && lat.trim() === "" && lon.trim() === "" && liveCoords.latitude === null;
   const pending = create.isPending || update.isPending;
 
   async function save() {
     setServerError(null);
-    const coords = parseCoordinates(lat, lon);
+    const coords = parseCoordinates(lat, lon, t);
     // Редагування завжди шле пару (порожня = очистити); створення - лише якщо задано.
     const hasCoords = coords.latitude !== null && coords.longitude !== null;
-    const payload: LocationInput = location || hasCoords ? { ...values, latitude: coords.latitude, longitude: coords.longitude } : values;
+    const base: LocationInput = { ...values, currency };
+    const payload: LocationInput = location || hasCoords ? { ...base, latitude: coords.latitude, longitude: coords.longitude } : base;
     try {
       if (location) {
         await update.mutateAsync(payload);
-        setSaved("Зміни збережено.");
+        setSaved(t("profileSaved"));
         setConfirmingOff(false);
       } else {
         const created = await create.mutateAsync(payload);
@@ -116,17 +127,17 @@ export function LocationForm({
       }
     } catch (err) {
       setConfirmingOff(false);
-      setServerError(humanizeError(err, "Не вдалося зберегти заклад. Спробуйте ще раз."));
+      setServerError(errorText.error(err, t("form.saveFailed")));
     }
   }
 
   function submit(e: FormEvent) {
     e.preventDefault();
     setSaved(null);
-    const coords = parseCoordinates(lat, lon);
-    const next: LocationErrors = { ...validateLocation(values), ...coords.errors };
+    const coords = parseCoordinates(lat, lon, t);
+    const next: LocationErrors = { ...validateLocation(values, t), ...coords.errors };
     if (values.isDiscoverable && (coords.latitude === null || coords.longitude === null) && !coords.errors.latitude && !coords.errors.longitude) {
-      next.isDiscoverable = NO_COORDS_TEXT;
+      next.isDiscoverable = t("form.noCoords");
     }
     setErrors(next);
     if (Object.keys(next).length > 0) return;
@@ -138,24 +149,36 @@ export function LocationForm({
   }
 
   const body = (
-    <form onSubmit={submit} noValidate className="flex flex-col gap-5" aria-label={isEdit ? "Основне про заклад" : "Новий заклад"}>
-      {isEdit ? null : <h2 className="text-lg font-semibold">Новий заклад</h2>}
+    <form onSubmit={submit} noValidate className="flex flex-col gap-5" aria-label={isEdit ? t("form.editLabel") : t("form.newTitle")}>
+      {isEdit ? null : <h2 className="text-lg font-semibold">{t("form.newTitle")}</h2>}
       <div className="grid gap-4 sm:grid-cols-2">
-        <TextField label="Назва" required autoComplete="off" maxLength={100} value={values.name} onChange={(v) => set("name", v)} error={errors.name} />
+        <TextField label={t("fields.name")} required autoComplete="off" maxLength={100} value={values.name} onChange={(v) => set("name", v)} error={errors.name} />
         {isEdit ? (
-          <TextField label="Телефон" type="tel" autoComplete="off" value={values.phone} onChange={(v) => set("phone", v)} error={errors.phone} hint="Необов’язково" />
+          <TextField label={t("fields.phone")} type="tel" autoComplete="off" value={values.phone} onChange={(v) => set("phone", v)} error={errors.phone} hint={t("form.optional")} />
         ) : null}
-        <TextField label="Адреса" autoComplete="off" maxLength={200} value={values.address} onChange={(v) => set("address", v)} error={errors.address} hint="Необов’язково" />
+        <TextField label={t("fields.address")} autoComplete="off" maxLength={200} value={values.address} onChange={(v) => set("address", v)} error={errors.address} hint={t("form.optional")} />
         <TimeZoneField value={values.timezone} onChange={(v) => set("timezone", v)} error={errors.timezone} />
+        <div className="flex flex-col gap-1.5">
+          <label htmlFor={currencyId} className={FIELD_LABEL}>
+            {t("fields.currency")}
+          </label>
+          <select id={currencyId} value={currency} onChange={(e) => set("currency", e.target.value as Currency)} className={FIELD_INPUT}>
+            {CURRENCIES.map((c) => (
+              <option key={c} value={c}>
+                {t(`currency.${c}`)}
+              </option>
+            ))}
+          </select>
+        </div>
       </div>
       <fieldset aria-describedby={coordsHintId} className="m-0 flex min-w-0 flex-col gap-2 border-0 p-0">
-        <legend className="mb-1 text-[13px] font-semibold">Координати (необов’язково)</legend>
+        <legend className="mb-1 text-[13px] font-semibold">{t("form.coordsLegend")}</legend>
         <p id={coordsHintId}className="text-[13px] text-(--muted)">
-          Для сортування закладів за геолокацією клієнта; необов’язково. Вкажіть обидва поля або жодного. Скопіюйте з Google Maps: правий клік — координати.
+          {t("form.coordsHint")}
         </p>
         <div className="grid gap-4 sm:grid-cols-2">
           <TextField
-            label="Широта"
+            label={t("form.latitude")}
             inputMode="decimal"
             autoComplete="off"
             value={lat}
@@ -164,10 +187,10 @@ export function LocationForm({
               setSaved(null);
             }}
             error={errors.latitude}
-            hint="Від −90 до 90, наприклад 50.4501"
+            hint={t("form.latHint")}
           />
           <TextField
-            label="Довгота"
+            label={t("form.longitude")}
             inputMode="decimal"
             autoComplete="off"
             value={lon}
@@ -176,12 +199,12 @@ export function LocationForm({
               setSaved(null);
             }}
             error={errors.longitude}
-            hint="Від −180 до 180, наприклад 30.5234"
+            hint={t("form.lonHint")}
           />
         </div>
       </fieldset>
       <fieldset className="m-0 flex min-w-0 flex-col gap-1 border-0 p-0">
-        <legend className="mb-1 text-[13px] font-semibold">Публічний пошук</legend>
+        <legend className="mb-1 text-[13px] font-semibold">{t("form.searchLegend")}</legend>
         <label className="flex min-h-11 min-w-0 cursor-pointer items-center gap-3 text-sm">
           <input
             type="checkbox"
@@ -190,38 +213,38 @@ export function LocationForm({
             aria-describedby={[discoverHintId, errors.isDiscoverable || noCoordsWarning ? discoverErrId : ""].filter(Boolean).join(" ")}
             className="size-5 flex-none accent-(--accent)"
           />
-          <span className="min-w-0 break-words">Показувати в пошуку застосунку</span>
+          <span className="min-w-0 break-words">{t("form.discoverable")}</span>
         </label>
         <p id={discoverHintId} className="text-[13px] text-(--muted)">
-          Клієнти знаходять заклад у мобільному застосунку за геолокацією лише якщо вказано координати. За замовчуванням вимкнено.
+          {t("form.discoverableHint")}
         </p>
         {errors.isDiscoverable || noCoordsWarning ? (
           <p id={discoverErrId} role="alert" className={ERROR_TEXT}>
-            {NO_COORDS_TEXT}
+            {t("form.noCoords")}
           </p>
         ) : null}
       </fieldset>
       {isEdit ? (
         <fieldset className="m-0 flex min-w-0 flex-col gap-1 border-0 p-0">
-          <legend className="mb-1 text-[13px] font-semibold">Статус</legend>
+          <legend className="mb-1 text-[13px] font-semibold">{t("fields.status")}</legend>
           <CheckRow
-            label="Заклад активний"
-            hint="Неактивний заклад не показується в онлайн-записі й у слотах. Наявні записи й графіки зберігаються."
+            label={t("form.active")}
+            hint={t("form.activeHint")}
             checked={values.isActive}
             onChange={(on) => set("isActive", on)}
           />
         </fieldset>
       ) : null}
       {confirmingOff ? (
-        <div role="alertdialog" aria-label="Підтвердження деактивації" className="flex flex-col gap-3 rounded-xl bg-[#FFF1CC] p-4 text-[#5C3900]">
+        <div role="alertdialog" aria-label={t("form.deactivateLabel")} className="flex flex-col gap-3 rounded-xl bg-[#FFF1CC] p-4 text-[#5C3900]">
           <p className="text-sm">
-            Заклад зникне з онлайн-запису. Якщо є майбутні записи, система не дозволить деактивувати — спершу перенесіть або скасуйте їх.
+            {t("form.deactivateInfo")}
           </p>
           <div className="flex flex-wrap gap-2">
             <PrimaryButton disabled={pending} onClick={() => void save()}>
-              Так, деактивувати
+              {t("form.deactivateConfirm")}
             </PrimaryButton>
-            <SecondaryButton onClick={() => set("isActive", true)}>Залишити активним</SecondaryButton>
+            <SecondaryButton onClick={() => set("isActive", true)}>{t("form.keepActive")}</SecondaryButton>
           </div>
         </div>
       ) : null}
@@ -229,9 +252,9 @@ export function LocationForm({
       {saved ? <SuccessBanner>{saved}</SuccessBanner> : null}
       <div className="flex flex-wrap gap-2">
         <PrimaryButton type="submit" disabled={pending}>
-          {pending ? "Зберігаємо…" : isEdit ? "Зберегти" : "Додати заклад"}
+          {pending ? t("saving") : isEdit ? tc("actions.save") : t("add")}
         </PrimaryButton>
-        {onClose ? <SecondaryButton onClick={onClose}>{isEdit ? "Закрити" : "Скасувати"}</SecondaryButton> : null}
+        {onClose ? <SecondaryButton onClick={onClose}>{isEdit ? tc("actions.close") : tc("actions.cancel")}</SecondaryButton> : null}
       </div>
     </form>
   );

@@ -1,13 +1,14 @@
-/** Форматування сум, тривалості й часу для UI адмінки. */
+/**
+ * Форматування сум, тривалості й часу для UI адмінки. Тонкий адаптер над `@/lib/i18n/format` (uk/UAH) на час
+ * міграції (ADR-030 §2.3): видалити, коли мігрує останній споживач.
+ */
+import { activeMoney } from "@/lib/i18n/currency";
+import * as fmt from "@/lib/i18n/format";
 
-export function money(n: number): string {
-  return `${n.toLocaleString("uk-UA").replace(/ | /g, " ")} ₴`;
-}
+const UK = { locale: "uk" } as const;
+const ukMoney = () => ({ ...UK, ...activeMoney() });
 
-/** Сума або `fallback` (за замовчуванням «—»), коли поле відсутнє через права (§30.5): відсутнє не дорівнює 0. */
-export function moneyOrDash(n: number | null | undefined, fallback = "—"): string {
-  return typeof n === "number" && Number.isFinite(n) ? money(n) : fallback;
-}
+export const money = (n: number): string => fmt.money(ukMoney(), n);
 
 export function durationLabel(minutes: number): string {
   const h = Math.floor(minutes / 60);
@@ -55,78 +56,18 @@ export function addDaysIso(ymd: string, n: number): string {
 }
 
 /** «5 жовт.» з `YYYY-MM-DD`. */
-export function shortDate(ymd: string): string {
-  return new Date(UTC(ymd)).toLocaleDateString("uk-UA", { day: "numeric", month: "short", timeZone: "UTC" });
-}
+export const shortDate = (ymd: string): string => fmt.shortDate(UK, ymd);
 
-export function dateRangeLabel(from: string, to: string): string {
-  return from === to ? shortDate(from) : `${shortDate(from)} – ${shortDate(to)}`;
-}
-
-/** «5 жовт., 10:30» з `YYYY-MM-DDTHH:mm`. */
-const HAS_OFFSET = /(Z|[+-]\d{2}:\d{2})$/;
-
-/**
- * "5 жовт., 10:30". Рядок з Z/зсувом (backend часто віддає UTC) НЕ обрізаємо: розбираємо як момент часу й
- * форматуємо в зоні закладу (`timeZone`), а без неї - у зоні браузера. Локальний `YYYY-MM-DDTHH:mm` - як є.
- */
-export function dateTimeLabel(startsAt: string, timeZone?: string): string {
-  if (HAS_OFFSET.test(startsAt)) {
-    const d = new Date(startsAt);
-    if (!Number.isNaN(d.getTime())) {
-      const parts = (tz?: string) => {
-        const f = new Intl.DateTimeFormat("en-CA", {
-          timeZone: tz,
-          year: "numeric",
-          month: "2-digit",
-          day: "2-digit",
-          hour: "2-digit",
-          minute: "2-digit",
-          hourCycle: "h23",
-        });
-        return Object.fromEntries(f.formatToParts(d).map((p) => [p.type, p.value])) as Record<string, string>;
-      };
-      let p: Record<string, string>;
-      try {
-        p = parts(timeZone);
-      } catch {
-        p = parts(undefined);
-      }
-      return `${shortDate(`${p.year}-${p.month}-${p.day}`)}, ${p.hour}:${p.minute}`;
-    }
-  }
-  return `${shortDate(startsAt.slice(0, 10))}, ${startsAt.slice(11, 16)}`;
-}
-
-/** Підписи 7 днів тижня «Пн 26»... від понеділка `weekStart` (`YYYY-MM-DD`). */
-export function weekDayLabels(weekStart: string): string[] {
-  return Array.from({ length: 7 }, (_, i) => {
-    const d = new Date(UTC(addDaysIso(weekStart, i)));
-    const wd = d.toLocaleDateString("uk-UA", { weekday: "short", timeZone: "UTC" }).replace(/^./, (c) => c.toUpperCase());
-    return `${wd} ${d.getUTCDate()}`;
-  });
-}
-
-/** «Тиждень 26 жовтня – 1 листопада». */
-export function weekRangeLabel(weekStart: string): string {
-  const f = (ymd: string) => new Date(UTC(ymd)).toLocaleDateString("uk-UA", { day: "numeric", month: "long", timeZone: "UTC" });
-  return `Тиждень ${f(weekStart)} – ${f(addDaysIso(weekStart, 6))}`;
-}
+export const dateRangeLabel = (from: string, to: string): string => fmt.dateRange(UK, from, to);
 
 /**
  * Гроші з копійками лише коли вони є (§24.5: суми `decimal(12,2)`): 900 -> «900 ₴», 111.1 -> «111,10 ₴».
  * Мінус - U+2212, щоб вигляд не залежав від версії ICU.
  */
-export function moneyExact(n: number): string {
-  const cents = Math.round(Math.abs(n) * 100);
-  const body = cents % 100 === 0 ? money(cents / 100) : `${(cents / 100).toLocaleString("uk-UA", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).replace(/[  ]/g, " ")} ₴`;
-  return n < 0 && cents > 0 ? `−${body}` : body;
-}
+export const moneyExact = (n: number): string => fmt.moneyExact(ukMoney(), n);
 
 /** Відсоток із контракту (число 42.5) -> «42,5%»; `null` -> «—». */
-export function percentValue(v: number | null | undefined): string {
-  return v == null ? "—" : `${v.toLocaleString("uk-UA", { maximumFractionDigits: 1 }).replace("-", "−")}%`;
-}
+export const percentValue = (v: number | null | undefined): string => fmt.percent(UK, v);
 
 const COMPLETED_FORMS = ["завершений запис", "завершені записи", "завершених записів"] as const;
 /** «1 завершений запис» / «2 завершені записи» / «5 завершених записів» (лише слово, без числа). */

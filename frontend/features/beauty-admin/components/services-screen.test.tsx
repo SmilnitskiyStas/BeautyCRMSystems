@@ -36,7 +36,7 @@ vi.mock("../api", () => ({
 
 import { ServicesScreen } from "./services-screen";
 
-const loc = (id: string, name: string): BeautyLocation => ({ id, name, address: null, phone: null, timezone: "Europe/Kyiv", isActive: true });
+const loc = (id: string, name: string): BeautyLocation => ({ id, name, address: null, phone: null, timezone: "Europe/Kyiv", currency: "UAH", isActive: true });
 const master = (id: string, services: string[]): StaffMember => ({ id, name: `Майстер ${id}`, phone: null, position: null, isActive: true, services: services.map((s) => ({ id: s, name: s })), locations: [] });
 
 function renderScreen() {

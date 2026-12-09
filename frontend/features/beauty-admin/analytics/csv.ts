@@ -1,6 +1,8 @@
+import { todayIso } from "../format";
+import { currencySymbol } from "../service-costs";
 import { computeDelta } from "./delta";
 import { marginOf } from "./finance";
-import { PAYMENT_LABEL, SOURCE_LABEL } from "./breakdown";
+import { UK_ANALYTICS, type AnalyticsText } from "./text";
 import type { AnalyticsDetails, DetailsItem, LocationBreakdown, LocationStat, NetworkAnalytics, NetworkBreakdown, NetworkSeries, PromotionStat } from "../types";
 
 /**
@@ -46,7 +48,7 @@ function cellText(c: CsvCell): string {
 
 /** Повний файл: BOM + заголовки + рядки, кожен рядок завершується CRLF. */
 export function serializeCsv(headers: string[], rows: CsvCell[][]): string {
-  const lines = [headers.map((h) => escapeField(h)).join(";"), ...rows.map((r) => r.map(cellText).join(";"))];
+  const lines = [headers.map(escapeField).join(";"), ...rows.map((r) => r.map(cellText).join(";"))];
   return `${BOM}${lines.join("\r\n")}\r\n`;
 }
 
@@ -64,7 +66,15 @@ const deltaPct = (cur: number, prev: number) => computeDelta(cur, prev)?.pct ?? 
 
 // ---------- Мережа ----------
 
-const FINANCE_HEADERS = ["Собівартість, ₴", "Виплата майстрам, ₴", "Чистий дохід, ₴", "Маржа, %", "Без собівартості"];
+type CsvKey =
+  | "from" | "to" | "appointments" | "completed" | "cancelled" | "noShow" | "revenue" | "cost" | "payouts" | "netIncome" | "margin" | "withoutCost"
+  | "date" | "time" | "location" | "service" | "master" | "priceOriginal" | "discount" | "promotion" | "priceFinal" | "masterPayout" | "contribution"
+  | "specialist" | "busy" | "available" | "load" | "promoPeriod" | "locations" | "uses" | "discountTotal" | "usesPrev" | "revenuePrev" | "revenueChange";
+
+/** Заголовки мовою інтерфейсу; `{currency}` - символ (або код) валюти мережі. */
+const headerRow = ({ t, fmt }: AnalyticsText, keys: CsvKey[]): string[] => keys.map((k) => t(`csv.${k}`, { currency: currencySymbol(fmt) }));
+
+const FINANCE_KEYS: CsvKey[] = ["cost", "payouts", "netIncome", "margin", "withoutCost"];
 
 interface FinanceCols {
   cost?: number;
@@ -77,22 +87,23 @@ const financeCells = (f: FinanceCols): CsvCell[] => [money(f.cost), money(f.mast
 /** Маржа точки series: у відповіді її немає, клієнт рахує за формулою §24.5. */
 const pointMargin = (net: number | undefined, revenue: number) => (net === undefined ? null : marginOf(net, revenue));
 
-export function networkCsv(net: NetworkAnalytics, series: NetworkSeries, compare: boolean, bd?: NetworkBreakdown): CsvFile {
-  const headers = ["Від", "До", "Записів", "Завершено", "Скасовано", "Не прийшли", "Виручка, ₴", ...FINANCE_HEADERS];
+export function networkCsv(net: NetworkAnalytics, series: NetworkSeries, compare: boolean, bd?: NetworkBreakdown, tx: AnalyticsText = UK_ANALYTICS): CsvFile {
+  const { t: tr } = tx;
+  const headers = headerRow(tx, ["from", "to", "appointments", "completed", "cancelled", "noShow", "revenue", ...FINANCE_KEYS]);
   const rows: CsvCell[][] = series.points.map((p) => [
     date(p.from), date(p.to), int(p.appointments), int(p.completed), int(p.cancelled), int(p.noShow), money(p.revenue),
     ...financeCells({ ...p, marginPercent: pointMargin(p.netIncome, p.revenue) }),
   ]);
   const t = net.totals;
-  rows.push([text("Разом"), date(net.toDate), int(t.appointments), int(t.completed), int(t.cancelled), int(t.noShow), money(t.revenue), ...financeCells(t)]);
+  rows.push([text(tr("csv.total")), date(net.toDate), int(t.appointments), int(t.completed), int(t.cancelled), int(t.noShow), money(t.revenue), ...financeCells(t)]);
   if (compare && net.previous) {
     const p = net.previous;
-    rows.push([text("Попередній період"), date(p.toDate), int(p.appointments), int(p.completed), int(p.cancelled), int(p.noShow), money(p.revenue), ...financeCells(p)]);
+    rows.push([text(tr("csv.previous")), date(p.toDate), int(p.appointments), int(p.completed), int(p.cancelled), int(p.noShow), money(p.revenue), ...financeCells(p)]);
     // Гроші - Δ%; маржа - різниця в п.п. (число, не відсоток від відсотка); «Без собівартості» не порівнюється.
     const moneyDelta = (cur: number | undefined, prev: number | undefined) => (cur === undefined || prev === undefined ? pct(null) : pct(deltaPct(cur, prev)));
     const marginDelta = t.marginPercent == null || p.marginPercent == null ? pct(null) : pct(Math.round((t.marginPercent - p.marginPercent) * 10) / 10);
     rows.push([
-      text("Зміна, %"),
+      text(tr("csv.change")),
       text(""),
       pct(deltaPct(t.appointments, p.appointments)),
       pct(deltaPct(t.completed, p.completed)),
@@ -108,15 +119,15 @@ export function networkCsv(net: NetworkAnalytics, series: NetworkSeries, compare
   }
   if (bd) {
     // Розрізи тієї ж таблиці: мітка у першій колонці, числа в тих самих колонках («Записів», «Завершено», «Виручка»).
-    const blanks = (): CsvCell[] => Array.from({ length: FINANCE_HEADERS.length }, () => text(""));
+    const blanks = (): CsvCell[] => Array.from({ length: FINANCE_KEYS.length }, () => text(""));
     const line = (label: string, v: { appointments?: number; completed?: number; cancelled?: number; noShow?: number; revenue?: number }): CsvCell[] => [
       text(label), text(""), int(v.appointments), int(v.completed), int(v.cancelled), int(v.noShow), money(v.revenue), ...blanks(),
     ];
-    rows.push(line("Знижки", { revenue: bd.discountTotal }));
-    for (const c of bd.categories) rows.push(line(`Категорія: ${c.category ?? "Без категорії"}`, { completed: c.completed, revenue: c.revenue }));
-    for (const x of bd.specialists) rows.push(line(`Спеціаліст: ${x.name}`, x));
-    for (const x of bd.sources) rows.push(line(`Джерело: ${SOURCE_LABEL[x.source]}`, { appointments: x.appointments, revenue: x.revenue }));
-    for (const x of bd.payments) rows.push(line(`Оплата: ${PAYMENT_LABEL[x.method]}`, { completed: x.completed, revenue: x.revenue }));
+    rows.push(line(tr("csv.discounts"), { revenue: bd.discountTotal }));
+    for (const c of bd.categories) rows.push(line(tr("csv.category", { name: c.category ?? tr("noCategory") }), { completed: c.completed, revenue: c.revenue }));
+    for (const x of bd.specialists) rows.push(line(tr("csv.specialistRow", { name: x.name }), x));
+    for (const x of bd.sources) rows.push(line(tr("csv.sourceRow", { name: tr(`source.${x.source}`) }), { appointments: x.appointments, revenue: x.revenue }));
+    for (const x of bd.payments) rows.push(line(tr("csv.paymentRow", { name: tr(`payment.${x.method}`) }), { completed: x.completed, revenue: x.revenue }));
   }
   return { fileName: csvFileName("network", net.fromDate, net.toDate), content: serializeCsv(headers, rows) };
 }
@@ -125,54 +136,63 @@ export function networkCsv(net: NetworkAnalytics, series: NetworkSeries, compare
 
 /** Максимум рядків CSV деталей: 10 сторінок × 200. */
 export const DETAILS_CSV_MAX_ROWS = 2000;
-const DETAILS_HEADERS = [
-  "Дата", "Час", "Заклад", "Послуга", "Майстер", "Ціна до знижки, ₴", "Знижка, ₴", "Акція", "Ціна продажу, ₴",
-  "Собівартість, ₴", "Виплата майстру, ₴", "Чистий внесок, ₴", "Без собівартості",
+const DETAILS_KEYS: CsvKey[] = [
+  "date", "time", "location", "service", "master", "priceOriginal", "discount", "promotion", "priceFinal",
+  "cost", "masterPayout", "contribution", "withoutCost",
 ];
 
-const itemRow = (i: DetailsItem): CsvCell[] => [
+const itemRow = (i: DetailsItem, yes: string): CsvCell[] => [
   date(i.localDate), text(i.localTime), text(i.location.name), text(i.service.name), text(i.specialist.name),
   money(i.priceOriginal), money(i.discount), text(i.promotion?.name ?? ""), money(i.priceFinal),
   // costMissing: порожні комірки собівартості й виплати (не 0), «так» у останній.
-  i.costMissing ? text("") : money(i.cost), i.costMissing ? text("") : money(i.masterPayout), money(i.net), text(i.costMissing ? "так" : ""),
+  i.costMissing ? text("") : money(i.cost), i.costMissing ? text("") : money(i.masterPayout), money(i.net), text(i.costMissing ? yes : ""),
 ];
 
 /**
  * CSV деталей: лише назви закладів/послуг/майстрів/акцій - без імен, телефонів, `clientId` і GUID-ів (`appointmentId` не експортується).
  * `truncated` - вивантажено лише перші {DETAILS_CSV_MAX_ROWS} записів: додається рядок «Неповний список: n з m».
  */
-export function detailsCsv(summary: AnalyticsDetails["summary"], items: DetailsItem[], range: { fromDate: string; toDate: string }, truncated = false): CsvFile {
-  const rows: CsvCell[][] = items.map(itemRow);
+export function detailsCsv(summary: AnalyticsDetails["summary"], items: DetailsItem[], range: { fromDate: string; toDate: string }, truncated = false, tx: AnalyticsText = UK_ANALYTICS): CsvFile {
+  const { t } = tx;
+  const headers = headerRow(tx, DETAILS_KEYS);
+  const rows: CsvCell[][] = items.map((i) => itemRow(i, t("csv.yes")));
   const blank = (n: number): CsvCell[] => Array.from({ length: n }, () => text(""));
   rows.push([
-    text("Разом"), text(""), text(""), text(""), text(""),
+    text(t("csv.total")), text(""), text(""), text(""), text(""),
     money(summary.revenue + summary.discountTotal), money(summary.discountTotal), text(""), money(summary.revenue),
     money(summary.cost), money(summary.masterPayout), money(summary.netIncome), int(summary.withoutCost),
   ]);
-  if (truncated) rows.push([text(`Неповний список: ${items.length} з ${summary.completed}`), ...blank(DETAILS_HEADERS.length - 1)]);
-  return { fileName: csvFileName("details", range.fromDate, range.toDate), content: serializeCsv(DETAILS_HEADERS, rows) };
+  if (truncated) rows.push([text(t("csv.incomplete", { shown: items.length, total: summary.completed })), ...blank(headers.length - 1)]);
+  return { fileName: csvFileName("details", range.fromDate, range.toDate), content: serializeCsv(headers, rows) };
 }
 
 // ---------- Заклади ----------
 
-export function locationCsv(stat: LocationStat | null, b: LocationBreakdown): CsvFile {
-  const headers = ["Спеціаліст", "Записів", "Завершено", "Скасовано", "Не прийшли", "Виручка, ₴", "Зайнято, хв", "Доступно, хв", "Завантаження, %"];
+export function locationCsv(stat: LocationStat | null, b: LocationBreakdown, tx: AnalyticsText = UK_ANALYTICS): CsvFile {
+  const headers = headerRow(tx, ["specialist", "appointments", "completed", "cancelled", "noShow", "revenue", "busy", "available", "load"]);
   const loadPct = (l: number | null) => (l === null ? null : l * 100);
   const rows: CsvCell[][] = b.specialists.map((s) => [
     text(s.name), int(s.appointments), int(s.completed), int(s.cancelled), int(s.noShow), money(s.revenue), int(s.busyMinutes), int(s.availableMinutes), pct(loadPct(s.load)),
   ]);
   const sum = (k: "appointments" | "completed" | "cancelled" | "noShow" | "revenue") => b.specialists.reduce((a, s) => a + s[k], 0);
   const m = stat ?? { appointments: sum("appointments"), completed: sum("completed"), cancelled: sum("cancelled"), noShow: sum("noShow"), revenue: sum("revenue") };
-  rows.push([text("Разом"), int(m.appointments), int(m.completed), int(m.cancelled), int(m.noShow), money(m.revenue), int(b.busyMinutes), int(b.availableMinutes), pct(loadPct(b.load))]);
+  rows.push([text(tx.t("csv.total")), int(m.appointments), int(m.completed), int(m.cancelled), int(m.noShow), money(m.revenue), int(b.busyMinutes), int(b.availableMinutes), pct(loadPct(b.load))]);
   return { fileName: csvFileName("locations", b.fromDate, b.toDate), content: serializeCsv(headers, rows) };
 }
 
 // ---------- Акції ----------
 
-export function promotionsCsv(list: PromotionStat[], from: string, to: string, compare: boolean): CsvFile {
-  const headers = ["Акція", "Період дії", "Заклади", "Використань", "Виручка, ₴", "Віддано знижками, ₴", ...(compare ? ["Використань (попер.)", "Виручка, ₴ (попер.)", "Зміна виручки, %"] : [])];
+const shortDay = (iso: string, tx: AnalyticsText) => tx.fmt.shortDate(todayIso(new Date(iso)));
+
+export const promoPeriod = (r: PromotionStat, tx: AnalyticsText): string =>
+  r.startsAt ? `${shortDay(r.startsAt, tx)}${r.endsAt ? `–${shortDay(r.endsAt, tx)}` : ""}` : tx.t("promo.permanent");
+
+export const promoWhere = (r: PromotionStat, tx: AnalyticsText): string => r.where?.join(", ") ?? tx.t("promo.allLocations");
+
+export function promotionsCsv(list: PromotionStat[], from: string, to: string, compare: boolean, tx: AnalyticsText = UK_ANALYTICS): CsvFile {
+  const headers = headerRow(tx, ["promotion", "promoPeriod", "locations", "uses", "revenue", "discountTotal", ...(compare ? (["usesPrev", "revenuePrev", "revenueChange"] as const) : [])]);
   const rows: CsvCell[][] = list.map((r) => [
-    text(r.name), text(r.period), text(r.where), int(r.uses), money(r.revenue), money(r.discountTotal),
+    text(r.name), text(promoPeriod(r, tx)), text(promoWhere(r, tx)), int(r.uses), money(r.revenue), money(r.discountTotal),
     ...(compare ? [int(r.previous?.uses), money(r.previous?.revenue), pct(r.previous ? deltaPct(r.revenue, r.previous.revenue) : null)] : []),
   ]);
   return { fileName: csvFileName("promotions", from, to), content: serializeCsv(headers, rows) };

@@ -5,12 +5,12 @@ import type { ClientProfile } from "../types";
 
 const profile: ClientProfile = {
   id: "c1", name: "Олена Кравченко", tag: "vip", contactLine: "+380", kpis: [], promos: [], notes: [], preferences: [], warning: null,
-  loyalty: { balance: "—", nextLevel: "", progressPct: 0 }, cancelledCount: 3, cancelledByClientCount: 2,
+  loyalty: { balance: 0, toNextLevel: 10, progressPct: 0 }, cancelledCount: 3, cancelledByClientCount: 2,
   visits: [
-    { id: "v1", dateLabel: "5 жовт., 10:00", serviceName: "Манікюр", specialistId: "m", specialistName: "Марина", locationName: "Центр", sum: "900 ₴", status: "completed", viaPromo: false },
-    { id: "v2", dateLabel: "1 жовт., 10:00", serviceName: "Стрижка", specialistId: "m", specialistName: "Марина", locationName: "Центр", sum: "650 ₴", status: "cancelled", viaPromo: false, cancelledAtLabel: "30 вер., 18:00", cancelledBy: { type: "client" }, cancelReason: "Змінились плани" },
-    { id: "v3", dateLabel: "2 жовт., 10:00", serviceName: "Педикюр", specialistId: "m", specialistName: "Марина", locationName: "Центр", sum: "1 000 ₴", status: "cancelled", viaPromo: false, cancelledAtLabel: "1 жовт., 09:00", cancelledBy: { type: "staff", name: "Світлана К." } },
-    { id: "v4", dateLabel: "3 жовт., 10:00", serviceName: "Фарбування", specialistId: "m", specialistName: "Марина", locationName: "Центр", sum: "2 400 ₴", status: "cancelled", viaPromo: false, cancelledBy: { type: "system" } },
+    { id: "v1", startsAt: "2026-10-05T10:00", serviceName: "Манікюр", specialistId: "m", specialistName: "Марина", locationName: "Центр", price: 900, status: "completed", viaPromo: false },
+    { id: "v2", startsAt: "2026-10-01T10:00", serviceName: "Стрижка", specialistId: "m", specialistName: "Марина", locationName: "Центр", price: 650, status: "cancelled", viaPromo: false, cancelledAt: "2026-09-30T18:00", cancelledBy: { type: "client" }, cancelReason: "Змінились плани" },
+    { id: "v3", startsAt: "2026-10-02T10:00", serviceName: "Педикюр", specialistId: "m", specialistName: "Марина", locationName: "Центр", price: 1000, status: "cancelled", viaPromo: false, cancelledAt: "2026-10-01T09:00", cancelledBy: { type: "staff", name: "Світлана К." } },
+    { id: "v4", startsAt: "2026-10-03T10:00", serviceName: "Фарбування", specialistId: "m", specialistName: "Марина", locationName: "Центр", price: 2400, status: "cancelled", viaPromo: false, cancelledBy: { type: "system" } },
   ],
 };
 vi.mock("@/features/beauty-auth/components/auth-provider", () => ({ useAuth: () => ({ user: { id: "u", email: "e", fullName: "n", role: "owner" } }) }));

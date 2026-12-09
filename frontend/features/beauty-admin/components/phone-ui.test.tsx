@@ -36,7 +36,7 @@ import { InboxScreen } from "./inbox-screen";
 
 const profile = (): ClientProfile => ({
   id: "c1", name: "Катерина Ляшко", tag: "sleep", contactLine: "+380 50 000 00 03", kpis: [], visits: [], promos: [], notes: [], preferences: [], warning: null,
-  loyalty: { balance: "—", nextLevel: "", progressPct: 0 }, cancelledCount: 0, cancelledByClientCount: 0, phoneInfo,
+  loyalty: { balance: 0, toNextLevel: 10, progressPct: 0 }, cancelledCount: 0, cancelledByClientCount: 0, phoneInfo,
 });
 
 function wrap(ui: React.ReactNode) {

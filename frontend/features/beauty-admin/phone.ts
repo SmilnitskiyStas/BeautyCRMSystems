@@ -21,10 +21,3 @@ export function safeMask(masked: string | undefined | null): string | null {
 
 /** Номер для `tel:` (лише `+` і цифри). */
 export const telHref = (phone: string) => `tel:${phone.replace(/[^+\d]/g, "")}`;
-
-export const PHONE_SOURCE_LABEL = {
-  telegram_contact: "з Telegram-контакту",
-  manual_chat: "введено в чаті",
-  web_form: "з онлайн-запису",
-  staff: "внесено адміністратором",
-} as const;
