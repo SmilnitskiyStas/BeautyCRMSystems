@@ -1,8 +1,8 @@
+import { requireCurrency, requireTimeZone } from "@/lib/i18n/config";
 import { BeautyApiError } from "@/features/beauty-auth/errors";
 import { apiJson, getUser } from "@/features/beauty-auth/session";
 import { mastersForCalendar } from "../calendar-masters";
 import { toAccessCatalog } from "@/features/beauty-auth/access";
-import { dateTimeLabel, money, moneyOrDash, weekDayLabels, weekRangeLabel } from "../format";
 import { isLinkActive } from "../staff-links";
 import { safeMask } from "../phone";
 import { normalizeHours } from "../working-hours";
@@ -146,6 +146,7 @@ interface OverviewResponse {
   kpi: { appointmentsCount: number; revenue?: number | null; newClients: number; freeSlots: number };
 }
 interface LocationDto {
+  currency?: string;
   id: string;
   name: string;
   address?: string | null;
@@ -402,8 +403,6 @@ const aiKeyPath = (provider: string) => `/ai/settings/keys/${encodeURIComponent(
 
 // ---------- дати ----------
 
-const dayLabel = (iso: string) =>
-  new Date(`${iso.slice(0, 10)}T00:00:00`).toLocaleDateString("uk-UA", { day: "numeric", month: "long" });
 const addDays = (d: Date, n: number) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
 const range = (from: Date, to: Date) => `from=${encodeURIComponent(from.toISOString())}&to=${encodeURIComponent(to.toISOString())}`;
 /** Датний режим (§19.1): `from`/`to` = `yyyy-MM-dd`, `compare=true` лише на запит. Legacy-режим із часом не використовується. */
@@ -427,7 +426,7 @@ const toLocationStat = (l: LocationStatDto, compare: boolean): LocationStat => (
   ...toLocationMetrics(l),
   locationId: l.locationId,
   name: l.name,
-  timezone: l.timezone ?? "UTC",
+  timezone: requireTimeZone(l.timezone),
   isActive: l.isActive ?? true,
   previous: compare && l.previous ? toLocationMetrics(l.previous) : null,
 });
@@ -508,7 +507,8 @@ const toLocation = (l: LocationDto): BeautyLocation => ({
   name: l.name,
   address: l.address ?? null,
   phone: l.phone ?? null,
-  timezone: l.timezone,
+  timezone: requireTimeZone(l.timezone),
+  currency: requireCurrency(l.currency),
   isActive: l.isActive,
   latitude: typeof l.latitude === "number" ? l.latitude : null,
   longitude: typeof l.longitude === "number" ? l.longitude : null,
@@ -559,7 +559,6 @@ function toAppointment(a: AppointmentDto, fallbackZone?: string): Appointment {
     ...(typeof a.priceFinal === "number" ? { priceFinal: a.priceFinal } : {}),
     ...(typeof a.priceOriginal === "number" ? { priceOriginal: a.priceOriginal } : {}),
     promotionId: a.promotionId,
-    promotionName: a.promotionId ? "Акція" : undefined,
     cancellation: a.cancellation ?? undefined,
     ...(a.cancelledAt ? { cancelledAt: a.cancelledAt } : {}),
     ...(toCancelledBy(a) ? { cancelledBy: toCancelledBy(a) } : {}),
@@ -581,15 +580,10 @@ function clientTag(c: ClientDto): ClientTag {
 const clientSummary = (c: ClientDto): ClientSummary => ({
   id: c.id,
   name: c.fullName,
-  meta: c.lastVisitAt ? `Візитів: ${c.visits} · останній ${dayLabel(c.lastVisitAt)}` : "Ще не було візитів",
+  visits: c.visits,
+  ...(c.lastVisitAt ? { lastVisit: c.lastVisitAt.slice(0, 10) } : {}),
   tag: clientTag(c),
 });
-
-/** «5 жовтня, 10:00» у зоні закладу запису (F2: `startsAt` приходить у UTC). */
-function historyLabel(a: AppointmentDto): string {
-  const local = instantToLocal(a.startsAt, a.timezone);
-  return `${dayLabel(local)}, ${local.slice(11, 16)}`;
-}
 
 const TYPE_BY_ID: Record<ChannelId, string> = {
   tg: "telegram",
@@ -825,6 +819,7 @@ export const httpBeautyApi: BeautyAdminApi = {
         address: input.address.trim() || null,
         phone: input.phone.trim() || null,
         timezone: input.timezone.trim(),
+        ...(input.currency === undefined ? {} : { currency: input.currency }),
         ...(input.isDiscoverable === undefined ? {} : { isDiscoverable: input.isDiscoverable }),
         ...coordsBody(input, true),
       }),
@@ -837,6 +832,7 @@ export const httpBeautyApi: BeautyAdminApi = {
         address: input.address.trim() || null,
         phone: input.phone.trim() || null,
         timezone: input.timezone.trim(),
+        ...(input.currency === undefined ? {} : { currency: input.currency }),
         isActive: input.isActive,
         ...(input.isDiscoverable === undefined ? {} : { isDiscoverable: input.isDiscoverable }),
         ...coordsBody(input, false),
@@ -897,12 +893,12 @@ export const httpBeautyApi: BeautyAdminApi = {
     const live = o.appointments.filter((a) => a.status !== "cancelled").sort((a, b) => Date.parse(a.startsAt) - Date.parse(b.startsAt));
     const completed = live.filter((a) => a.status === "completed").length;
     const overview: Overview = {
-      dateLabel: new Date(`${o.date.slice(0, 10)}T00:00:00Z`).toLocaleDateString("uk-UA", { day: "numeric", month: "long", timeZone: "UTC" }),
+      date: o.date.slice(0, 10),
       kpis: [
-        { label: "Записів сьогодні", value: String(o.kpi.appointmentsCount), note: `завершено: ${completed}` },
-        ...(typeof o.kpi.revenue === "number" ? [{ label: "Виручка за день", value: money(o.kpi.revenue), note: "завершені візити" }] : []),
-        { label: "Нові клієнти", value: String(o.kpi.newClients), note: "за добу" },
-        { label: "Вільних слотів", value: String(o.kpi.freeSlots), note: "до кінця дня" },
+        { id: "appointments", value: o.kpi.appointmentsCount, completed },
+        ...(typeof o.kpi.revenue === "number" ? [{ id: "revenue" as const, value: o.kpi.revenue }] : []),
+        { id: "newClients", value: o.kpi.newClients },
+        { id: "freeSlots", value: o.kpi.freeSlots },
       ],
       rows: live.map((a) => ({
         id: a.id,
@@ -970,9 +966,7 @@ export const httpBeautyApi: BeautyAdminApi = {
     const mine = shown.filter((a) => a.specialistId === effective && (includeCancelled || a.status !== "cancelled"));
     const here = mine.filter((a) => !chosen || a.locationId === chosen.locationId);
     return {
-      weekLabel: weekRangeLabel(week.monday),
       weekStart: week.monday,
-      days: weekDayLabels(week.monday),
       masters,
       specialistId: effective,
       closedDays: availability?.closedDays ?? [null, null, null, null, null, null, null],
@@ -1029,18 +1023,14 @@ export const httpBeautyApi: BeautyAdminApi = {
       name: d.client.fullName,
       tag: clientTag(d.client),
       // `clients.contacts = masked` (§30.5): `phone`/`email` відсутні, є `phoneMasked`/`emailMasked`.
-      contactLine: [d.client.phone ?? d.client.phoneMasked, d.client.email ?? d.client.emailMasked].filter(Boolean).join(" · ") || "Контакти не вказано",
+      contactLine: [d.client.phone ?? d.client.phoneMasked, d.client.email ?? d.client.emailMasked].filter(Boolean).join(" · "),
       kpis: [
-        { label: "Візитів", value: String(d.client.visits), note: "завершених" },
+        { id: "visits", value: d.client.visits },
         // Без цін у відповіді (немає права, §30.5) суму не вигадуємо: плитку не показуємо.
         ...(done.every((a) => typeof a.priceFinal === "number")
-          ? [{ label: "Витрачено", value: money(done.reduce((s, a) => s + (a.priceFinal ?? 0), 0)), note: "за весь час" }]
+          ? [{ id: "spent" as const, value: done.reduce((s, a) => s + (a.priceFinal ?? 0), 0) }]
           : []),
-        {
-          label: "Останній візит",
-          value: d.client.lastVisitAt ? dayLabel(d.client.lastVisitAt) : "—",
-          note: "",
-        },
+        { id: "lastVisit", date: d.client.lastVisitAt?.slice(0, 10) ?? null },
       ],
       // Лічильники з `client` (ClientDto); запасний варіант - рахуємо з історії.
       cancelledCount: d.client.cancelledCount ?? cancelledRows.length,
@@ -1048,20 +1038,20 @@ export const httpBeautyApi: BeautyAdminApi = {
         d.client.cancelledByClientCount ?? cancelledRows.filter((a) => a.cancelledBy?.type === "client").length,
       visits: d.history.map((a) => ({
         id: a.id,
-        dateLabel: historyLabel(a),
+        startsAt: instantToLocal(a.startsAt, a.timezone),
         serviceName: a.serviceName,
         specialistId: a.specialistId,
         specialistName: a.specialistName,
         locationName: a.locationName,
-        sum: moneyOrDash(a.priceFinal),
+        ...(typeof a.priceFinal === "number" ? { price: a.priceFinal } : {}),
         status: a.status === "completed" ? "completed" : a.status === "cancelled" ? "cancelled" : a.status === "no_show" ? "no_show" : "planned",
         viaPromo: !!a.promotionId,
         ...(toAppointmentCoupon(a.coupon)
-          ? { viaCoupon: true, couponName: toAppointmentCoupon(a.coupon)!.promotionName, couponDiscount: typeof a.priceOriginal === "number" && typeof a.priceFinal === "number" ? `−${money(Math.max(0, a.priceOriginal - a.priceFinal))}` : "—" }
+          ? { viaCoupon: true, couponName: toAppointmentCoupon(a.coupon)!.promotionName, couponDiscount: typeof a.priceOriginal === "number" && typeof a.priceFinal === "number" ? Math.max(0, a.priceOriginal - a.priceFinal) : null }
           : {}),
         ...(a.status === "cancelled"
           ? {
-              ...(a.cancelledAt ? { cancelledAtLabel: dateTimeLabel(a.cancelledAt, a.timezone) } : {}),
+              ...(a.cancelledAt ? { cancelledAt: a.cancelledAt, timezone: a.timezone } : {}),
               ...(toCancelledBy(a) ? { cancelledBy: toCancelledBy(a) } : {}),
               ...(a.cancelReason?.trim() ? { cancelReason: a.cancelReason.trim() } : {}),
             }
@@ -1069,11 +1059,11 @@ export const httpBeautyApi: BeautyAdminApi = {
       })),
       promos: d.history
         .filter((a) => a.promotionId && a.status === "completed")
-        .map((a) => ({ id: a.id, name: a.serviceName, when: dayLabel(a.startsAt), saved: typeof a.priceOriginal === "number" && typeof a.priceFinal === "number" ? money(a.priceOriginal - a.priceFinal) : "—" })),
-      notes: d.notes.map((n) => ({ id: n.id, text: n.body, meta: dayLabel(n.createdAt) })),
+        .map((a) => ({ id: a.id, name: a.serviceName, date: a.startsAt.slice(0, 10), saved: typeof a.priceOriginal === "number" && typeof a.priceFinal === "number" ? a.priceOriginal - a.priceFinal : null })),
+      notes: d.notes.map((n) => ({ id: n.id, text: n.body, createdAt: n.createdAt })),
       preferences: [],
       warning: null,
-      loyalty: { balance: "—", nextLevel: "Програма лояльності ще не підключена", progressPct: 0 },
+      loyalty: null,
       // §25.7: поля можуть бути у `client` або на верхньому рівні відповіді (контракт не уточнює) - беремо обидва.
       phoneInfo: toPhoneInfo(d.client.phone ?? null, { ...d, ...d.client } as ClientPhoneDto),
     };
@@ -1206,16 +1196,14 @@ export const httpBeautyApi: BeautyAdminApi = {
     const [prices, locations] = await Promise.all([httpBeautyApi.getPriceList(), httpBeautyApi.getLocations()]);
     const factor = (100 - draft.percent) / 100;
     const all = draft.locationIds.length === 0 || draft.locationIds.length === locations.length;
-    const where = all
-      ? "Усі заклади"
-      : draft.locationIds.map((id) => locations.find((l) => l.id === id)?.name ?? id).join(", ");
+    const where = all ? null : draft.locationIds.map((id) => locations.find((l) => l.id === id)?.name ?? id);
     const base = prices[0]?.price ?? 0;
     return {
       rows: prices.map((s) => {
         const on = draft.serviceIds.includes(s.serviceId);
-        return { ...s, promoPrice: on ? Math.round(s.price * factor) : null, where: on ? where : "Усі заклади" };
+        return { ...s, promoPrice: on ? Math.round(s.price * factor) : null, where: on ? where : null };
       }),
-      locationSummary: where,
+      locationNames: where,
       samplePrice: Math.round(base * factor),
       sampleOriginal: base,
     };
@@ -1253,7 +1241,7 @@ export const httpBeautyApi: BeautyAdminApi = {
     return {
       fromDate: d.fromDate ?? q.from,
       toDate: d.toDate ?? q.to,
-      timezone: d.timezone ?? "UTC",
+      timezone: requireTimeZone(d.timezone),
       totals: totals(d),
       previous: q.compare && d.previous ? { ...totals(d.previous), fromDate: d.previous.fromDate ?? "", toDate: d.previous.toDate ?? "" } : null,
     };
@@ -1275,7 +1263,7 @@ export const httpBeautyApi: BeautyAdminApi = {
     return {
       fromDate: d.fromDate ?? q.from,
       toDate: d.toDate ?? q.to,
-      timezone: d.timezone ?? "UTC",
+      timezone: requireTimeZone(d.timezone),
       discountTotal: d.discountTotal ?? 0,
       newClients: d.newClients ?? 0,
       returningClients: d.returningClients ?? 0,
@@ -1340,15 +1328,15 @@ export const httpBeautyApi: BeautyAdminApi = {
       get<PromotionDto[]>("/promotions"),
       httpBeautyApi.getLocations(),
     ]);
-    const short = (iso: string) => new Date(iso).toLocaleDateString("uk-UA", { day: "numeric", month: "short" });
     return {
       rows: stats.map((s) => {
         const p = promos.find((x) => x.id === s.promotionId);
         return {
           id: s.promotionId,
           name: s.name,
-          period: p?.startsAt ? `${short(p.startsAt)}${p.endsAt ? `–${short(p.endsAt)}` : ""}` : "постійна",
-          where: p && p.locationIds.length ? p.locationIds.map((id) => locs.find((l) => l.id === id)?.name ?? "—").join(", ") : "Усі заклади",
+          startsAt: p?.startsAt ?? null,
+          endsAt: p?.endsAt ?? null,
+          where: p && p.locationIds.length ? p.locationIds.map((id) => locs.find((l) => l.id === id)?.name ?? "—") : null,
           uses: s.uses,
           discountTotal: s.discountTotal,
           revenue: s.revenue,
@@ -1440,7 +1428,8 @@ export const httpBeautyApi: BeautyAdminApi = {
       time: a.createdAt.slice(11, 16),
       text: a.action,
       intent: a.action,
-      reply: `Статус: ${a.status}`,
+      reply: "",
+      status: a.status,
       replied: a.status !== "pending",
     }));
   },

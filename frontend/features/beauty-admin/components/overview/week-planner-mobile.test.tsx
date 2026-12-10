@@ -17,8 +17,6 @@ const appt = (id: string, serviceName: string, startsAt: string) => ({ id, locat
 const week = {
   specialistId: "s1",
   weekStart: "2026-10-12",
-  weekLabel: "12–18 жовтня",
-  days: ["Пн 12", "Вт 13", "Ср 14", "Чт 15", "Пт 16", "Сб 17", "Нд 18"],
   closedDays: [false, false, false, false, false, false, true],
   masters: [{ id: "s1", name: "Марко Ванс" }],
   appointments: [appt("a1", "Балаяж", "2026-10-12T10:00"), appt("a2", "Манікюр", "2026-10-14T11:00")],

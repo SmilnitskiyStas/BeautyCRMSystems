@@ -2,9 +2,10 @@
 
 import { useId, useRef, useState } from "react";
 import { createKeyHolder } from "@/features/beauty-booking/idempotency";
-import { dateTimeLabel } from "../format";
+import { useFormat, useT } from "@/lib/i18n";
 import { useCampaignPreview, useConfirmCampaign } from "../hooks/use-marketing";
-import { WARNING_TEXT, dmy, formatDiscount, humanizeMarketingError, serviceList } from "../marketing/logic";
+import { dmy, formatDiscount } from "../marketing/logic";
+import { useMarketingErrorText } from "../use-i18n-helpers";
 import { scheduleFromInput, type WizardForm } from "../marketing/wizard";
 import type { CampaignDto, CampaignPreview, PromotionItem } from "../types";
 import { AudienceBreakdown } from "./campaign-wizard-steps";
@@ -12,18 +13,17 @@ import { ErrorLine } from "./marketing-notices";
 import { ModalDialog } from "./modal-dialog";
 import { FIELD_INPUT, FIELD_LABEL, PrimaryButton, SecondaryButton } from "./ui";
 
-const COUPON_TEXT = { none: "Без купона", personal: "Персональний одноразовий код для кожного клієнта", shared: "Загальний код акції" } as const;
-
 /** Бульбашка Telegram + кнопки, які побачить клієнт (неактивні). */
 export function MessagePreview({ text, buttons }: { text: string; buttons: string[] }) {
+  const t = useT("campaigns");
   return (
-    <section aria-label="Так повідомлення побачить клієнт" className="flex flex-col gap-2">
-      <div className="text-[13px] font-semibold text-(--muted)">Так повідомлення побачить клієнт у Telegram</div>
+    <section aria-label={t("review.previewAria")} className="flex flex-col gap-2">
+      <div className="text-[13px] font-semibold text-(--muted)">{t("review.previewTitle")}</div>
       <div data-testid="preview-text" className="max-w-[480px] whitespace-pre-wrap break-words rounded-2xl rounded-bl-sm bg-(--tint) px-4 py-3 text-sm leading-snug">
         {text}
       </div>
       {buttons.length > 0 ? (
-        <ul aria-label="Кнопки під повідомленням (неактивні)" className="m-0 flex max-w-[480px] list-none flex-wrap gap-2 p-0">
+        <ul aria-label={t("review.buttonsAria")} className="m-0 flex max-w-[480px] list-none flex-wrap gap-2 p-0">
           {buttons.map((b) => (
             <li key={b} className="cursor-default rounded-full border border-dashed border-(--line-strong) bg-white px-3 py-1.5 text-[13px] text-(--muted) select-none">
               {b}
@@ -39,33 +39,33 @@ export function MessagePreview({ text, buttons }: { text: string; buttons: strin
 
 export function StepReview({ campaignId, revision }: { campaignId: string | null; revision: number }) {
   const q = useCampaignPreview(campaignId, revision);
+  const t = useT("campaigns");
   if (q.isPending) {
     return (
       <div role="status" aria-live="polite" className="text-sm text-(--muted)">
-        Готуємо перегляд…
+        {t("review.preparing")}
       </div>
     );
   }
-  if (q.isError || !q.data) return <ErrorLine error={q.error} fallback="Не вдалося підготувати перегляд." onRetry={() => q.refetch()} />;
+  if (q.isError || !q.data) return <ErrorLine error={q.error} fallback={t("review.error")} onRetry={() => q.refetch()} />;
   const p = q.data;
   return (
     <div className="flex flex-col gap-4">
       <MessagePreview text={p.sampleText} buttons={p.buttons} />
       <AudienceBreakdown data={p} intervalDays={p.limits.clientIntervalDays} />
-      <ul aria-label="Ліміти відправки" className="m-0 flex list-none flex-col gap-1 p-0 text-sm text-(--muted)">
+      <ul aria-label={t("review.limitsAria")} className="m-0 flex list-none flex-col gap-1 p-0 text-sm text-(--muted)">
         <li data-testid="limits-line">
-          Не більше {p.limits.dailyLimit} повідомлень на добу й не частіше ніж раз на {p.limits.clientIntervalDays} днів для одного клієнта. Орієнтовно відправка займе{" "}
-          {p.limits.estimatedDays} дн.
+          {t("review.limits", { daily: p.limits.dailyLimit, interval: p.limits.clientIntervalDays, days: p.limits.estimatedDays })}
         </li>
         <li data-testid="window-line">
-          Надсилаємо лише з {p.window.from} до {p.window.to} за місцевим часом закладу клієнта. Що не встигне цього дня, піде наступного ранку.
+          {t("review.window", { from: p.window.from, to: p.window.to })}
         </li>
       </ul>
       {p.warnings.length > 0 ? (
-        <ul aria-label="Попередження" className="m-0 flex list-none flex-col gap-2 p-0">
+        <ul aria-label={t("review.warningsAria")} className="m-0 flex list-none flex-col gap-2 p-0">
           {p.warnings.map((w) => (
             <li key={w} role="note" className="rounded-xl bg-[#FFF1CC] px-3.5 py-2.5 text-sm text-[#5C3900]">
-              {WARNING_TEXT[w]}
+              {t(`warning.${w}`)}
             </li>
           ))}
         </ul>
@@ -101,10 +101,11 @@ export function StepLaunch({
   const [open, setOpen] = useState(false);
   const [scheduledIso, setScheduledIso] = useState<string | undefined>(undefined);
   const whenId = useId();
+  const t = useT("campaigns");
   const data = preview.data;
 
   function ask() {
-    const s = scheduleFromInput(mode, local, Date.now());
+    const s = scheduleFromInput(mode, local, Date.now(), t);
     if (s.error) {
       setError(s.error);
       return;
@@ -114,34 +115,34 @@ export function StepLaunch({
     setOpen(true);
   }
 
-  if (preview.isPending) return <div role="status" aria-live="polite" className="text-sm text-(--muted)">Завантаження…</div>;
-  if (!data) return <ErrorLine error={preview.error} fallback="Не вдалося підготувати запуск." onRetry={() => preview.refetch()} />;
+  if (preview.isPending) return <div role="status" aria-live="polite" className="text-sm text-(--muted)">{t("loading")}</div>;
+  if (!data) return <ErrorLine error={preview.error} fallback={t("launch.error")} onRetry={() => preview.refetch()} />;
 
   return (
     <div className="flex flex-col gap-4">
       <fieldset className="m-0 flex min-w-0 flex-col gap-2 border-0 p-0">
-        <legend className={`${FIELD_LABEL} mb-2 p-0`}>Коли надіслати</legend>
+        <legend className={`${FIELD_LABEL} mb-2 p-0`}>{t("launch.when")}</legend>
         <label className="flex min-h-11 cursor-pointer items-center gap-3 text-[15px]">
           <input type="radio" name="when" checked={mode === "now"} onChange={() => setMode("now")} />
-          Зараз (одразу після підтвердження, у межах вікна {data.window.from}–{data.window.to})
+          {t("launch.now", { from: data.window.from, to: data.window.to })}
         </label>
         <label className="flex min-h-11 cursor-pointer items-center gap-3 text-[15px]">
           <input type="radio" name="when" checked={mode === "later"} onChange={() => setMode("later")} />
-          Запланувати на дату й час
+          {t("launch.later")}
         </label>
         {mode === "later" ? (
           <div className="flex max-w-[320px] flex-col gap-1.5">
-            <label htmlFor={whenId} className={FIELD_LABEL}>Дата й час початку</label>
+            <label htmlFor={whenId} className={FIELD_LABEL}>{t("launch.startAt")}</label>
             <input id={whenId} type="datetime-local" value={local} onChange={(e) => setLocal(e.target.value)} className={FIELD_INPUT} />
           </div>
         ) : null}
       </fieldset>
       <p className="m-0 rounded-xl bg-(--page) p-3.5 text-sm">
-        Повідомлення надсилаються лише з {data.window.from} до {data.window.to} за місцевим часом закладу клієнта. Якщо ви запускаєте розсилку вночі або ввечері, відправка почнеться наступного ранку.
+        {t("launch.windowNote", { from: data.window.from, to: data.window.to })}
       </p>
       {error ? <p role="alert" className="m-0 text-sm text-[#8A1F1F]">{error}</p> : null}
       <div>
-        <PrimaryButton onClick={ask}>Перевірити й надіслати…</PrimaryButton>
+        <PrimaryButton onClick={ask}>{t("launch.check")}</PrimaryButton>
       </div>
       {open ? (
         <ConfirmCampaignDialog
@@ -189,6 +190,20 @@ export function ConfirmCampaignDialog({
   onChanged: () => void;
 }) {
   const confirm = useConfirmCampaign();
+  const t = useT("campaigns");
+  const fmt = useFormat();
+  const errorText = useMarketingErrorText();
+  const services =
+    serviceNames.length === 0
+      ? t("confirm.allServices")
+      : serviceNames.length <= 3
+        ? serviceNames.join(", ")
+        : t("confirm.moreServices", { list: serviceNames.slice(0, 3).join(", "), count: serviceNames.length - 3 });
+  const promoValues = promo && {
+    name: promo.name,
+    discount: promo.discountType === "percent" ? formatDiscount(promo.discountType, promo.discountValue) : fmt.money(promo.discountValue),
+    services,
+  };
   const keys = useRef(createKeyHolder());
   const [error, setError] = useState<unknown>(null);
   const body = { revision: preview.revision, ...(scheduledAt ? { scheduledAt } : {}) };
@@ -216,51 +231,50 @@ export function ConfirmCampaignDialog({
 
   return (
     <ModalDialog
-      title={`Надіслати ${preview.recipients} клієнтам?`}
+      title={t("confirm.title", { count: preview.recipients })}
       busy={confirm.isPending}
       onClose={onClose}
       actions={
         <>
           <PrimaryButton disabled={confirm.isPending} onClick={send}>
-            {confirm.isPending ? "Зачекайте…" : `Надіслати ${preview.recipients} клієнтам`}
+            {confirm.isPending ? t("confirm.wait") : t("confirm.send", { count: preview.recipients })}
           </PrimaryButton>
           <SecondaryButton disabled={confirm.isPending} onClick={onClose}>
-            Скасувати
+            {t("cancel")}
           </SecondaryButton>
         </>
       }
     >
-      <p className="m-0 font-semibold">Дію не можна скасувати для вже надісланих повідомлень.</p>
+      <p className="m-0 font-semibold">{t("confirm.irreversible")}</p>
       <dl data-testid="confirm-summary" className="m-0 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5">
-        <dt className="text-(--muted)">Одержувачів</dt>
+        <dt className="text-(--muted)">{t("confirm.recipients")}</dt>
         <dd className="m-0 font-semibold">{preview.recipients}</dd>
-        <dt className="text-(--muted)">Версія розсилки</dt>
+        <dt className="text-(--muted)">{t("confirm.revision")}</dt>
         <dd className="m-0">{preview.revision}</dd>
-        <dt className="text-(--muted)">Коли</dt>
-        <dd className="m-0">{scheduledAt ? dateTimeLabel(scheduledAt) : "одразу після підтвердження"}</dd>
-        <dt className="text-(--muted)">Вікно відправки</dt>
+        <dt className="text-(--muted)">{t("confirm.when")}</dt>
+        <dd className="m-0">{scheduledAt ? fmt.dateTime(scheduledAt) : t("confirm.immediately")}</dd>
+        <dt className="text-(--muted)">{t("confirm.window")}</dt>
         <dd className="m-0">
-          {preview.window.from}–{preview.window.to} за часом закладу
+          {t("confirm.windowValue", { from: preview.window.from, to: preview.window.to })}
         </dd>
-        {promo ? (
+        {promo && promoValues ? (
           <>
-            <dt className="text-(--muted)">Акція</dt>
+            <dt className="text-(--muted)">{t("promo")}</dt>
             <dd className="m-0">
-              {promo.name}: {formatDiscount(promo.discountType, promo.discountValue)} на {serviceList(serviceNames)}
-              {promo.endsAt ? `, до ${dmy(promo.endsAt, undefined, true)}` : ""}
+              {promo.endsAt ? t("confirm.promoLineUntil", { ...promoValues, date: dmy(promo.endsAt, undefined, true) }) : t("confirm.promoLine", promoValues)}
             </dd>
           </>
         ) : null}
-        <dt className="text-(--muted)">Купон</dt>
-        <dd className="m-0">{COUPON_TEXT[form.couponMode]}</dd>
+        <dt className="text-(--muted)">{t("coupon")}</dt>
+        <dd className="m-0">{t(`confirm.couponMode.${form.couponMode}`)}</dd>
       </dl>
-      <div className="text-[13px] font-semibold text-(--muted)">Текст, який отримають клієнти</div>
+      <div className="text-[13px] font-semibold text-(--muted)">{t("confirm.text")}</div>
       <div data-testid="confirm-text" className="max-h-48 overflow-y-auto whitespace-pre-wrap break-words rounded-xl bg-(--tint) p-3 text-sm leading-snug">
         {preview.sampleText}
       </div>
       {error ? (
         <p role="alert" className="m-0 rounded-xl bg-[#FBE4E4] px-3 py-2 text-[#8A1F1F]">
-          {humanizeMarketingError(error, "Не вдалося запустити розсилку. Спробуйте ще раз.")}
+          {errorText.marketing(error, t("confirm.error"))}
         </p>
       ) : null}
     </ModalDialog>

@@ -5,13 +5,13 @@ import { useState } from "react";
 import { todayInZone } from "../../beauty-shared/zone-time";
 import { BeautyApiError } from "@/features/beauty-auth/errors";
 import { useCancelStocktake, usePostStocktake, useSaveStocktakeLines, useStocktake } from "../hooks/use-inventory";
-import { dateTimeLabel } from "../format";
-import { formatQuantity, formatSigned, humanizeInventoryError, isYmd, numberToField, parseQuantity, stocktakeDifference, unitShort } from "../inventory/logic";
+import { isYmd, numberToField, parseQuantity, stocktakeDifference } from "../inventory/logic";
+import { useInventoryText } from "../use-i18n-helpers";
 import type { InventoryScope, Stocktake, StocktakeLineInput } from "../inventory/types";
 import { ErrorSummary, InputField, InventoryPage, locationName, quantityInputMode, useFocusInvalid } from "./inventory-parts";
 import { ModalDialog } from "./modal-dialog";
 import { ErrorBanner, SuccessBanner } from "./staff-parts";
-import { STOCKTAKE_STATUS } from "./inventory-stocktakes-screen";
+import { STOCKTAKE_TONE } from "./inventory-stocktakes-screen";
 import { Badge, Card, PrimaryButton, QueryState, SecondaryButton, Table, TD } from "./ui";
 
 interface Draft {
@@ -20,6 +20,8 @@ interface Draft {
 }
 
 function Detail({ id, scope }: { id: string; scope: InventoryScope }) {
+  const inv = useInventoryText();
+  const t = inv.t;
   const q = useStocktake(id);
   const save = useSaveStocktakeLines(id);
   const post = usePostStocktake(id);
@@ -72,12 +74,12 @@ function Detail({ id, scope }: { id: string; scope: InventoryScope }) {
       const e: { counted?: string; surplus?: string } = {};
       let counted: number | null = null;
       if (d.counted.trim() !== "") {
-        const r = parseQuantity(d.counted, line.product.unit, { allowZero: true });
+        const r = parseQuantity(d.counted, line.product.unit, { allowZero: true }, t);
         if (r.error !== undefined) e.counted = r.error;
         else counted = r.value;
       }
       const surplus = d.surplus.trim();
-      if (surplus && (!isYmd(surplus) || surplus < today)) e.surplus = !isYmd(surplus) ? "Вкажіть коректну дату." : "Термін придатності вже минув.";
+      if (surplus && (!isYmd(surplus) || surplus < today)) e.surplus = !isYmd(surplus) ? t("valid.date") : t("valid.expiryPassed");
       if (Object.keys(e).length > 0) next[pid] = e;
       out.push({ productId: pid, countedQuantity: counted, surplusExpiresOn: surplus || null });
     }
@@ -90,7 +92,7 @@ function Detail({ id, scope }: { id: string; scope: InventoryScope }) {
   }
 
   const fail = (e: unknown, fallback: string) => {
-    setServerError(humanizeInventoryError(e, fallback));
+    setServerError(inv.error(e, fallback));
     if (e instanceof BeautyApiError && (e.code === "stocktake_version_conflict" || e.code === "stocktake_closed")) void q.refetch();
   };
 
@@ -107,9 +109,9 @@ function Detail({ id, scope }: { id: string; scope: InventoryScope }) {
     setServerError(null);
     try {
       const saved = await saveDrafts();
-      if (saved) setMessage("Підрахунки збережено.");
+      if (saved) setMessage(t("stocktake.saved"));
     } catch (e) {
-      fail(e, "Не вдалося зберегти підрахунки. Спробуйте ще раз.");
+      fail(e, t("stocktake.saveError"));
     }
   }
 
@@ -129,10 +131,10 @@ function Detail({ id, scope }: { id: string; scope: InventoryScope }) {
       }
       const res = await post.mutateAsync(saved.version);
       setDialog(null);
-      setMessage(res.operation ? "Інвентаризацію проведено: різниці відображено в журналі рухів." : "Інвентаризацію проведено: розбіжностей немає.");
+      setMessage(res.operation ? t("stocktake.postedDirty") : t("stocktake.postedClean"));
     } catch (e) {
       setDialog(null);
-      fail(e, "Не вдалося провести інвентаризацію. Спробуйте ще раз.");
+      fail(e, t("stocktake.postError"));
     }
   }
 
@@ -141,14 +143,13 @@ function Detail({ id, scope }: { id: string; scope: InventoryScope }) {
     try {
       await cancel.mutateAsync(st!.version);
       setDialog(null);
-      setMessage("Інвентаризацію скасовано.");
+      setMessage(t("stocktake.cancelled"));
     } catch (e) {
       setDialog(null);
-      fail(e, "Не вдалося скасувати інвентаризацію. Спробуйте ще раз.");
+      fail(e, t("stocktake.cancelError"));
     }
   }
 
-  const view = STOCKTAKE_STATUS[st.status];
   const countedNow = st.lines.filter((l) => draftOf(l.product.id).counted.trim() !== "").length;
   const diffs = st.lines.filter((l) => {
     const d = draftOf(l.product.id).counted.trim();
@@ -159,29 +160,32 @@ function Detail({ id, scope }: { id: string; scope: InventoryScope }) {
   return (
     <>
       <Card as="div" className="flex flex-wrap items-center gap-3">
-        <Badge tone={view.tone}>{view.label}</Badge>
+        <Badge tone={STOCKTAKE_TONE[st.status]}>{t(`stocktake.status.${st.status}`)}</Badge>
         <p className="text-sm">
-          Заклад «{locationName(scope.locations, st.locationId)}», створено {dateTimeLabel(st.createdAt, location?.timezone)}
-          {st.postedAt ? `, проведено ${dateTimeLabel(st.postedAt, location?.timezone)}` : ""}
+          {t(st.postedAt ? "stocktake.headerPosted" : "stocktake.header", {
+            name: locationName(scope.locations, st.locationId),
+            date: inv.fmt.dateTime(st.createdAt, location?.timezone),
+            posted: st.postedAt ? inv.fmt.dateTime(st.postedAt, location?.timezone) : "",
+          })}
         </p>
         {st.note ? <p className="text-sm text-(--muted)">{st.note}</p> : null}
         <p role="status" className="ml-auto text-sm text-(--muted)">
-          Пораховано {countedNow} із {st.lines.length}
+          {t("stocktake.countedOf", { counted: countedNow, total: st.lines.length })}
         </p>
       </Card>
       {st.status === "draft" ? (
         <p className="text-sm text-(--muted)">
-          Очікуваний залишок - живе значення на зараз. Якщо в закладі були рухи під час підрахунку, різниця рахується до залишку на момент проведення. Порожнє поле - «не рахували».
+          {t("stocktake.draftHint")}
         </p>
       ) : null}
       <ErrorSummary count={Object.values(errors).reduce((n, e) => n + Object.keys(e).length, 0)} />
       <Card>
         <div ref={attachInvalid}>
-        <Table caption="Позиції інвентаризації" headers={["Товар", "Очікується", "Підраховано", "Різниця", ...(editable ? ["Термін надлишку"] : [])]} minWidth={760}>
+        <Table caption={t("stocktake.caption")} headers={[t("shared.product"), t("stocktake.expected"), t("stocktake.counted"), t("stocktake.difference"), ...(editable ? [t("stocktake.surplusExpiry")] : [])]} minWidth={760}>
           {st.lines.map((l) => {
             const pid = l.product.id;
             const d = draftOf(pid);
-            const parsed = d.counted.trim() === "" ? null : parseQuantity(d.counted, l.product.unit, { allowZero: true });
+            const parsed = d.counted.trim() === "" ? null : parseQuantity(d.counted, l.product.unit, { allowZero: true }, t);
             const liveDiff = editable ? (parsed && parsed.error === undefined ? stocktakeDifference(l.expectedQuantity, parsed.value, l.expectedShortage) : null) : l.difference;
             const e = errors[pid];
             return (
@@ -190,40 +194,40 @@ function Detail({ id, scope }: { id: string; scope: InventoryScope }) {
                   {l.product.name}
                 </th>
                 <td className={TD}>
-                  {l.expectedQuantity === null ? "—" : formatQuantity(l.expectedQuantity, l.product.unit)}
+                  {l.expectedQuantity === null ? "—" : inv.quantity(l.expectedQuantity, l.product.unit)}
                   {l.expectedShortage !== null && l.expectedShortage > 0 ? (
-                    <span className="block text-[13px] font-semibold text-[#7A4B00]">Нестача: {formatQuantity(l.expectedShortage, l.product.unit)}. Після підрахунку нестача обнулиться.</span>
+                    <span className="block text-[13px] font-semibold text-[#7A4B00]">{t("stocktake.expectedShortage", { quantity: inv.quantity(l.expectedShortage, l.product.unit) })}</span>
                   ) : null}
                 </td>
                 <td className={TD}>
                   {editable ? (
                     <InputField
-                      label={`Підраховано: ${l.product.name}`}
+                      label={t("stocktake.countedFor", { name: l.product.name })}
                       inputMode={quantityInputMode(l.product.unit)}
                       value={d.counted}
                       onChange={(v) => setDraft(pid, { counted: v })}
-                      suffix={unitShort(l.product.unit)}
+                      suffix={inv.unit(l.product.unit)}
                       error={e?.counted}
                     />
                   ) : l.countedQuantity === null ? (
                     "—"
                   ) : (
-                    formatQuantity(l.countedQuantity, l.product.unit)
+                    inv.quantity(l.countedQuantity, l.product.unit)
                   )}
                 </td>
                 <td className={`${TD} whitespace-nowrap font-semibold ${liveDiff ? (liveDiff < 0 ? "text-[#8A1F1F]" : "text-[#145A32]") : ""}`}>
-                  {liveDiff === null ? "—" : liveDiff === 0 ? "Без різниці" : formatSigned(liveDiff, l.product.unit)}
+                  {liveDiff === null ? "—" : liveDiff === 0 ? t("stocktake.noDiff") : inv.signed(liveDiff, l.product.unit)}
                 </td>
                 {editable ? (
                   <td className={TD}>
                     {liveDiff !== null && liveDiff > 0 ? (
                       <InputField
-                        label={`Термін придатності надлишку: ${l.product.name}`}
+                        label={t("stocktake.surplusFor", { name: l.product.name })}
                         type="date"
                         value={d.surplus}
                         onChange={(v) => setDraft(pid, { surplus: v })}
                         error={e?.surplus}
-                        hint="Обов’язково для товарів зі строком придатності"
+                        hint={t("stocktake.surplusHint")}
                       />
                     ) : (
                       "—"
@@ -243,55 +247,55 @@ function Detail({ id, scope }: { id: string; scope: InventoryScope }) {
       {editable ? (
         <div className="flex flex-wrap gap-2">
           <SecondaryButton disabled={busy || dirtyIds.length === 0} onClick={() => void onSave()}>
-            {save.isPending ? "Зберігаємо…" : "Зберегти підрахунки"}
+            {save.isPending ? t("shared.saving") : t("stocktake.save")}
           </SecondaryButton>
           <PrimaryButton disabled={busy} onClick={openPost}>
-            Провести інвентаризацію
+            {t("stocktake.post")}
           </PrimaryButton>
           <SecondaryButton disabled={busy} onClick={() => setDialog("cancel")}>
-            Скасувати інвентаризацію
+            {t("stocktake.cancel")}
           </SecondaryButton>
         </div>
       ) : null}
       {dialog === "post" ? (
         <ModalDialog
-          title="Провести інвентаризацію?"
+          title={t("stocktake.postTitle")}
           busy={busy}
           onClose={() => setDialog(null)}
           actions={
             <>
               <PrimaryButton disabled={busy} onClick={() => void onPost()}>
-                {busy ? "Проводимо…" : "Так, провести"}
+                {busy ? t("stocktake.posting") : t("stocktake.yesPost")}
               </PrimaryButton>
               <SecondaryButton disabled={busy} onClick={() => setDialog(null)}>
-                Назад
+                {t("shared.back")}
               </SecondaryButton>
             </>
           }
         >
           <p>
-            Пораховано позицій: {countedNow}. Різниця є в {diffs}. Залишки й партії буде скориговано рухами «Коригування інвентаризації»; після проведення інвентаризація стане незмінною.
+            {t("stocktake.postSummary", { counted: countedNow, diffs })}
           </p>
-          <p>Позиції без підрахунку не змінюються.</p>
+          <p>{t("stocktake.untouched")}</p>
         </ModalDialog>
       ) : null}
       {dialog === "cancel" ? (
         <ModalDialog
-          title="Скасувати інвентаризацію?"
+          title={t("stocktake.cancelTitle")}
           busy={busy}
           onClose={() => setDialog(null)}
           actions={
             <>
               <PrimaryButton disabled={busy} onClick={() => void onCancel()}>
-                {busy ? "Скасовуємо…" : "Так, скасувати"}
+                {busy ? t("stocktake.cancelling") : t("stocktake.yesCancel")}
               </PrimaryButton>
               <SecondaryButton disabled={busy} onClick={() => setDialog(null)}>
-                Назад
+                {t("shared.back")}
               </SecondaryButton>
             </>
           }
         >
-          <p>Підрахунки буде втрачено, рухів не створюється. Розпочати нову інвентаризацію можна будь-коли.</p>
+          <p>{t("stocktake.cancelText")}</p>
         </ModalDialog>
       ) : null}
     </>
@@ -300,8 +304,9 @@ function Detail({ id, scope }: { id: string; scope: InventoryScope }) {
 
 /** `/beauty/inventory/stocktakes/{id}`: чернетка з підрахунками, `expectedVersion` при збереженні/проведенні. */
 export function InventoryStocktakeDetailScreen({ id }: { id: string }) {
+  const { t } = useInventoryText();
   return (
-    <InventoryPage title="Інвентаризація" subtitle={<Link href="/beauty/inventory/stocktakes" className="underline">До списку інвентаризацій</Link>}>
+    <InventoryPage title={t("stocktake.title")} subtitle={<Link href="/beauty/inventory/stocktakes" className="underline">{t("stocktake.toList")}</Link>}>
       {(scope) => <Detail id={id} scope={scope} />}
     </InventoryPage>
   );

@@ -1,7 +1,9 @@
 "use client";
 
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
-import { BeautyApiError, humanizeError } from "@/features/beauty-auth/errors";
+import { BeautyApiError } from "@/features/beauty-auth/errors";
+import { useErrorText } from "@/features/beauty-auth/use-error-text";
+import { useFormat, useT } from "@/lib/i18n";
 import { useCreateService, useLocations, useServiceCategories, useSetServiceCategoryColor, useStaff } from "../hooks/use-beauty-admin";
 import type { ServiceCategoryColor } from "../types";
 import { CategoryCombobox } from "./category-combobox";
@@ -13,10 +15,12 @@ import {
   parsePrice,
   PartialCreateError,
   validateServiceForm,
+  type CreateStep,
   type CreateProgress,
   type ServiceFormErrors,
   type ServiceFormValues,
 } from "../service-create";
+import { currencySymbol } from "../service-costs";
 import { CheckRow, ErrorBanner, TextField } from "./staff-parts";
 import { Card, FIELD_INPUT, FIELD_LABEL, PrimaryButton, SecondaryButton } from "./ui";
 
@@ -24,10 +28,11 @@ const EMPTY: ServiceFormValues = { name: "", category: "", duration: "", descrip
 
 function DescriptionField({ value, onChange, disabled }: { value: string; onChange: (v: string) => void; disabled?: boolean }) {
   const id = useId();
+  const t = useT("services");
   return (
     <div className="flex flex-col gap-1.5 sm:col-span-2">
       <label htmlFor={id} className={FIELD_LABEL}>
-        Опис
+        {t("form.description")}
       </label>
       <textarea
         id={id}
@@ -40,7 +45,7 @@ function DescriptionField({ value, onChange, disabled }: { value: string; onChan
         className={`${FIELD_INPUT} disabled:bg-(--page) disabled:text-(--muted)`}
       />
       <p id={`${id}-hint`} className="text-[13px] text-(--muted)">
-        Необов’язково
+        {t("form.optional")}
       </p>
     </div>
   );
@@ -52,6 +57,10 @@ function DescriptionField({ value, onChange, disabled }: { value: string; onChan
  * а всі поля блокуються, щоб зміна значення не ігнорувалась мовчки.
  */
 export function ServiceForm({ onClose, onCreated }: { onClose: () => void; onCreated: (name: string, colorWarning?: string) => void }) {
+  const t = useT("services");
+  const common = useT("common");
+  const fmt = useFormat();
+  const errorText = useErrorText();
   const create = useCreateService();
   const locations = useLocations();
   const staff = useStaff();
@@ -110,17 +119,17 @@ export function ServiceForm({ onClose, onCreated }: { onClose: () => void; onCre
   const locationLabel = (l: { name: string; address?: string | null }, index: number) => {
     const dup = locationList.filter((x) => x.name === l.name).length > 1;
     const suffix = dup ? ` (${l.address?.trim() || `№${index + 1}`})` : "";
-    return `Ціна: ${l.name}${suffix}, ₴ (необов’язково)`;
+    return t("form.locationPrice", { name: `${l.name}${suffix}`, currency: currencySymbol(fmt) });
   };
 
   async function submit(e: FormEvent) {
     e.preventDefault();
     if (create.isPending || inFlight.current) return;
     setServerError(null);
-    const next = validateServiceForm(values);
+    const next = validateServiceForm(values, t);
     setErrors(next);
     if (hasErrors(next)) {
-      setFocusTick((t) => t + 1);
+      setFocusTick((n) => n + 1);
       return;
     }
     const plan = {
@@ -147,7 +156,7 @@ export function ServiceForm({ onClose, onCreated }: { onClose: () => void; onCre
         try {
           await setColor.mutateAsync({ name: category, color });
         } catch (err) {
-          colorWarning = `Колір категорії не збережено: ${humanizeError(err, "спробуйте ще раз.")}`;
+          colorWarning = t("form.colorWarning", { error: errorText.error(err, t("form.tryAgain")) });
         }
       }
       onCreated(values.name.trim(), colorWarning);
@@ -155,18 +164,18 @@ export function ServiceForm({ onClose, onCreated }: { onClose: () => void; onCre
     } catch (err) {
       if (err instanceof PartialCreateError) {
         setCreated(true);
+        const failed: CreateStep = err.step;
+        const step = t(failed.key, failed.values);
         const forbidden = err.specialistId && err.reason instanceof BeautyApiError && err.reason.status === 403 && err.reason.code === "forbidden_role";
         if (forbidden) {
           // На клієнті немає ознаки ролі користувача, до якого прив'язано майстра: пропускаємо його при повторі.
           progress.current.specialistsSkipped.push(err.specialistId!);
-          setPartial(
-            `Послугу створено, але ${err.step}: цього майстра змінює лише власник. Натисніть «Повторити» — цього майстра буде пропущено, решту кроків буде завершено. Послугу майстру можна додати пізніше на його сторінці.`,
-          );
+          setPartial(t("form.partialForbidden", { step }));
         } else {
-          setPartial(`Послугу створено, але ${err.step}: ${humanizeError(err.reason, "спробуйте ще раз")} Натисніть «Повторити», щоб завершити решту кроків — послуга не дублюватиметься.`);
+          setPartial(t("form.partial", { step, error: errorText.error(err.reason, t("form.tryAgainShort")) }));
         }
       } else {
-        setServerError(humanizeError(err, "Не вдалося створити послугу. Спробуйте ще раз."));
+        setServerError(errorText.error(err, t("form.createError")));
       }
     } finally {
       inFlight.current = false;
@@ -177,47 +186,47 @@ export function ServiceForm({ onClose, onCreated }: { onClose: () => void; onCre
     <Card as="div">
       <form ref={formRef} onSubmit={(e) => void submit(e)} noValidate className="flex flex-col gap-5" aria-labelledby={headingId}>
         <h2 id={headingId} ref={heading} tabIndex={-1} className="text-lg font-semibold outline-none">
-          Нова послуга
+          {t("new")}
         </h2>
-        <p className="text-[13px] text-(--muted)">* — обов’язкові поля</p>
+        <p className="text-[13px] text-(--muted)">{t("form.requiredNote")}</p>
         <div className="grid gap-4 sm:grid-cols-2">
-          <TextField label="Назва" required autoComplete="off" maxLength={100} disabled={created} value={values.name} onChange={(v) => set("name", v)} error={errors.name} />
-          <CategoryCombobox label="Категорія" maxLength={100} disabled={created} value={values.category} onChange={(v) => set("category", v)} hint="Необов’язково, наприклад «Волосся»" />
+          <TextField label={t("form.name")} required autoComplete="off" maxLength={100} disabled={created} value={values.name} onChange={(v) => set("name", v)} error={errors.name} />
+          <CategoryCombobox label={t("form.category")} maxLength={100} disabled={created} value={values.category} onChange={(v) => set("category", v)} hint={t("form.categoryHint")} />
           {category ? (
             <div className="flex flex-col gap-1.5 sm:col-span-2">
-              <span className={FIELD_LABEL}>Колір категорії «{category}»</span>
+              <span className={FIELD_LABEL}>{t("form.categoryColor", { category })}</span>
               <CategoryColorPicker value={color} onChange={setColorChoice} autoKey={categoryKey(category)} disabled={created} />
-              <p className="text-[13px] text-(--muted)">Застосовується до всіх послуг цієї категорії в планері та черзі. «Авто» — колір підбирається за назвою.</p>
+              <p className="text-[13px] text-(--muted)">{t("form.colorHint")}</p>
             </div>
           ) : null}
           <TextField
-            label="Тривалість, хв"
+            label={t("form.duration")}
             required
             autoComplete="off"
             disabled={created}
             value={values.duration}
             onChange={(v) => set("duration", v)}
             error={errors.duration}
-            hint="Ціле число хвилин, від 5 до 720; стільки часу блокується в календарі майстра"
+            hint={t("form.durationHint")}
           />
-          <TextField label="Мережева ціна, ₴" required autoComplete="off" disabled={created} value={values.price} onChange={(v) => set("price", v)} error={errors.price} hint="Діє в усіх закладах, де немає окремої ціни" />
+          <TextField label={t("form.price", { currency: currencySymbol(fmt) })} required autoComplete="off" disabled={created} value={values.price} onChange={(v) => set("price", v)} error={errors.price} hint={t("form.priceHint")} />
           <DescriptionField value={values.description} disabled={created} onChange={(v) => set("description", v)} />
         </div>
 
         <div className="flex flex-col gap-3">
           {locations.isPending ? (
-            <p className="text-sm text-(--muted)">Завантажуємо заклади…</p>
+            <p className="text-sm text-(--muted)">{t("form.loadingLocations")}</p>
           ) : locations.isError ? (
-            <p className="text-sm text-(--muted)">Не вдалося завантажити заклади. Діятиме мережева ціна; ціни закладів можна задати пізніше.</p>
+            <p className="text-sm text-(--muted)">{t("form.locationsError")}</p>
           ) : locationList.length === 0 ? (
             <p className="text-sm text-(--muted)" data-testid="no-locations">
-              Закладів ще немає — діятиме мережева ціна. Додайте заклад у розділі «Заклади», щоб задавати окремі ціни.
+              {t("form.noLocations")}
             </p>
           ) : (
             <fieldset aria-describedby={locHintId} className="m-0 flex min-w-0 flex-col gap-3 border-0 p-0">
-              <legend className="mb-1 text-[13px] font-semibold">Ціни по закладах</legend>
+              <legend className="mb-1 text-[13px] font-semibold">{t("form.locationPrices")}</legend>
               <p id={locHintId} className="text-[13px] text-(--muted)">
-                Порожнє поле — діє мережева ціна.
+                {t("form.emptyMeansNetwork")}
               </p>
               <div className="grid gap-4 sm:grid-cols-2">
                 {locationList.map((l, i) => (
@@ -238,15 +247,15 @@ export function ServiceForm({ onClose, onCreated }: { onClose: () => void; onCre
 
         <div className="flex flex-col gap-1">
           {staff.isPending ? (
-            <p className="text-sm text-(--muted)">Завантажуємо майстрів…</p>
+            <p className="text-sm text-(--muted)">{t("form.loadingMasters")}</p>
           ) : staff.isError ? (
-            <p className="text-sm text-(--muted)">Не вдалося завантажити майстрів. Призначити послугу можна пізніше на сторінці майстра.</p>
+            <p className="text-sm text-(--muted)">{t("form.mastersError")}</p>
           ) : masters.length === 0 ? (
-            <p className="text-sm text-(--muted)">Активних майстрів ще немає.</p>
+            <p className="text-sm text-(--muted)">{t("form.noMasters")}</p>
           ) : (
             <fieldset className="m-0 flex min-w-0 flex-col gap-1 border-0 p-0">
-              <legend className="mb-1 text-[13px] font-semibold">Майстри</legend>
-              <p className="text-[13px] text-(--muted)">Необов’язково. Послугу буде додано до наявних послуг обраних майстрів.</p>
+              <legend className="mb-1 text-[13px] font-semibold">{t("form.masters")}</legend>
+              <p className="text-[13px] text-(--muted)">{t("form.mastersHint")}</p>
               {masters.map((m) => (
                 <CheckRow key={m.id} label={m.name} hint={m.position ?? undefined} disabled={created} checked={selected.includes(m.id)} onChange={(on) => toggle(m.id, on)} />
               ))}
@@ -256,7 +265,7 @@ export function ServiceForm({ onClose, onCreated }: { onClose: () => void; onCre
 
         {errorCount > 0 ? (
           <p role="alert" className="rounded-xl bg-[#FBE4E4] px-3.5 py-2.5 text-sm text-[#8A1F1F]">
-            {`Послугу не збережено: виправте поля з помилками (${errorCount}).`}
+            {t("form.errorSummary", { count: errorCount })}
           </p>
         ) : null}
         {serverError ? <ErrorBanner>{serverError}</ErrorBanner> : null}
@@ -268,24 +277,24 @@ export function ServiceForm({ onClose, onCreated }: { onClose: () => void; onCre
           tabIndex={-1}
           className={partial ? "rounded-xl bg-[#FBE4E4] px-3.5 py-2.5 text-sm text-[#8A1F1F] outline-none" : "sr-only"}
         >
-          {create.isPending ? "Зберігаємо послугу…" : (partial ?? "")}
+          {create.isPending ? t("form.savingService") : (partial ?? "")}
         </div>
         {confirmClose ? (
-          <div ref={confirmRef} tabIndex={-1} role="group" aria-label="Підтвердження закриття" className="flex flex-col gap-2 rounded-xl border-2 border-[#8A1F1F] p-3.5 outline-none">
+          <div ref={confirmRef} tabIndex={-1} role="group" aria-label={t("form.confirmGroup")} className="flex flex-col gap-2 rounded-xl border-2 border-[#8A1F1F] p-3.5 outline-none">
             <p className="text-sm font-semibold">
-              Закрити форму? Послугу вже створено, але ціни або майстрів не завершено. Закриття втратить незавершені кроки, а нова «Нова послуга» створить дубль.
+              {t("form.confirmText")}
             </p>
             <div className="flex flex-wrap gap-2">
-              <SecondaryButton onClick={onClose}>Так, закрити</SecondaryButton>
-              <PrimaryButton onClick={() => setConfirmClose(false)}>Повернутися до форми</PrimaryButton>
+              <SecondaryButton onClick={onClose}>{t("form.confirmYes")}</SecondaryButton>
+              <PrimaryButton onClick={() => setConfirmClose(false)}>{t("form.confirmBack")}</PrimaryButton>
             </div>
           </div>
         ) : null}
         <div className="flex flex-wrap gap-2">
           <PrimaryButton type="submit" aria-disabled={create.isPending || undefined}>
-            {create.isPending ? "Зберігаємо…" : created ? "Повторити" : "Створити послугу"}
+            {create.isPending ? t("saving") : created ? t("form.retry") : t("form.create")}
           </PrimaryButton>
-          <SecondaryButton onClick={created ? () => setConfirmClose(true) : onClose}>{created ? "Закрити" : "Скасувати"}</SecondaryButton>
+          <SecondaryButton onClick={created ? () => setConfirmClose(true) : onClose}>{created ? common("actions.close") : common("actions.cancel")}</SecondaryButton>
         </div>
       </form>
     </Card>

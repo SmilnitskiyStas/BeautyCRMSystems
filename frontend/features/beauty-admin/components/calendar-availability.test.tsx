@@ -50,9 +50,7 @@ const inside: Appointment = { ...base, id: "i1", clientName: "Всередині
 const early: Appointment = { ...base, id: "e1", clientName: "Зарано", startsAt: "2026-10-05T09:00" };
 
 const week = (over: Partial<CalendarWeek> = {}): CalendarWeek => ({
-  weekLabel: "Тиждень 5 – 11 жовтня",
   weekStart: "2026-10-05",
-  days: ["Пн 5", "Вт 6", "Ср 7", "Чт 8", "Пт 9", "Сб 10", "Нд 11"],
   masters: [{ id: "m", name: "Марина", locationName: "Центр", isActive: true, toMoveCount: 0 }],
   specialistId: "m",
   appointments: [inside, early],

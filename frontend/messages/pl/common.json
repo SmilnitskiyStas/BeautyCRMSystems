@@ -1,0 +1,26 @@
+{
+  "actions": {
+    "save": "Zapisz",
+    "cancel": "Anuluj",
+    "close": "Zamknij",
+    "delete": "Usuń",
+    "retry": "Spróbuj ponownie"
+  },
+  "language": {
+    "label": "Język interfejsu",
+    "uk": "Українська",
+    "pl": "Polski"
+  },
+  "counts": {
+    "visits": "{count, plural, one {# wizyta} few {# wizyty} many {# wizyt} other {# wizyty}}",
+    "completedVisits": "{count, plural, one {# zakończona wizyta} few {# zakończone wizyty} many {# zakończonych wizyt} other {# zakończonej wizyty}}"
+  },
+  "emptyValue": "—",
+  "states": {
+    "loading": "Ładowanie…",
+    "loadError": "Nie udało się wczytać danych.",
+    "tableLabel": "Tabela",
+    "tabsLabel": "Sekcje",
+    "wait": "Proszę czekać…"
+  }
+}

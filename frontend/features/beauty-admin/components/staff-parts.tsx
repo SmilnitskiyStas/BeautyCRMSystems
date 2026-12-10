@@ -3,26 +3,16 @@
 import Link from "next/link";
 import { useId, useState, type FormEvent } from "react";
 import { z } from "zod";
-import { humanizeError } from "@/features/beauty-auth/errors";
+import { useErrorText } from "@/features/beauty-auth/use-error-text";
+import { useFormat, useT, type Translator } from "@/lib/i18n";
 import { useInviteStaff, useRevokeInvite, useStaffInvites } from "../hooks/use-beauty-admin";
-import { dateTimeLabel } from "../format";
 import type { AbsenceConflict, AbsenceStatus, AbsenceType, ServiceItem, TimeInterval, Weekday, WorkingHours } from "../types";
 import { DEFAULT_INTERVAL, MAX_INTERVALS_PER_DAY, WEEKDAYS, validateDay } from "../working-hours";
 import { Badge, FIELD_INPUT, FIELD_LABEL, PrimaryButton, SecondaryButton, type Tone } from "./ui";
 
-export const ABSENCE_TYPE_LABEL: Record<AbsenceType, string> = {
-  sick: "Лікарняний",
-  vacation: "Відпустка",
-  day_off: "Вихідний",
-  other: "Інше",
-};
+export const ABSENCE_TYPES: AbsenceType[] = ["sick", "vacation", "day_off", "other"];
 
-export const ABSENCE_STATUS_VIEW: Record<AbsenceStatus, { label: string; tone: Tone }> = {
-  requested: { label: "Очікує підтвердження", tone: "wait" },
-  approved: { label: "Підтверджено", tone: "ok" },
-  rejected: { label: "Відхилено", tone: "neutral" },
-  cancelled: { label: "Скасовано", tone: "neutral" },
-};
+const ABSENCE_STATUS_TONE: Record<AbsenceStatus, Tone> = { requested: "wait", approved: "ok", rejected: "neutral", cancelled: "neutral" };
 
 export const ERROR_TEXT = "text-[13px] text-[#8A1F1F]";
 
@@ -148,14 +138,15 @@ export function ServicesChecklist({
   onChange: (ids: string[]) => void;
   disabled?: boolean;
 }) {
+  const t = useT("staff");
   const groups = new Map<string, ServiceItem[]>();
   for (const s of services) {
-    const key = s.category ?? "Без категорії";
+    const key = s.category ?? t("checklist.noCategory");
     groups.set(key, [...(groups.get(key) ?? []), s]);
   }
   const toggle = (id: string, on: boolean) => onChange(on ? [...selected, id] : selected.filter((x) => x !== id));
 
-  if (services.length === 0) return <p className="text-sm text-(--muted)">У каталозі ще немає послуг.</p>;
+  if (services.length === 0) return <p className="text-sm text-(--muted)">{t("checklist.empty")}</p>;
   return (
     <div className="flex flex-col gap-4">
       {[...groups.entries()].map(([category, list]) => (
@@ -185,13 +176,14 @@ function IntervalRow({
   onChange: (next: TimeInterval) => void;
   onRemove: () => void;
 }) {
+  const t = useT("staff");
   const fromId = useId();
   const toId = useId();
   return (
     <div className="flex flex-wrap items-end gap-3">
       <div className="flex flex-col gap-1">
         <label htmlFor={fromId} className={FIELD_LABEL}>
-          Початок
+          {t("editor.start")}
         </label>
         <input
           id={fromId}
@@ -207,7 +199,7 @@ function IntervalRow({
       </div>
       <div className="flex flex-col gap-1">
         <label htmlFor={toId} className={FIELD_LABEL}>
-          Кінець
+          {t("editor.end")}
         </label>
         <input
           id={toId}
@@ -221,7 +213,7 @@ function IntervalRow({
           className={`${FIELD_INPUT} w-32`}
         />
       </div>
-      {canRemove && !disabled ? <SecondaryButton onClick={onRemove}>Видалити інтервал</SecondaryButton> : null}
+      {canRemove && !disabled ? <SecondaryButton onClick={onRemove}>{t("editor.removeInterval")}</SecondaryButton> : null}
     </div>
   );
 }
@@ -231,7 +223,7 @@ export function WorkingHoursEditor({
   value,
   onChange,
   disabled,
-  hint = "Вихідні дні закладу перекривають цей графік: у закритий день слотів немає, навіть якщо тут день робочий.",
+  hint,
 }: {
   value: WorkingHours;
   onChange: (next: WorkingHours) => void;
@@ -239,22 +231,23 @@ export function WorkingHoursEditor({
   /** Підказка над редактором; `null` - без підказки (годин роботи закладу вона не стосується). */
   hint?: string | null;
 }) {
+  const t = useT("staff");
   const uid = useId();
   const setDay = (day: Weekday, list: TimeInterval[]) => onChange({ ...value, [day]: list });
 
   return (
     <div className="flex flex-col gap-3">
-      {hint ? <p className="text-[13px] text-(--muted)">{hint}</p> : null}
+      {hint !== null ? <p className="text-[13px] text-(--muted)">{hint ?? t("editor.hint")}</p> : null}
       {WEEKDAYS.map((d) => {
         const list = value[d.key] ?? [];
         const works = list.length > 0;
-        const error = validateDay(list);
+        const error = validateDay(list, t);
         const errId = `${uid}-${d.key}-err`;
         return (
           <fieldset key={d.key} className="m-0 flex flex-col gap-2 rounded-xl border border-(--line) p-3">
-            <legend className="px-1 text-sm font-semibold">{d.label}</legend>
+            <legend className="px-1 text-sm font-semibold">{t(`weekday.${d.key}`)}</legend>
             <CheckRow
-              label={works ? "Працює" : "Вихідний"}
+              label={works ? t("editor.works") : t("editor.dayOff")}
               checked={works}
               disabled={disabled}
               onChange={(on) => setDay(d.key, on ? [{ ...DEFAULT_INTERVAL }] : [])}
@@ -281,7 +274,7 @@ export function WorkingHoursEditor({
                         setDay(d.key, [...list, { from, to: from < "20:00" ? "20:00" : "23:00" }]);
                       }}
                     >
-                      Додати інтервал
+                      {t("editor.addInterval")}
                     </SecondaryButton>
                   </div>
                 ) : null}
@@ -301,6 +294,8 @@ export function WorkingHoursEditor({
 
 /** Одноразове посилання на запрошення з копіюванням. Токен не логується й не кешується. */
 export function InviteBox({ token, onClose }: { token: string; onClose: () => void }) {
+  const t = useT("staff");
+  const tc = useT("common");
   const [origin] = useState(() => (typeof window === "undefined" ? "" : window.location.origin));
   const [copied, setCopied] = useState<"ok" | "fail" | null>(null);
   const id = useId();
@@ -317,33 +312,35 @@ export function InviteBox({ token, onClose }: { token: string; onClose: () => vo
 
   return (
     <div className="flex flex-col gap-2.5 rounded-xl border-2 border-(--accent) bg-(--tint) p-4">
-      <h3 className="text-base font-semibold">Посилання-запрошення</h3>
+      <h3 className="text-base font-semibold">{t("invite.linkTitle")}</h3>
       <p className="text-sm">
-        Надішліть це посилання працівнику самостійно: пошта з системи не надсилається. Посилання показується{" "}
-        <strong>лише один раз</strong> — після закриття його не можна буде переглянути.
+        {t.rich("invite.linkInfo", { b: (chunks) => <strong>{chunks}</strong> })}
       </p>
       <label htmlFor={id} className={FIELD_LABEL}>
-        Посилання
+        {t("invite.link")}
       </label>
       <input id={id} readOnly value={link} onFocus={(e) => e.currentTarget.select()} className={`${FIELD_INPUT} font-mono text-[13px]`} />
       <div className="flex flex-wrap gap-2">
-        <PrimaryButton onClick={copy}>Копіювати посилання</PrimaryButton>
-        <SecondaryButton onClick={onClose}>Закрити</SecondaryButton>
+        <PrimaryButton onClick={copy}>{t("invite.copy")}</PrimaryButton>
+        <SecondaryButton onClick={onClose}>{tc("actions.close")}</SecondaryButton>
       </div>
-      {copied === "ok" ? <p role="status" className="text-sm font-semibold text-[#145A32]">Посилання скопійовано.</p> : null}
+      {copied === "ok" ? <p role="status" className="text-sm font-semibold text-[#145A32]">{t("invite.copied")}</p> : null}
       {copied === "fail" ? (
         <p role="status" className="text-sm text-[#8A1F1F]">
-          Не вдалося скопіювати автоматично. Виділіть посилання в полі вище й скопіюйте вручну.
+          {t("invite.copyFailed")}
         </p>
       ) : null}
     </div>
   );
 }
 
-const emailSchema = z.string().trim().min(1, "Вкажіть пошту").email("Некоректна адреса пошти");
+export const emailSchema = (t: Translator<"staff">) => z.string().trim().min(1, t("email.required")).email(t("email.invalid"));
 
 /** «Запросити на вхід» для вже створеного профілю. */
 export function InvitePanel({ staffId }: { staffId: string }) {
+  const t = useT("staff");
+  const fmt = useFormat();
+  const errors = useErrorText();
   const invite = useInviteStaff();
   const [email, setEmail] = useState("");
   const [error, setError] = useState<string | undefined>();
@@ -353,7 +350,7 @@ export function InvitePanel({ staffId }: { staffId: string }) {
 
   function submit(e: FormEvent) {
     e.preventDefault();
-    const parsed = emailSchema.safeParse(email);
+    const parsed = emailSchema(t).safeParse(email);
     if (!parsed.success) {
       setError(parsed.error.issues[0]?.message);
       return;
@@ -372,23 +369,23 @@ export function InvitePanel({ staffId }: { staffId: string }) {
 
   return (
     <div className="flex flex-col gap-3">
-      <h2 className="text-lg font-semibold">Доступ до системи</h2>
-      <p className="text-sm text-(--muted)">Запрошення необов’язкове. Працівник отримає посилання, за яким створить пароль.</p>
+      <h2 className="text-lg font-semibold">{t("invite.accessTitle")}</h2>
+      <p className="text-sm text-(--muted)">{t("invite.accessHint")}</p>
       {pending.data && pending.data.length > 0 ? (
-        <ul className="m-0 flex list-none flex-col gap-2 p-0" aria-label="Незакриті запрошення">
+        <ul className="m-0 flex list-none flex-col gap-2 p-0" aria-label={t("invite.pendingList")}>
           {pending.data.map((i) => (
             <li key={i.id} className="flex flex-wrap items-center justify-between gap-2 text-sm">
               <span className="break-all">
-                {i.email} · діє до {dateTimeLabel(i.expiresAt)}
+                {t("invite.validUntil", { email: i.email, date: fmt.dateTime(i.expiresAt) })}
               </span>
               <SecondaryButton disabled={revoke.isPending} onClick={() => revoke.mutate(i.id)}>
-                Відкликати
+                {t("invite.revoke")}
               </SecondaryButton>
             </li>
           ))}
         </ul>
       ) : null}
-      {revoke.isError ? <ErrorBanner>{humanizeError(revoke.error, "Не вдалося відкликати запрошення.")}</ErrorBanner> : null}
+      {revoke.isError ? <ErrorBanner>{errors.error(revoke.error, t("invite.revokeFailed"))}</ErrorBanner> : null}
       {token ? (
         <InviteBox
           token={token}
@@ -399,11 +396,11 @@ export function InvitePanel({ staffId }: { staffId: string }) {
         />
       ) : (
         <form onSubmit={submit} noValidate className="flex flex-col gap-3">
-          <TextField label="Пошта працівника" type="email" autoComplete="off" value={email} onChange={setEmail} error={error} />
-          {invite.isError ? <ErrorBanner>{humanizeError(invite.error, "Не вдалося створити запрошення. Спробуйте ще раз.")}</ErrorBanner> : null}
+          <TextField label={t("invite.email")} type="email" autoComplete="off" value={email} onChange={setEmail} error={error} />
+          {invite.isError ? <ErrorBanner>{errors.error(invite.error, t("invite.createFailed"))}</ErrorBanner> : null}
           <div>
             <PrimaryButton type="submit" disabled={invite.isPending}>
-              {invite.isPending ? "Створюємо…" : "Запросити на вхід"}
+              {invite.isPending ? t("creating") : t("invite.submit")}
             </PrimaryButton>
           </div>
         </form>
@@ -413,24 +410,26 @@ export function InvitePanel({ staffId }: { staffId: string }) {
 }
 
 export function StatusBadge({ status }: { status: AbsenceStatus }) {
-  const v = ABSENCE_STATUS_VIEW[status];
-  return <Badge tone={v.tone}>{v.label}</Badge>;
+  const t = useT("staff");
+  return <Badge tone={ABSENCE_STATUS_TONE[status]}>{t(`absenceStatus.${status}`)}</Badge>;
 }
 
 /** Записи, які перетинаються з відсутністю: керівник сам переносить/скасовує їх у календарі. */
 export function ConflictsList({ conflicts, specialistId }: { conflicts: AbsenceConflict[]; specialistId: string }) {
+  const t = useT("staff");
+  const fmt = useFormat();
   if (conflicts.length === 0) {
-    return <p className="text-sm text-(--muted)">Конфліктних записів немає.</p>;
+    return <p className="text-sm text-(--muted)">{t("conflicts.none")}</p>;
   }
   return (
     <div className="flex flex-col gap-2 rounded-xl bg-[#FFF1CC] p-3.5 text-[#5C3900]">
       <p className="text-sm font-semibold">
-        Є записи на ці дні ({conflicts.length}). Вони не скасовуються автоматично — перенесіть або скасуйте їх у календарі.
+        {t("conflicts.summary", { count: conflicts.length })}
       </p>
       <ul className="m-0 flex list-none flex-col gap-1 p-0 text-sm">
         {conflicts.map((c) => (
           <li key={c.appointmentId}>
-            {dateTimeLabel(c.startsAt, c.timezone)} · {c.serviceName}
+            {fmt.dateTime(c.startsAt, c.timezone)} · {c.serviceName}
           </li>
         ))}
       </ul>
@@ -438,7 +437,7 @@ export function ConflictsList({ conflicts, specialistId }: { conflicts: AbsenceC
         href={`/beauty/calendar?specialist=${encodeURIComponent(specialistId)}`}
         className="inline-flex min-h-11 items-center text-sm font-semibold text-[#4A2260] underline"
       >
-        Відкрити календар майстра
+        {t("conflicts.openCalendar")}
       </Link>
     </div>
   );

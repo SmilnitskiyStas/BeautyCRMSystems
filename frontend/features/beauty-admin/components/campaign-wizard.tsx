@@ -4,9 +4,11 @@ import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useAuth } from "@/features/beauty-auth/components/auth-provider";
 import { canUseMarketing } from "@/features/beauty-auth/permissions";
+import { useT } from "@/lib/i18n";
 import { usePriceList } from "../hooks/use-beauty-admin";
 import { useDeleteCampaign, useMarketingAvailability, usePromotions, useSaveCampaign, useSharedCoupons } from "../hooks/use-marketing";
-import { humanizeMarketingError, isMarketingDisabled } from "../marketing/logic";
+import { isMarketingDisabled } from "../marketing/logic";
+import { useMarketingErrorText } from "../use-i18n-helpers";
 import { emptyForm, formFromDto, retemplate, toCampaignRequest, validateStep, type WizardForm } from "../marketing/wizard";
 import type { CampaignDto } from "../types";
 import { StepLaunch, StepReview } from "./campaign-wizard-review";
@@ -15,7 +17,7 @@ import { ErrorLine, MarketingDisabledNotice, MarketingForbiddenNotice } from "./
 import { ModalDialog } from "./modal-dialog";
 import { Card, PageHeader, PrimaryButton, QueryState, SecondaryButton, TextLink } from "./ui";
 
-const STEPS = ["Акція", "Аудиторія", "Текст", "Купон", "Перегляд", "Запуск"] as const;
+const STEPS = ["promo", "audience", "text", "coupon", "review", "launch"] as const;
 
 /**
  * Майстер розсилки (§26.12): акція -> аудиторія з переглядом -> текст -> купон -> перегляд -> запуск з обов'язковим підтвердженням.
@@ -25,6 +27,9 @@ export function CampaignWizard({ campaign, presetPromotionId }: { campaign?: Cam
   const { user } = useAuth();
   const allowed = canUseMarketing(user);
   const router = useRouter();
+  const t = useT("campaigns");
+  const legal = useT("legal");
+  const errorText = useMarketingErrorText();
   const availability = useMarketingAvailability(allowed);
   const promos = usePromotions(allowed);
   const services = usePriceList();
@@ -58,7 +63,7 @@ export function CampaignWizard({ campaign, presetPromotionId }: { campaign?: Cam
     const p = promos.data.find((x) => x.id === presetPromotionId);
     if (p) {
       const base = emptyForm();
-      setForm(retemplate(base, { ...base, type: "promo", promotionId: p.id, name: `Розсилка: ${p.name}`, couponMode: p.access === "code_only" ? "personal" : "none" }));
+      setForm(retemplate(base, { ...base, type: "promo", promotionId: p.id, name: t("wizard.defaultName", { name: p.name }), couponMode: p.access === "code_only" ? "personal" : "none" }));
     }
   }
 
@@ -68,13 +73,13 @@ export function CampaignWizard({ campaign, presetPromotionId }: { campaign?: Cam
   if (availability.disabled || isMarketingDisabled(promos.error)) {
     return (
       <>
-        <TextLink href="/beauty/campaigns">← Усі розсилки</TextLink>
+        <TextLink href="/beauty/campaigns">{t("backToAll")}</TextLink>
         <MarketingDisabledNotice />
       </>
     );
   }
 
-  const stepError = (n: number) => validateStep(n, form, promo, sharedCoupons.data);
+  const stepError = (n: number) => validateStep(n, form, promo, sharedCoupons.data, t);
 
   async function next() {
     setNotice(null);
@@ -90,7 +95,7 @@ export function CampaignWizard({ campaign, presetPromotionId }: { campaign?: Cam
         setCampaignId(saved.id);
         setRevision(saved.revision);
       } catch (e) {
-        setProblem(humanizeMarketingError(e, "Не вдалося зберегти чернетку."));
+        setProblem(errorText.marketing(e, t("wizard.saveError")));
         return;
       }
     }
@@ -104,9 +109,9 @@ export function CampaignWizard({ campaign, presetPromotionId }: { campaign?: Cam
 
   return (
     <>
-      <TextLink href="/beauty/campaigns">← Усі розсилки</TextLink>
-      <PageHeader title={campaign ? "Редагування розсилки" : "Нова розсилка"} subtitle="Розсилка піде лише клієнтам зі згодою і лише після вашого підтвердження." />
-      <nav aria-label="Кроки розсилки">
+      <TextLink href="/beauty/campaigns">{t("backToAll")}</TextLink>
+      <PageHeader title={campaign ? t("wizard.editTitle") : t("wizard.newTitle")} subtitle={legal("campaign.wizardSubtitle")} />
+      <nav aria-label={t("wizard.stepsAria")}>
         <ol className="m-0 flex list-none flex-wrap gap-2 p-0">
           {STEPS.map((s, i) => (
             <li
@@ -114,7 +119,7 @@ export function CampaignWizard({ campaign, presetPromotionId }: { campaign?: Cam
               aria-current={step === i + 1 ? "step" : undefined}
               className={`rounded-full px-3 py-1.5 text-[13px] font-semibold ${step === i + 1 ? "bg-(--accent) text-white" : step > i + 1 ? "bg-(--tint) text-(--ink)" : "bg-white text-(--muted)"}`}
             >
-              {i + 1}. {s}
+              {i + 1}. {t(`wizard.step.${s}`)}
             </li>
           ))}
         </ol>
@@ -122,7 +127,7 @@ export function CampaignWizard({ campaign, presetPromotionId }: { campaign?: Cam
 
       <Card className="flex flex-col gap-4">
         <h2 ref={heading} tabIndex={-1} className="text-lg font-semibold outline-none">
-          Крок {step} з {STEPS.length}: {STEPS[step - 1]}
+          {t("wizard.stepHeading", { step, total: STEPS.length, name: t(`wizard.step.${STEPS[step - 1]}`) })}
         </h2>
         {notice ? (
           <p role="status" data-testid="wizard-notice" className="m-0 rounded-xl bg-[#FFF1CC] px-3.5 py-2.5 text-sm text-[#5C3900]">{notice}</p>
@@ -147,7 +152,7 @@ export function CampaignWizard({ campaign, presetPromotionId }: { campaign?: Cam
             onDone={(c) => router.push(`/beauty/campaigns/${c.id}`)}
             onChanged={() => {
               setStep(5);
-              setNotice("Кампанію змінили, поки ви переглядали. Перегляд оновлено: перевірте його ще раз і запустіть знову.");
+              setNotice(t("wizard.changed"));
             }}
           />
         ) : null}
@@ -156,19 +161,19 @@ export function CampaignWizard({ campaign, presetPromotionId }: { campaign?: Cam
         {save.isError && !problem ? <ErrorLine error={save.error} /> : null}
 
         <div className="flex flex-wrap gap-2 border-t border-(--line) pt-4">
-          {step > 1 ? <SecondaryButton onClick={back}>Назад</SecondaryButton> : null}
+          {step > 1 ? <SecondaryButton onClick={back}>{t("wizard.back")}</SecondaryButton> : null}
           {step < 6 ? (
             <PrimaryButton disabled={save.isPending} onClick={() => void next()}>
-              {save.isPending ? "Зберігаємо…" : step === 4 ? "Зберегти й переглянути" : "Далі"}
+              {save.isPending ? t("wizard.saving") : step === 4 ? t("wizard.saveReview") : t("wizard.next")}
             </PrimaryButton>
           ) : null}
-          {campaignId ? <SecondaryButton onClick={() => setAskDelete(true)}>Видалити чернетку</SecondaryButton> : null}
+          {campaignId ? <SecondaryButton onClick={() => setAskDelete(true)}>{t("wizard.deleteDraft")}</SecondaryButton> : null}
         </div>
       </Card>
 
       {askDelete && campaignId ? (
         <ModalDialog
-          title="Видалити чернетку?"
+          title={t("wizard.deleteTitle")}
           busy={del.isPending}
           onClose={() => setAskDelete(false)}
           actions={
@@ -177,13 +182,13 @@ export function CampaignWizard({ campaign, presetPromotionId }: { campaign?: Cam
                 disabled={del.isPending}
                 onClick={() => del.mutate(campaignId, { onSuccess: () => router.push("/beauty/campaigns"), onError: () => setAskDelete(false) })}
               >
-                {del.isPending ? "Видаляємо…" : "Видалити"}
+                {del.isPending ? t("wizard.deleting") : t("wizard.delete")}
               </PrimaryButton>
-              <SecondaryButton disabled={del.isPending} onClick={() => setAskDelete(false)}>Скасувати</SecondaryButton>
+              <SecondaryButton disabled={del.isPending} onClick={() => setAskDelete(false)}>{t("cancel")}</SecondaryButton>
             </>
           }
         >
-          <p className="m-0">Чернетку буде видалено безповоротно. Нічого не надсилалося.</p>
+          <p className="m-0">{t("wizard.deleteText")}</p>
         </ModalDialog>
       ) : null}
     </>

@@ -3,9 +3,11 @@
 import { useEffect, useId, useState, type FormEvent } from "react";
 import { z } from "zod";
 import { useAuth } from "@/features/beauty-auth/components/auth-provider";
-import { humanizeError } from "@/features/beauty-auth/errors";
+import { useErrorText } from "@/features/beauty-auth/use-error-text";
+import { useFormat, useT, type Translator } from "@/lib/i18n";
 import { canEditSettings } from "@/features/beauty-auth/permissions";
 import { useCancellationSettings, useUpdateCancellationSettings } from "../hooks/use-beauty-admin";
+import { currencySymbol } from "../service-costs";
 import type { CancellationSettings } from "../types";
 import { AiSettingsSection } from "./ai-settings-section";
 import { ReminderSettingsSection } from "./reminder-settings-section";
@@ -16,16 +18,17 @@ const MAX_TERMS = 500;
 
 const percent = (msg: string) => z.number(msg).int(msg).min(0, msg).max(100, msg);
 
-const schema = z.object({
-  windowHours: z.number("Вкажіть число").int("Лише ціле число").min(0, "Від 0 до 720").max(720, "Від 0 до 720"),
-  refundPercentInWindow: percent("Від 0 до 100"),
-  refundPercentOutside: percent("Від 0 до 100"),
-  deductFee: z.boolean(),
-  // Перевіряється завжди, навіть коли комісію вимкнено (так само робить сервер).
-  feePercent: percent("Від 0 до 100"),
-  showTermsToClient: z.boolean(),
-  customTermsText: z.string().max(MAX_TERMS, `Не більше ${MAX_TERMS} символів`),
-});
+const buildSchema = (t: Translator<"settings">) =>
+  z.object({
+    windowHours: z.number(t("validation.number")).int(t("validation.integer")).min(0, t("validation.window")).max(720, t("validation.window")),
+    refundPercentInWindow: percent(t("validation.percent")),
+    refundPercentOutside: percent(t("validation.percent")),
+    deductFee: z.boolean(),
+    // Перевіряється завжди, навіть коли комісію вимкнено (так само робить сервер).
+    feePercent: percent(t("validation.percent")),
+    showTermsToClient: z.boolean(),
+    customTermsText: z.string().max(MAX_TERMS, t("validation.maxChars", { max: MAX_TERMS })),
+  });
 
 type FieldKey = "windowHours" | "refundPercentInWindow" | "refundPercentOutside" | "feePercent" | "customTermsText";
 type NumKey = Exclude<FieldKey, "customTermsText">;
@@ -43,10 +46,8 @@ const toDraft = (s: CancellationSettings): Draft => ({
   customTermsText: s.customTermsText ?? "",
 });
 
-const fill = (tpl: string, vars: Record<string, string>) => tpl.replace(/\{\{(\w+)\}\}/g, (_, k: string) => vars[k] ?? "");
-
 /** Автоматичні рядки умов — ті самі, що в мобільному застосунку (mobile/src/i18n/uk.ts, cancellation). */
-function autoTermsLines(d: Draft): string[] {
+function autoTermsLines(d: Draft, t: Translator<"legal">): string[] {
   const h = num(d.windowHours);
   const inP = num(d.refundPercentInWindow);
   const outP = num(d.refundPercentOutside);
@@ -56,11 +57,11 @@ function autoTermsLines(d: Draft): string[] {
   const lines: string[] = [];
   lines.push(
     outP === 100 && !d.deductFee
-      ? fill("Безкоштовне скасування більш ніж за {{h}} год до візиту.", { h: hs })
-      : fill("Якщо скасувати раніше — повернення {{p}}%.", { p: ps(outP) }),
+      ? t("cancellation.free", { h: hs })
+      : t("cancellation.earlier", { p: ps(outP) }),
   );
-  lines.push(fill("Якщо скасувати за {{h}} год і менше — повернення {{p}}%.", { h: hs, p: ps(inP) }));
-  if (d.deductFee) lines.push(fill("Утримується комісія {{p}}%.", { p: ps(fee) }));
+  lines.push(t("cancellation.late", { h: hs, p: ps(inP) }));
+  if (d.deductFee) lines.push(t("cancellation.fee", { p: ps(fee) }));
   return lines;
 }
 
@@ -72,10 +73,6 @@ const FIELD_BY_CODE: Record<string, FieldKey> = {
   invalid_refund_percent: "refundPercentInWindow",
   invalid_fee_percent: "feePercent",
   invalid_terms_text: "customTermsText",
-};
-
-const SERVER_FIELD_MESSAGE: Partial<Record<string, string>> = {
-  invalid_terms_text: `Власний текст умов має бути не довшим за ${MAX_TERMS} символів.`,
 };
 
 function NumberField({
@@ -134,6 +131,11 @@ function NumberField({
 }
 
 function CancellationForm({ initial, canEdit }: { initial: CancellationSettings; canEdit: boolean }) {
+  const t = useT("settings");
+  const tl = useT("legal");
+  const tc = useT("common");
+  const fmt = useFormat();
+  const errorText = useErrorText();
   const update = useUpdateCancellationSettings();
   const [draft, setDraft] = useState<Draft>(() => toDraft(initial));
   const [errors, setErrors] = useState<Errors>({});
@@ -154,7 +156,7 @@ function CancellationForm({ initial, canEdit }: { initial: CancellationSettings;
   function onSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (!canEdit) return;
-    const parsed = schema.safeParse({
+    const parsed = buildSchema(t).safeParse({
       windowHours: num(draft.windowHours),
       refundPercentInWindow: num(draft.refundPercentInWindow),
       refundPercentOutside: num(draft.refundPercentOutside),
@@ -185,8 +187,8 @@ function CancellationForm({ initial, canEdit }: { initial: CancellationSettings;
       onError: (err) => {
         const code = (err as { code?: string }).code ?? "";
         const field = FIELD_BY_CODE[code];
-        if (field) setErrors({ [field]: SERVER_FIELD_MESSAGE[code] ?? humanizeError(err) });
-        else setServerError(humanizeError(err, "Не вдалося зберегти налаштування. Спробуйте ще раз."));
+        if (field) setErrors({ [field]: code === "invalid_terms_text" ? t("validation.termsTooLong", { max: MAX_TERMS }) : errorText.error(err) });
+        else setServerError(errorText.error(err, t("saveFailed")));
       },
     });
   }
@@ -198,33 +200,33 @@ function CancellationForm({ initial, canEdit }: { initial: CancellationSettings;
     <form onSubmit={onSubmit} noValidate data-testid="cancellation-form" className="grid grid-cols-1 items-start gap-6 lg:grid-cols-2 lg:gap-x-10">
       {!canEdit ? (
         <p role="note" className="lg:col-span-2 rounded-xl bg-(--tint) px-3.5 py-2.5 text-sm">
-          Лише власник може змінювати ці налаштування. Ви бачите поточні значення.
+          {t("readOnly")}
         </p>
       ) : null}
 
       <div className="flex flex-col gap-5">
         <NumberField
-          label="Вікно скасування, годин до візиту"
-          suffix="год"
-          hint="Від 0 до 720. Скасування за цей час до початку (включно з межею) вважається пізнім."
+          label={t("window.label")}
+          suffix={t("window.suffix")}
+          hint={t("window.hint")}
           value={draft.windowHours}
           error={errors.windowHours}
           readOnly={!canEdit}
           onChange={(v) => set("windowHours", v)}
         />
         <NumberField
-          label={`Повернення, якщо скасовано за ${w} год або менше`}
+          label={t("refund.inWindow", { w })}
           suffix="%"
-          hint="Від 0 до 100."
+          hint={t("refund.hint")}
           value={draft.refundPercentInWindow}
           error={errors.refundPercentInWindow}
           readOnly={!canEdit}
           onChange={(v) => set("refundPercentInWindow", v)}
         />
         <NumberField
-          label={`Повернення, якщо скасовано раніше ніж за ${w} год`}
+          label={t("refund.outside", { w })}
           suffix="%"
-          hint="Від 0 до 100."
+          hint={t("refund.hint")}
           value={draft.refundPercentOutside}
           error={errors.refundPercentOutside}
           readOnly={!canEdit}
@@ -233,7 +235,7 @@ function CancellationForm({ initial, canEdit }: { initial: CancellationSettings;
       </div>
 
       <fieldset className="flex flex-col gap-3 border-0 p-0">
-        <legend className="mb-1 text-[13px] font-semibold">Комісія</legend>
+        <legend className="mb-1 text-[13px] font-semibold">{t("fee.title")}</legend>
         <label htmlFor={feeId} className="flex min-h-11 cursor-pointer items-center gap-3 text-sm">
           <input
             id={feeId}
@@ -243,12 +245,12 @@ function CancellationForm({ initial, canEdit }: { initial: CancellationSettings;
             onChange={(e) => set("deductFee", e.target.checked)}
             className="size-5 accent-(--accent)"
           />
-          Утримувати комісію з суми повернення
+          {t("fee.deduct")}
         </label>
         <NumberField
-          label="Комісія"
+          label={t("fee.title")}
           suffix="%"
-          hint={feeOn ? "Від 0 до 100. Віднімається від суми повернення." : "Не застосовується, поки комісію вимкнено, але значення має бути від 0 до 100."}
+          hint={feeOn ? t("fee.hintOn") : t("fee.hintOff")}
           value={draft.feePercent}
           error={errors.feePercent}
           readOnly={!canEdit}
@@ -257,12 +259,17 @@ function CancellationForm({ initial, canEdit }: { initial: CancellationSettings;
       </fieldset>
 
       <p className="rounded-xl bg-(--page) px-3.5 py-2.5 text-sm lg:col-span-2">
-        Приклад: оплата 1000 ₴, скасування за {w} год або менше — повернемо{" "}
-        <strong>{summary(draft, true)}</strong>; раніше — <strong>{summary(draft, false)}</strong>.
+        {t.rich("example", {
+          amount: `1000 ${currencySymbol(fmt)}`,
+          w,
+          inWindow: summary(draft, true, fmt),
+          outside: summary(draft, false, fmt),
+          b: (chunks) => <strong>{chunks}</strong>,
+        })}
       </p>
 
       <fieldset className="flex flex-col gap-3 border-0 p-0">
-        <legend className="mb-1 text-[13px] font-semibold">Що бачить клієнт</legend>
+        <legend className="mb-1 text-[13px] font-semibold">{t("client.legend")}</legend>
         <label htmlFor={showId} className="flex min-h-11 cursor-pointer items-center gap-3 text-sm">
           <input
             id={showId}
@@ -274,22 +281,22 @@ function CancellationForm({ initial, canEdit }: { initial: CancellationSettings;
             onChange={(e) => set("showTermsToClient", e.target.checked)}
             className="size-5 accent-(--accent)"
           />
-          Показувати умови скасування клієнту у застосунку
+          {t("client.show")}
         </label>
         <p id={`${showId}-hint`} className="text-[13px] text-(--muted)">
-          Правила повернення коштів діють незалежно від того, чи показано текст клієнту.
+          {t("client.showHint")}
         </p>
 
         <div className="flex flex-col gap-1.5">
           <label htmlFor={termsId} className="text-[13px] font-semibold">
-            Власний текст умов (необов&apos;язково)
+            {t("client.custom")}
           </label>
           <textarea
             id={termsId}
             rows={4}
             value={draft.customTermsText}
             disabled={!canEdit || !draft.showTermsToClient}
-            placeholder="Наприклад: Скасування безкоштовне за добу до візиту."
+            placeholder={t("client.placeholder")}
             onChange={(e) => set("customTermsText", e.target.value)}
             aria-invalid={errors.customTermsText ? true : undefined}
             aria-describedby={[termsHintId, errors.customTermsText ? termsErrId : ""].filter(Boolean).join(" ")}
@@ -299,7 +306,7 @@ function CancellationForm({ initial, canEdit }: { initial: CancellationSettings;
             {termsLen} / {MAX_TERMS}
           </p>
           <p id={termsHintId} className="text-[13px] text-(--muted)">
-            Якщо заповнено, клієнт побачить цей текст замість автоматичного. Залиште порожнім, щоб показувати автоматичний текст.
+            {t("client.customHint")}
           </p>
           {errors.customTermsText ? (
             <p id={termsErrId} className="text-[13px] text-[#8A1F1F]">
@@ -308,15 +315,15 @@ function CancellationForm({ initial, canEdit }: { initial: CancellationSettings;
           ) : null}
         </div>
 
-        <div role="region" aria-label="Так побачить клієнт" className="rounded-xl bg-(--page) px-3.5 py-2.5 text-sm">
-          <p className="mb-1 text-[13px] font-semibold">Так побачить клієнт</p>
+        <div role="region" aria-label={t("client.preview")} className="rounded-xl bg-(--page) px-3.5 py-2.5 text-sm">
+          <p className="mb-1 text-[13px] font-semibold">{t("client.preview")}</p>
           {!draft.showTermsToClient ? (
-            <p className="text-(--muted)">Блок умов приховано</p>
+            <p className="text-(--muted)">{t("client.hidden")}</p>
           ) : draft.customTermsText.trim() !== "" ? (
             <p className="whitespace-pre-line">{draft.customTermsText.trim()}</p>
           ) : (
             <ul className="flex flex-col gap-0.5">
-              {autoTermsLines(draft).map((l) => (
+              {autoTermsLines(draft, tl).map((l) => (
                 <li key={l}>{l}</li>
               ))}
             </ul>
@@ -331,14 +338,14 @@ function CancellationForm({ initial, canEdit }: { initial: CancellationSettings;
       ) : null}
       {saved ? (
         <p role="status" className="lg:col-span-2 rounded-xl bg-[#DDF3E6] px-3.5 py-2.5 text-sm text-[#145A32]">
-          Налаштування збережено.
+          {t("saved")}
         </p>
       ) : null}
 
       {canEdit ? (
         <div className="lg:col-span-2">
           <PrimaryButton type="submit" disabled={update.isPending}>
-            {update.isPending ? "Зберігаємо…" : "Зберегти"}
+            {update.isPending ? t("saving") : tc("actions.save")}
           </PrimaryButton>
         </div>
       ) : null}
@@ -346,16 +353,17 @@ function CancellationForm({ initial, canEdit }: { initial: CancellationSettings;
   );
 }
 
-/** Орієнтовна сума повернення з 1000 ₴ (множення до ділення, округлення вниз — як на сервері). */
-function summary(d: Draft, inWindow: boolean): string {
+/** Орієнтовна сума повернення з 1000 (множення до ділення, округлення вниз — як на сервері). */
+function summary(d: Draft, inWindow: boolean, fmt: ReturnType<typeof useFormat>): string {
   const pct = num(inWindow ? d.refundPercentInWindow : d.refundPercentOutside);
   const fee = d.deductFee ? num(d.feePercent) : 0;
   if (![pct, fee].every((n) => Number.isFinite(n) && n >= 0 && n <= 100)) return "—";
   const kop = Math.floor((1000 * 100 * pct * (100 - fee)) / 10_000);
-  return `${(kop / 100).toLocaleString("uk-UA", { minimumFractionDigits: 0, maximumFractionDigits: 2 })} ₴`;
+  return `${fmt.number(kop / 100, { minimumFractionDigits: 0, maximumFractionDigits: 2 })} ${currencySymbol(fmt)}`;
 }
 
 export function SettingsScreen() {
+  const t = useT("settings");
   const { user } = useAuth();
   const q = useCancellationSettings();
   const canEdit = canEditSettings(user);
@@ -363,18 +371,18 @@ export function SettingsScreen() {
   // Посилання /beauty/settings#ai (банер в «AI-асистент»): секція з'являється після завантаження, тож прокручуємо вручну.
   useEffect(() => {
     if (window.location.hash !== "#ai") return;
-    const t = setTimeout(() => document.getElementById("ai")?.scrollIntoView?.({ block: "start" }), 400);
-    return () => clearTimeout(t);
+    const timer = setTimeout(() => document.getElementById("ai")?.scrollIntoView?.({ block: "start" }), 400);
+    return () => clearTimeout(timer);
   }, []);
 
   return (
     <>
-      <PageHeader title="Налаштування" subtitle="Повернення коштів, нагадування клієнтам та ШІ-асистент" />
+      <PageHeader title={t("title")} subtitle={t("subtitle")} />
       <div data-testid="settings-layout" className="grid grid-cols-1 items-start gap-6">
         <QueryState isPending={q.isPending} isError={q.isError} onRetry={() => q.refetch()}>
           {q.data ? (
             <Card>
-              <h2 className="mb-4 text-lg font-semibold">Повернення коштів</h2>
+              <h2 className="mb-4 text-lg font-semibold">{t("refund.title")}</h2>
               <CancellationForm initial={q.data} canEdit={canEdit} />
             </Card>
           ) : null}

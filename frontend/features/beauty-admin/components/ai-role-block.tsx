@@ -1,6 +1,7 @@
 "use client";
 
 import { useId } from "react";
+import { useLocale, useT } from "@/lib/i18n";
 import { priceText, statusReasonText } from "../ai-settings/messages";
 import type { AiCatalog, AiRoleId, AiSettings } from "../types";
 import { AiKeyField } from "./ai-key-field";
@@ -10,12 +11,6 @@ export interface RoleSelection {
   provider: string;
   model: string;
 }
-
-const DESCRIPTION: Record<AiRoleId, string> = {
-  chat: "Проста й дешевша модель для частих відповідей клієнтам.",
-  analytics: "Розумніша й дорожча модель для аналізу та порад.",
-};
-const NOT_IN_USE = " Використовуватиметься функцією «Аналітик-радник» (скоро); зараз лише зберігається.";
 
 const COST_TONE: Record<number, "ok" | "wait" | "promo"> = { 1: "ok", 2: "wait", 3: "promo" };
 
@@ -48,6 +43,8 @@ export function AiRoleBlock({
   roleLabels: Record<AiRoleId, string>;
   onChange: (next: RoleSelection) => void;
 }) {
+  const t = useT("aiSettings");
+  const locale = useLocale();
   const id = useId();
   const headingId = `${id}-h`;
   const roleMeta = catalog.roles.find((r) => r.id === role);
@@ -65,23 +62,23 @@ export function AiRoleBlock({
           {roleLabels[role]}
         </h3>
         <p className="text-sm text-(--muted)">
-          {DESCRIPTION[role]}
-          {roleMeta?.inUse === false ? NOT_IN_USE : ""}
+          {t(`roleDescription.${role}`)}
+          {roleMeta?.inUse === false ? ` ${t("block.notInUse")}` : ""}
         </p>
       </div>
 
       <p className="flex flex-wrap items-center gap-2 text-sm" data-testid={`status-${role}`}>
-        <Badge tone={status.state === "ready" ? "ok" : "wait"}>{status.state === "ready" ? "Готово" : "Не працює"}</Badge>
-        <span>{status.state === "ready" ? "Сценарій готовий до роботи." : statusReasonText(status.reason, providerLabel)}</span>
+        <Badge tone={status.state === "ready" ? "ok" : "wait"}>{status.state === "ready" ? t("block.ready") : t("block.notWorking")}</Badge>
+        <span>{status.state === "ready" ? t("block.readyText") : statusReasonText(status.reason, t, locale, providerLabel)}</span>
       </p>
       {saved.modelFallback ? (
         <p role="note" className="rounded-xl bg-(--tint) px-3.5 py-2.5 text-sm">
-          Збережену модель вимкнено, тому діє типова: {saved.model}. Оберіть модель і збережіть налаштування.
+          {t("block.fallback", { model: saved.model })}
         </p>
       ) : null}
 
       <fieldset className="flex flex-col gap-2 border-0 p-0">
-        <legend className="mb-1 text-[13px] font-semibold">Провайдер</legend>
+        <legend className="mb-1 text-[13px] font-semibold">{t("block.provider")}</legend>
         <div className="flex flex-wrap gap-2">
           {catalog.providers.map((p) => {
             const rid = `${id}-p-${p.id}`;
@@ -111,10 +108,10 @@ export function AiRoleBlock({
                 {blocked ? (
                   <>
                     <Badge tone="neutral" className="!px-2 !py-0.5 !text-xs">
-                      {p.availabilityLabel ?? "Скоро"}
+                      {p.availabilityLabel ?? t("block.soon")}
                     </Badge>
                     <span id={`${rid}-why`} className="sr-only">
-                      Провайдер ще недоступний, обрати його не можна.
+                      {t("block.unavailable")}
                     </span>
                   </>
                 ) : null}
@@ -125,9 +122,9 @@ export function AiRoleBlock({
       </fieldset>
 
       <fieldset className="flex flex-col gap-2 border-0 p-0">
-        <legend className="mb-1 text-[13px] font-semibold">Модель</legend>
+        <legend className="mb-1 text-[13px] font-semibold">{t("block.model")}</legend>
         {models.length === 0 ? (
-          <p className="text-sm text-(--muted)">Для цього провайдера моделей поки немає.</p>
+          <p className="text-sm text-(--muted)">{t("block.noModels")}</p>
         ) : (
           <div className="grid gap-2 sm:grid-cols-3">
             {models.map((m) => {
@@ -157,7 +154,7 @@ export function AiRoleBlock({
                   </span>
                   <span id={`${mid}-d`} className="flex flex-col gap-0.5 text-[13px] text-(--muted)">
                     <span className="break-all">{m.id}</span>
-                    <span>{priceText(m)}</span>
+                    <span>{priceText(m, t)}</span>
                   </span>
                 </label>
               );

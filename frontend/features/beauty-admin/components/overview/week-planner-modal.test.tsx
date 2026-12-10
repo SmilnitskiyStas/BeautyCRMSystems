@@ -16,8 +16,6 @@ import { WeekPlanner } from "./week-planner";
 const week = {
   specialistId: "s1",
   weekStart: "2026-10-12",
-  weekLabel: "12–18 жовтня",
-  days: ["Пн 12", "Вт 13", "Ср 14", "Чт 15", "Пт 16", "Сб 17", "Нд 18"],
   closedDays: [],
   masters: [{ id: "s1", name: "Марко Ванс" }],
   appointments: [

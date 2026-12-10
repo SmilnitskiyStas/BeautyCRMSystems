@@ -1,11 +1,11 @@
 "use client";
 
 import { useId, useRef, useState, type FormEvent } from "react";
-import { humanizeFeedbackError } from "@/features/beauty-auth/errors";
+import { useErrorText } from "@/features/beauty-auth/use-error-text";
+import { useT } from "@/lib/i18n";
 import {
   buildFeedbackInput,
   DEFAULT_SEVERITY,
-  FEEDBACK_DATA_NOTICE,
   FEEDBACK_MAX,
   FEEDBACK_MIN,
   FEEDBACK_SEVERITIES,
@@ -24,6 +24,10 @@ import { FIELD_INPUT, FIELD_LABEL, PrimaryButton, SecondaryButton } from "./ui";
  * Текст і вибір зберігаються при помилці (429, мережа), форма очищується лише після `202`.
  */
 export function FeedbackDialog({ onClose }: { onClose: () => void }) {
+  const t = useT("shell");
+  const tl = useT("legal");
+  const tc = useT("common");
+  const errorText = useErrorText();
   const send = useSendFeedback();
   const formId = useId();
   const messageId = useId();
@@ -47,7 +51,7 @@ export function FeedbackDialog({ onClose }: { onClose: () => void }) {
     if (send.isPending || inFlight.current) return;
     setServerError(null);
     setDone(false);
-    const err = validateFeedbackMessage(message);
+    const err = validateFeedbackMessage(message, t);
     setFieldError(err);
     if (err) {
       area.current?.focus();
@@ -60,7 +64,7 @@ export function FeedbackDialog({ onClose }: { onClose: () => void }) {
       setSeverity(DEFAULT_SEVERITY);
       setDone(true);
     } catch (e2) {
-      setServerError(humanizeFeedbackError(e2));
+      setServerError(errorText.feedback(e2));
     } finally {
       inFlight.current = false;
     }
@@ -68,36 +72,36 @@ export function FeedbackDialog({ onClose }: { onClose: () => void }) {
 
   return (
     <ModalDialog
-      title="Звернення до розробників"
+      title={t("feedback.title")}
       onClose={onClose}
       busy={send.isPending}
       actions={
         <>
           <PrimaryButton type="submit" form={formId} aria-disabled={send.isPending || undefined}>
-            {send.isPending ? "Надсилаємо…" : "Надіслати"}
+            {send.isPending ? t("feedback.sending") : t("feedback.send")}
           </PrimaryButton>
           <SecondaryButton onClick={onClose} disabled={send.isPending}>
-            Закрити
+            {tc("actions.close")}
           </SecondaryButton>
         </>
       }
     >
       <form id={formId} onSubmit={(e) => void submit(e)} noValidate className="flex flex-col gap-4">
         <fieldset className="m-0 flex min-w-0 flex-col gap-1.5 border-0 p-0">
-          <legend className={`${FIELD_LABEL} mb-1`}>Про що звернення</legend>
-          {FEEDBACK_TYPES.map((t) => (
-            <label key={t.id} className="flex min-h-11 cursor-pointer items-start gap-2.5 rounded-xl border border-(--line-strong) px-3 py-2.5 has-[:checked]:border-(--accent) has-[:checked]:bg-(--tint)">
+          <legend className={`${FIELD_LABEL} mb-1`}>{t("feedback.about")}</legend>
+          {FEEDBACK_TYPES.map((id) => (
+            <label key={id} className="flex min-h-11 cursor-pointer items-start gap-2.5 rounded-xl border border-(--line-strong) px-3 py-2.5 has-[:checked]:border-(--accent) has-[:checked]:bg-(--tint)">
               <input
                 type="radio"
                 name={`${formId}-type`}
-                value={t.id}
-                checked={type === t.id}
-                onChange={() => setType(t.id)}
+                value={id}
+                checked={type === id}
+                onChange={() => setType(id)}
                 className="mt-0.5 size-5 accent-(--accent)"
               />
               <span className="flex flex-col">
-                <span className="text-[15px] font-semibold">{t.label}</span>
-                <span className="text-[13px] text-(--muted)">{t.hint}</span>
+                <span className="text-[15px] font-semibold">{t(`feedback.type.${id}`)}</span>
+                <span className="text-[13px] text-(--muted)">{t(`feedback.typeHint.${id}`)}</span>
               </span>
             </label>
           ))}
@@ -106,12 +110,12 @@ export function FeedbackDialog({ onClose }: { onClose: () => void }) {
         {type === "bug" ? (
           <div className="flex flex-col gap-1.5">
             <label htmlFor={severityId} className={FIELD_LABEL}>
-              Наскільки це критично
+              {t("feedback.severityLabel")}
             </label>
             <select id={severityId} value={severity} onChange={(e) => setSeverity(e.target.value as FeedbackSeverity)} className={FIELD_INPUT}>
               {FEEDBACK_SEVERITIES.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.label}
+                <option key={s} value={s}>
+                  {t(`feedback.severity.${s}`)}
                 </option>
               ))}
             </select>
@@ -120,7 +124,7 @@ export function FeedbackDialog({ onClose }: { onClose: () => void }) {
 
         <div className="flex flex-col gap-1.5">
           <label htmlFor={messageId} className={FIELD_LABEL}>
-            Опишіть деталі <span aria-hidden="true">*</span>
+            {t("feedback.details")} <span aria-hidden="true">*</span>
           </label>
           <textarea
             id={messageId}
@@ -139,7 +143,7 @@ export function FeedbackDialog({ onClose }: { onClose: () => void }) {
           />
           <div className="flex flex-wrap justify-between gap-2 text-[13px]">
             <span id={counterId} data-testid="feedback-counter" className={over ? "font-semibold text-[#8A1F1F]" : "text-(--muted)"}>
-              {length} / {FEEDBACK_MAX} (мінімум {FEEDBACK_MIN})
+              {t("feedback.counter", { length: String(length), max: String(FEEDBACK_MAX), min: String(FEEDBACK_MIN) })}
             </span>
           </div>
           {fieldError ? (
@@ -150,13 +154,13 @@ export function FeedbackDialog({ onClose }: { onClose: () => void }) {
         </div>
 
         <p data-testid="feedback-data-notice" data-placeholder="q8" className="rounded-xl border border-dashed border-(--line-strong) px-3 py-2.5 text-[13px] text-(--muted)">
-          {FEEDBACK_DATA_NOTICE}
+          {tl("feedback.dataNotice", { marker: tl("feedback.marker") })}
         </p>
 
         {serverError ? <ErrorBanner>{serverError}</ErrorBanner> : null}
         {/* Постійний контейнер: оголошення результату не губиться. */}
         <div role="status" aria-live="polite" className={done || send.isPending ? "rounded-xl bg-[#DDF3E6] px-3.5 py-2.5 text-sm text-[#145A32]" : "sr-only"}>
-          {send.isPending ? "Надсилаємо звернення…" : done ? "Дякуємо! Звернення надіслано розробникам." : ""}
+          {send.isPending ? t("feedback.sendingStatus") : done ? t("feedback.done") : ""}
         </div>
       </form>
     </ModalDialog>

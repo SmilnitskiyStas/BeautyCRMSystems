@@ -2,28 +2,33 @@
 
 import { useState, type FormEvent } from "react";
 import { z } from "zod";
-import { BeautyApiError, humanizeError, readApiError } from "../errors";
+import { useT, type Translator } from "@/lib/i18n";
+import { BeautyApiError, readApiError } from "../errors";
+import { useErrorText } from "../use-error-text";
 import { AuthCard, FormAlert, SubmitButton, TextField } from "./auth-card";
 import { PrimaryButton } from "@/features/beauty-admin/components/ui";
 
 const MIN_PASSWORD = 12;
 
-const schema = z
-  .object({
-    fullName: z.string().trim().min(1, "Вкажіть ім'я").max(200, "Не більше 200 символів"),
-    password: z
-      .string()
-      .min(MIN_PASSWORD, `Щонайменше ${MIN_PASSWORD} символів`)
-      .max(128, "Не більше 128 символів")
-      .regex(/\p{L}/u, "Додайте літери")
-      .regex(/\d/, "Додайте цифри"),
-    confirm: z.string(),
-  })
-  .refine((v) => v.password === v.confirm, { path: ["confirm"], message: "Паролі не збігаються" });
+const makeSchema = (t: Translator<"auth">) =>
+  z
+    .object({
+      fullName: z.string().trim().min(1, t("validation.nameRequired")).max(200, t("validation.maxChars", { max: 200 })),
+      password: z
+        .string()
+        .min(MIN_PASSWORD, t("validation.minChars", { min: MIN_PASSWORD }))
+        .max(128, t("validation.maxChars", { max: 128 }))
+        .regex(/\p{L}/u, t("validation.letters"))
+        .regex(/\d/, t("validation.digits")),
+      confirm: z.string(),
+    })
+    .refine((v) => v.password === v.confirm, { path: ["confirm"], message: t("validation.mismatch") });
 
 type Errors = Partial<Record<"fullName" | "password" | "confirm", string>>;
 
 export function AcceptInviteForm({ token }: { token: string }) {
+  const t = useT("auth");
+  const errorText = useErrorText();
   const [pending, setPending] = useState(false);
   const [errors, setErrors] = useState<Errors>({});
   const [formError, setFormError] = useState<string | null>(null);
@@ -32,7 +37,7 @@ export function AcceptInviteForm({ token }: { token: string }) {
   async function onSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const fd = new FormData(e.currentTarget);
-    const parsed = schema.safeParse({
+    const parsed = makeSchema(t).safeParse({
       fullName: fd.get("fullName"),
       password: fd.get("password"),
       confirm: fd.get("confirm"),
@@ -65,30 +70,30 @@ export function AcceptInviteForm({ token }: { token: string }) {
       if (!res.ok) throw await readApiError(res);
       setDone(true);
     } catch (err) {
-      setFormError(humanizeError(err, "Не вдалося прийняти запрошення. Спробуйте ще раз."));
+      setFormError(errorText.error(err, t("invite.failed")));
       setPending(false);
     }
   }
 
   if (done) {
     return (
-      <AuthCard title="Пароль встановлено" subtitle="Тепер можна увійти в Beauty CRM.">
-        <PrimaryButton href="/login">Перейти до входу</PrimaryButton>
+      <AuthCard title={t("invite.doneTitle")} subtitle={t("invite.doneSubtitle")}>
+        <PrimaryButton href="/login">{t("invite.toLogin")}</PrimaryButton>
       </AuthCard>
     );
   }
 
   return (
-    <AuthCard title="Прийняття запрошення" subtitle="Вкажіть ім'я й придумайте пароль, щоб завершити реєстрацію.">
+    <AuthCard title={t("invite.title")} subtitle={t("invite.subtitle")}>
       <form onSubmit={onSubmit} noValidate className="flex flex-col gap-4">
         {formError ? <FormAlert>{formError}</FormAlert> : null}
-        <TextField id="fullName" name="fullName" label="Ім'я та прізвище" autoComplete="name" required error={errors.fullName} />
+        <TextField id="fullName" name="fullName" label={t("fields.fullName")} autoComplete="name" required error={errors.fullName} />
         <TextField
           id="password"
           name="password"
           type="password"
-          label="Пароль"
-          hint={`Щонайменше ${MIN_PASSWORD} символів, літери й цифри.`}
+          label={t("fields.password")}
+          hint={t("invite.passwordHint", { min: MIN_PASSWORD })}
           autoComplete="new-password"
           required
           error={errors.password}
@@ -97,13 +102,13 @@ export function AcceptInviteForm({ token }: { token: string }) {
           id="confirm"
           name="confirm"
           type="password"
-          label="Повторіть пароль"
+          label={t("fields.confirmPassword")}
           autoComplete="new-password"
           required
           error={errors.confirm}
         />
-        <SubmitButton pending={pending} pendingText="Зберігаємо…">
-          Встановити пароль
+        <SubmitButton pending={pending} pendingText={t("reset.submitting")}>
+          {t("invite.submit")}
         </SubmitButton>
       </form>
     </AuthCard>

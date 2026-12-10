@@ -1,4 +1,5 @@
 import { addDaysYmd } from "../../beauty-shared/zone-time";
+import { UK_ANALYTICS, type AnalyticsText } from "./text";
 
 /**
  * Діапазони аналітики (§19.1). Пресети рахуються на клієнті в еталонній зоні мережі; API приймає лише `from`/`to`
@@ -10,16 +11,8 @@ export type RangePreset = "today" | "7d" | "30d" | "month" | "prev_month" | "qua
 export const DEFAULT_PRESET: RangePreset = "30d";
 export const MAX_RANGE_DAYS = 366;
 
-export const PRESETS: { id: RangePreset; label: string }[] = [
-  { id: "today", label: "Сьогодні" },
-  { id: "7d", label: "7 днів" },
-  { id: "30d", label: "30 днів" },
-  { id: "month", label: "Поточний місяць" },
-  { id: "prev_month", label: "Минулий місяць" },
-  { id: "quarter", label: "Квартал" },
-  { id: "year", label: "Рік" },
-  { id: "custom", label: "Власний від–до" },
-];
+/** Підписи - `analytics.preset.*`. */
+export const PRESETS: RangePreset[] = ["today", "7d", "30d", "month", "prev_month", "quarter", "year", "custom"];
 
 export interface DateRange {
   from: string;
@@ -50,14 +43,14 @@ export const daysInRange = (r: DateRange): number => Math.round((utc(r.to) - utc
  * Дзеркало серверної валідації (§19.1): формат/існування дати, рік 2000..2100, `from <= to`, до 366 днів.
  * Повертає зрозуміле повідомлення або `null`.
  */
-export function validateRange(from: string, to: string): string | null {
-  if (!from || !to) return "Вкажіть початок і кінець періоду.";
-  if (!isValidYmd(from) || !isValidYmd(to)) return "Вкажіть коректні дати.";
+export function validateRange(from: string, to: string, { t }: AnalyticsText = UK_ANALYTICS): string | null {
+  if (!from || !to) return t("range.missing");
+  if (!isValidYmd(from) || !isValidYmd(to)) return t("range.invalid");
   const years = [+from.slice(0, 4), +to.slice(0, 4)];
-  if (years.some((y) => y < 2000 || y > 2100)) return "Рік має бути від 2000 до 2100.";
-  if (from > to) return "Початок періоду не може бути пізніше за кінець.";
+  if (years.some((y) => y < 2000 || y > 2100)) return t("range.year");
+  if (from > to) return t("range.order");
   const n = daysInRange({ from, to });
-  if (n > MAX_RANGE_DAYS) return `Період не може бути довшим за ${MAX_RANGE_DAYS} дні (обрано ${n}).`;
+  if (n > MAX_RANGE_DAYS) return t("range.tooLong", { max: MAX_RANGE_DAYS, count: n });
   return null;
 }
 
@@ -103,7 +96,7 @@ export function previousRange(r: DateRange): DateRange {
 
 export function parseRangeParams(sp: { get(name: string): string | null }): RangeState {
   const raw = sp.get("range");
-  const preset = (PRESETS.find((p) => p.id === raw)?.id ?? DEFAULT_PRESET) as RangePreset;
+  const preset = PRESETS.find((p) => p === raw) ?? DEFAULT_PRESET;
   const from = sp.get("from");
   const to = sp.get("to");
   return {
@@ -127,25 +120,13 @@ export function serializeRangeParams(state: RangeState): string {
 
 // ---------- підписи ----------
 
-const longDate = (ymd: string) =>
-  new Date(utc(ymd))
-    .toLocaleDateString("uk-UA", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" })
-    .replace(/\s?р\.$/, "");
+const longDate = (ymd: string, { fmt }: AnalyticsText) => fmt.calendarDate(ymd, { day: "numeric", month: "long", year: "numeric" }).replace(/\s?р\.$/, "");
 
-export function pluralDays(n: number): string {
-  const word = n % 10 === 1 && n % 100 !== 11 ? "день" : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14) ? "дні" : "днів";
-  return `${n} ${word}`;
-}
+export const rangeLabelShort = (r: DateRange, tx: AnalyticsText = UK_ANALYTICS): string =>
+  r.from === r.to ? longDate(r.from, tx) : `${longDate(r.from, tx)} – ${longDate(r.to, tx)}`;
 
 /** «25 вересня 2026 – 24 жовтня 2026 · 30 днів». */
-export function rangeLabel(r: DateRange): string {
-  const days = pluralDays(daysInRange(r));
-  return r.from === r.to ? `${longDate(r.from)} · ${days}` : `${longDate(r.from)} – ${longDate(r.to)} · ${days}`;
-}
-
-export function rangeLabelShort(r: DateRange): string {
-  return r.from === r.to ? longDate(r.from) : `${longDate(r.from)} – ${longDate(r.to)}`;
-}
+export const rangeLabel = (r: DateRange, tx: AnalyticsText = UK_ANALYTICS): string => `${rangeLabelShort(r, tx)} · ${tx.t("range.days", { count: daysInRange(r) })}`;
 
 /**
  * Еталонна зона мережі (§19.1): зона першого АКТИВНОГО закладу за назвою, далі за id; без активних - UTC.

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useFormat, useT } from "@/lib/i18n";
 import { useServiceCategories, useServices } from "../hooks/use-beauty-admin";
 import { categoryColorWith, savedColorMap } from "./overview/category-color";
 import { FIELD_INPUT, FIELD_LABEL } from "./ui";
@@ -28,6 +29,8 @@ export function CategoryCombobox({
   disabled?: boolean;
 }) {
   const id = useId();
+  const t = useT("services");
+  const fmt = useFormat();
   const listId = `${id}-list`;
   const services = useServices();
   const styles = useServiceCategories();
@@ -47,8 +50,8 @@ export function CategoryCombobox({
       if (name && !seen.has(norm(name))) seen.set(norm(name), name);
     }
     for (const c of styles.data ?? []) if (c.name.trim() && !seen.has(norm(c.name))) seen.set(norm(c.name), c.name.trim());
-    return [...seen.values()].sort((a, b) => a.localeCompare(b, "uk"));
-  }, [services.data, styles.data]);
+    return [...seen.values()].sort(fmt.collator().compare);
+  }, [services.data, styles.data, fmt]);
 
   const query = norm(value);
   const options = dirty && query ? all.filter((c) => norm(c).includes(query)) : all;
@@ -151,7 +154,7 @@ export function CategoryCombobox({
           type="button"
           tabIndex={-1}
           disabled={disabled}
-          aria-label={open ? "Сховати категорії" : "Показати категорії"}
+          aria-label={open ? t("combo.hide") : t("combo.show")}
           onMouseDown={(e) => e.preventDefault()}
           onClick={() => (open ? hide() : (input.current?.focus(), show()))}
           className="absolute inset-y-0 right-0 flex w-11 items-center justify-center rounded-r-xl text-(--muted) disabled:opacity-60"
@@ -163,7 +166,7 @@ export function CategoryCombobox({
         <ul
           id={listId}
           role="listbox"
-          aria-label="Категорії"
+          aria-label={t("combo.list")}
           hidden={!open}
           style={{ maxHeight: LIST_MAX_PX }}
           className={`absolute left-0 right-0 z-30 m-0 list-none overflow-y-auto rounded-xl border border-(--line) bg-white p-1 shadow-[0_8px_24px_rgba(30,27,46,0.18)] ${up ? "bottom-full mb-1" : "top-full mt-1"}`}
@@ -193,12 +196,12 @@ export function CategoryCombobox({
               onMouseMove={() => setActive(options.length)}
               className={`flex min-h-11 cursor-pointer items-center gap-2.5 rounded-lg px-3 text-[15px] font-semibold text-(--accent) ${options.length ? "mt-1 border-t border-(--line)" : ""} ${active === options.length ? "bg-(--surface-container-high)" : ""}`}
             >
-              <span className="min-w-0 truncate">Створити «{typed}»</span>
+              <span className="min-w-0 truncate">{t("combo.create", { name: typed })}</span>
             </li>
           ) : null}
           {count === 0 ? (
             <li role="presentation" className="px-3 py-3 text-[13px] text-(--muted)">
-              Категорій ще немає — введіть назву нової
+              {t("combo.empty")}
             </li>
           ) : null}
         </ul>

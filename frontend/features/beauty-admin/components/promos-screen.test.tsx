@@ -40,7 +40,7 @@ beforeEach(() => {
       { serviceId: GUID_S1, name: "Манікюр", durationMinutes: 60, price: 800 },
       { serviceId: GUID_S2, name: "Педикюр", durationMinutes: 60, price: 900 },
     ]),
-    previewPromotion: vi.fn(async () => ({ rows: [], locationSummary: "Усі заклади", samplePrice: 1, sampleOriginal: 2 })),
+    previewPromotion: vi.fn(async () => ({ rows: [], locationNames: null, samplePrice: 1, sampleOriginal: 2 })),
     createPromotion: vi.fn(async () => ({ id: "newp" })),
     createCoupon: vi.fn(async () => ({})),
     getCampaigns: vi.fn(async () => ({ items: [] })),
@@ -191,7 +191,7 @@ describe("підрозділи екрана", () => {
     expect(rows[0]).toHaveTextContent("Манікюр");
     expect(rows[0]).toHaveTextContent("Активна");
     expect(rows[0]).toHaveTextContent("В активній розсилці");
-    expect(rows[1]).toHaveTextContent("−100 грн");
+    expect(rows[1]).toHaveTextContent("−100 ₴");
     expect(rows[1]).toHaveTextContent("Запланована");
     expect(rows[1]).toHaveTextContent("Усі заклади");
     expect(rows[2]).toHaveTextContent("Завершена");

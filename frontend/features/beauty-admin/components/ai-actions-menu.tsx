@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type RefObject } from "react";
+import { useT } from "@/lib/i18n";
 import { SecondaryButton } from "./ui";
 
 export type AiAction = {
@@ -17,6 +18,7 @@ export type AiAction = {
  * Попап позиціонується absolute всередині relative-обгортки (без portal, тому токени теми успадковуються).
  */
 export function AiActionsMenu({ actions, busy = false, buttonRef }: { actions: AiAction[]; busy?: boolean; buttonRef: RefObject<HTMLButtonElement | null> }) {
+  const t = useT("inbox");
   const id = useId();
   const [open, setOpen] = useState(false);
   const wrap = useRef<HTMLDivElement>(null);
@@ -89,7 +91,7 @@ export function AiActionsMenu({ actions, busy = false, buttonRef }: { actions: A
         onKeyDown={onButtonKey}
         className="w-full sm:w-auto"
       >
-        {busy ? "…" : "Дії"}
+        {busy ? "…" : t("actions.button")}
         <span aria-hidden="true" className="text-xs">
           ▾
         </span>
@@ -98,7 +100,7 @@ export function AiActionsMenu({ actions, busy = false, buttonRef }: { actions: A
         <div
           id={`${id}-menu`}
           role="menu"
-          aria-label="Дії з розмовою"
+          aria-label={t("actions.menuLabel")}
           onKeyDown={onMenuKey}
           className="absolute right-0 z-20 mt-1 flex w-full min-w-64 flex-col gap-0.5 rounded-xl border border-(--line-strong) bg-white p-1.5 shadow-[0_8px_24px_rgba(30,27,46,0.18)] sm:w-72"
         >

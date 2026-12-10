@@ -3,7 +3,9 @@
 import Link from "next/link";
 import { useState } from "react";
 import { useAuth } from "@/features/beauty-auth/components/auth-provider";
-import { BeautyApiError, humanizeError } from "@/features/beauty-auth/errors";
+import { BeautyApiError } from "@/features/beauty-auth/errors";
+import { useErrorText } from "@/features/beauty-auth/use-error-text";
+import { useT } from "@/lib/i18n";
 import { accessOf } from "@/features/beauty-auth/access";
 import { canEditLocations, canEditStaff } from "@/features/beauty-auth/permissions";
 import { useLocations, useManagedLocations, useSetLocationWorkingHours, useStaff } from "../hooks/use-beauty-admin";
@@ -26,6 +28,7 @@ const sameHours = (a: WorkingHours | null, b: WorkingHours | null) =>
 
 /** Посилання «Відкрити на карті» - лише для непорожньої адреси; безпечне відкриття в новій вкладці. */
 export function MapLink({ address }: { address: string | null | undefined }) {
+  const t = useT("locations");
   const href = mapUrl(address);
   if (!href) return null;
   return (
@@ -35,7 +38,7 @@ export function MapLink({ address }: { address: string | null | undefined }) {
       rel="noopener noreferrer"
       className="inline-flex min-h-11 items-center text-sm font-semibold text-(--accent) underline"
     >
-      Відкрити на карті
+      {t("detail.openMap")}
     </a>
   );
 }
@@ -50,18 +53,20 @@ function ReadOnlyRow({ label, children }: { label: string; children: React.React
 }
 
 function BasicSection({ location, canEdit }: { location: BeautyLocation; canEdit: boolean }) {
+  const t = useT("locations");
   return (
     <Card className="flex min-w-0 flex-col gap-4">
-      <h2 className="text-lg font-semibold">Основне</h2>
+      <h2 className="text-lg font-semibold">{t("detail.basic")}</h2>
       {canEdit ? (
         <LocationForm key={location.id} location={location} />
       ) : (
         <dl className="m-0 flex flex-col gap-1.5 text-sm">
-          <ReadOnlyRow label="Назва">{location.name}</ReadOnlyRow>
-          <ReadOnlyRow label="Адреса">{location.address || "—"}</ReadOnlyRow>
-          <ReadOnlyRow label="Телефон">{location.phone || "—"}</ReadOnlyRow>
-          <ReadOnlyRow label="Часова зона">{location.timezone ?? "—"}</ReadOnlyRow>
-          <ReadOnlyRow label="Статус">{location.isActive !== false ? "Активний" : "Неактивний"}</ReadOnlyRow>
+          <ReadOnlyRow label={t("fields.name")}>{location.name}</ReadOnlyRow>
+          <ReadOnlyRow label={t("fields.address")}>{location.address || "—"}</ReadOnlyRow>
+          <ReadOnlyRow label={t("fields.phone")}>{location.phone || "—"}</ReadOnlyRow>
+          <ReadOnlyRow label={t("fields.timezone")}>{location.timezone}</ReadOnlyRow>
+          <ReadOnlyRow label={t("fields.currency")}>{t(`currency.${location.currency}`)}</ReadOnlyRow>
+          <ReadOnlyRow label={t("fields.status")}>{location.isActive !== false ? t("status.active") : t("status.inactive")}</ReadOnlyRow>
         </dl>
       )}
       <LocationLogoBlock location={location} canEdit={canEdit} />
@@ -73,16 +78,18 @@ function BasicSection({ location, canEdit }: { location: BeautyLocation; canEdit
 }
 
 function HoursReadOnly({ hours }: { hours: WorkingHours | null | undefined }) {
-  if (hours == null) return <p className="text-sm text-(--muted)">Години не задано: обмежень за часом немає, діють графіки майстрів.</p>;
+  const t = useT("locations");
+  const ts = useT("staff");
+  if (hours == null) return <p className="text-sm text-(--muted)">{t("hours.notSetInfo")}</p>;
   return (
-    <ul className="m-0 flex list-none flex-col p-0" aria-label="Години роботи закладу">
+    <ul className="m-0 flex list-none flex-col p-0" aria-label={t("hours.label")}>
       {WEEKDAYS.map((d) => {
         const list = hours[d.key] ?? [];
         return (
           <li key={d.key} className="flex flex-wrap gap-3 border-t border-(--line) py-2.5 text-sm first:border-t-0">
-            <span className="w-28 font-semibold">{d.label}</span>
+            <span className="w-28 font-semibold">{ts(`weekday.${d.key}`)}</span>
             <span className={list.length ? "" : "text-(--muted)"}>
-              {list.length ? list.map((i) => `${i.from}–${i.to}`).join(", ") : "Вихідний"}
+              {list.length ? list.map((i) => `${i.from}–${i.to}`).join(", ") : t("closed.dayOff")}
             </span>
           </li>
         );
@@ -92,6 +99,9 @@ function HoursReadOnly({ hours }: { hours: WorkingHours | null | undefined }) {
 }
 
 function HoursEditorSection({ location }: { location: BeautyLocation }) {
+  const t = useT("locations");
+  const ts = useT("staff");
+  const errorText = useErrorText();
   const save = useSetLocationWorkingHours(location.id);
   const saved = location.workingHours ?? null;
   const [enabled, setEnabled] = useState(saved !== null);
@@ -107,7 +117,7 @@ function HoursEditorSection({ location }: { location: BeautyLocation }) {
   async function apply(confirm: boolean) {
     setError(null);
     setNotice(null);
-    if (draft && Object.keys(validateHours(draft)).length > 0) {
+    if (draft && Object.keys(validateHours(draft, ts)).length > 0) {
       setInvalid(true);
       return;
     }
@@ -115,12 +125,12 @@ function HoursEditorSection({ location }: { location: BeautyLocation }) {
     try {
       await save.mutateAsync({ workingHours: draft ? normalizeHours(draft) : null, confirm });
       setConflicts(null);
-      setNotice("Години роботи збережено.");
+      setNotice(t("hours.saved"));
     } catch (e) {
       if (isOutsideHoursConfirm(e)) setConflicts(e.conflicts ?? []);
       else {
         setConflicts(null);
-        setError(humanizeError(e, "Не вдалося зберегти години роботи. Спробуйте ще раз."));
+        setError(errorText.error(e, t("hours.saveFailed")));
       }
     }
   }
@@ -141,15 +151,15 @@ function HoursEditorSection({ location }: { location: BeautyLocation }) {
   return (
     <form
       className="flex min-w-0 flex-col gap-3"
-      aria-label="Години роботи закладу"
+      aria-label={t("hours.label")}
       onSubmit={(e) => {
         e.preventDefault();
         void apply(false);
       }}
     >
       <CheckRow
-        label="Задати години роботи закладу"
-        hint="Без годин обмежень немає: діють лише графіки майстрів і вихідні."
+        label={t("hours.enable")}
+        hint={t("hours.enableHint")}
         checked={enabled}
         onChange={(on) => {
           touch();
@@ -160,7 +170,7 @@ function HoursEditorSection({ location }: { location: BeautyLocation }) {
       {enabled ? (
         <WorkingHoursEditor
           value={hours}
-          hint="Час запису — це графік майстра, обмежений годинами закладу. День без інтервалів — заклад у цей день не працює."
+          hint={t("hours.editorHint")}
           onChange={(h) => {
             touch();
             setHours(h);
@@ -170,7 +180,7 @@ function HoursEditorSection({ location }: { location: BeautyLocation }) {
       ) : null}
       {invalid ? (
         <p role="alert" className={ERROR_TEXT}>
-          Виправте помилки в годинах роботи.
+          {t("hours.fix")}
         </p>
       ) : null}
       {conflicts ? (
@@ -178,9 +188,9 @@ function HoursEditorSection({ location }: { location: BeautyLocation }) {
           conflicts={conflicts}
           timezone={location.timezone}
           busy={save.isPending}
-          description="Записи не скасовуються автоматично: після збереження їх потрібно перенести або скасувати вручну. Нові слоти поза годинами закладу зникнуть одразу."
-          confirmLabel="Підтвердити й зберегти години"
-          listLabel="Записи поза новими годинами"
+          description={t("hours.conflictDescription")}
+          confirmLabel={t("hours.conflictConfirm")}
+          listLabel={t("hours.conflictList")}
           onConfirm={() => void apply(true)}
           onCancel={reset}
         />
@@ -189,45 +199,50 @@ function HoursEditorSection({ location }: { location: BeautyLocation }) {
       {notice ? <SuccessBanner>{notice}</SuccessBanner> : null}
       <div className="flex flex-wrap gap-2">
         <PrimaryButton type="submit" disabled={!dirty || save.isPending}>
-          {save.isPending && !conflicts ? "Зберігаємо…" : "Зберегти години"}
+          {save.isPending && !conflicts ? t("saving") : t("hours.save")}
         </PrimaryButton>
-        {dirty ? <SecondaryButton onClick={reset}>Скасувати зміни</SecondaryButton> : null}
+        {dirty ? <SecondaryButton onClick={reset}>{t("discardChanges")}</SecondaryButton> : null}
       </div>
     </form>
   );
 }
 
 function HoursSection({ location, canEdit }: { location: BeautyLocation; canEdit: boolean }) {
+  const t = useT("locations");
   return (
     <Card className="flex min-w-0 flex-col gap-4">
-      <h2 className="text-lg font-semibold">Години роботи</h2>
+      <h2 className="text-lg font-semibold">{t("detail.hours")}</h2>
       {canEdit ? <HoursEditorSection key={location.id} location={location} /> : <HoursReadOnly hours={location.workingHours} />}
     </Card>
   );
 }
 
 function ClosedSection({ location, canEdit, showReason }: { location: BeautyLocation; canEdit: boolean; showReason: boolean }) {
+  const t = useT("locations");
+  const ts = useT("staff");
   return (
     <Card className="flex min-w-0 flex-col gap-4">
-      <h2 className="text-lg font-semibold">Вихідні й закриття</h2>
-      <p className="text-sm text-(--muted)">{closedWeekdaysLabel(location.closedWeekdays)}</p>
+      <h2 className="text-lg font-semibold">{t("detail.closed")}</h2>
+      <p className="text-sm text-(--muted)">{closedWeekdaysLabel(location.closedWeekdays, ts)}</p>
       <ClosedDaysSection location={location} canEdit={canEdit} showReason={showReason} className="" />
     </Card>
   );
 }
 
 function StaffSection({ location, canManage, selfId }: { location: BeautyLocation; canManage: boolean; selfId: string | null }) {
+  const t = useT("locations");
+  const ts = useT("staff");
   const q = useStaff();
   const rows = staffOfLocation(q.data ?? [], location.id);
   const manager = canManage;
   return (
     <Card className="flex min-w-0 flex-col gap-4">
-      <h2 className="text-lg font-semibold">Спеціалісти закладу</h2>
+      <h2 className="text-lg font-semibold">{t("staff.title")}</h2>
       <QueryState isPending={q.isPending} isError={q.isError} onRetry={() => q.refetch()}>
         {rows.length === 0 ? (
-          <EmptyState>До цього закладу ще не прив’язано спеціалістів.</EmptyState>
+          <EmptyState>{t("staff.empty")}</EmptyState>
         ) : (
-          <ul className="m-0 flex list-none flex-col gap-2 p-0" aria-label="Спеціалісти закладу">
+          <ul className="m-0 flex list-none flex-col gap-2 p-0" aria-label={t("staff.title")}>
             {rows.map(({ member: m, workingHours }) => {
               const href = `/beauty/staff/${encodeURIComponent(m.id)}?from=location&locationId=${encodeURIComponent(location.id)}`;
               const linkable = manager || m.id === selfId;
@@ -236,24 +251,24 @@ function StaffSection({ location, canManage, selfId }: { location: BeautyLocatio
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="min-w-0">
                       <div className="font-semibold break-words">{m.name}</div>
-                      <div className="text-(--muted)">{m.position ?? "Посада не вказана"}</div>
+                      <div className="text-(--muted)">{m.position ?? t("staff.noPosition")}</div>
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
-                      {m.isActive ? <Badge tone="ok">Активний</Badge> : <Badge tone="neutral">Неактивний</Badge>}
+                      {m.isActive ? <Badge tone="ok">{t("status.active")}</Badge> : <Badge tone="neutral">{t("status.inactive")}</Badge>}
                       {linkable ? (
                         <Link
                           href={href}
-                          aria-label={`Профіль: ${m.name}`}
+                          aria-label={t("staff.profileAria", { name: m.name })}
                           className="inline-flex min-h-11 items-center text-sm font-semibold text-(--accent) underline"
                         >
-                          Профіль
+                          {t("staff.profile")}
                         </Link>
                       ) : null}
                     </div>
                   </div>
                   <div className="break-words">
-                    <span className="text-(--muted)">Графік у закладі: </span>
-                    {summarizeHours(workingHours)}
+                    <span className="text-(--muted)">{t("staff.schedule")} </span>
+                    {summarizeHours(workingHours, ts)}
                   </div>
                 </li>
               );
@@ -266,6 +281,7 @@ function StaffSection({ location, canManage, selfId }: { location: BeautyLocatio
 }
 
 export function LocationDetailScreen({ id }: { id: string }) {
+  const t = useT("locations");
   const { user } = useAuth();
   const isManager = accessOf(user).can("locations.access", "all");
   const canEdit = canEditLocations(user);
@@ -277,20 +293,20 @@ export function LocationDetailScreen({ id }: { id: string }) {
 
   return (
     <>
-      {isManager ? <TextLink href="/beauty/locations">← Усі заклади</TextLink> : null}
+      {isManager ? <TextLink href="/beauty/locations">{t("back")}</TextLink> : null}
       <QueryState isPending={q.isPending} isError={q.isError} onRetry={() => q.refetch()}>
         {!location ? (
           <Card>
-            <p className="text-sm">Заклад не знайдено.</p>
+            <p className="text-sm">{t("detail.notFound")}</p>
           </Card>
         ) : (
           <>
             <div className="flex flex-wrap items-center gap-3">
               <LocationAvatar location={location} size={48} />
               <h1 className="beauty-display min-w-0 text-[26px] font-semibold break-words">{location.name}</h1>
-              {location.isActive !== false ? <Badge tone="ok">Активний</Badge> : <Badge tone="neutral">Неактивний</Badge>}
+              {location.isActive !== false ? <Badge tone="ok">{t("status.active")}</Badge> : <Badge tone="neutral">{t("status.inactive")}</Badge>}
             </div>
-            {!canEdit ? <p className="text-sm text-(--muted)">Перегляд: змінювати налаштування закладу може лише користувач із відповідним правом.</p> : null}
+            {!canEdit ? <p className="text-sm text-(--muted)">{t("detail.readOnly")}</p> : null}
             <BasicSection location={location} canEdit={canEdit} />
             <LocationInviteLink location={location} />
             <HoursSection location={location} canEdit={canEdit} />

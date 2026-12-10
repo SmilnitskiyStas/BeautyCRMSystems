@@ -1,4 +1,4 @@
-import { money } from "../format";
+import { UK_ANALYTICS, type AnalyticsText } from "./text";
 
 /**
  * Порівняння з попереднім періодом (§19.3). Сервер `delta` не віддає; клієнт рахує за однією формулою:
@@ -40,28 +40,26 @@ export interface DeltaView {
 }
 
 const MINUS = "−";
-const num = (n: number, digits = 0) => new Intl.NumberFormat("uk-UA", { maximumFractionDigits: digits, minimumFractionDigits: 0 }).format(Math.abs(n));
 const sign = (n: number) => (n > 0 ? "+" : n < 0 ? MINUS : "");
 
-export const EMPTY_DELTA: DeltaView = { arrow: "", text: "—", sr: "порівняння недоступне", tone: "neutral" };
-
-export function describeDelta(d: DeltaValue | null, kind: DeltaKind, polarity: Polarity = "up-good"): DeltaView {
-  if (!d) return EMPTY_DELTA;
+export function describeDelta(d: DeltaValue | null, kind: DeltaKind, polarity: Polarity = "up-good", { t, fmt }: AnalyticsText = UK_ANALYTICS): DeltaView {
+  if (!d) return { arrow: "", text: "—", sr: t("delta.none"), tone: "neutral" };
+  const num = (n: number, digits = 0) => fmt.number(Math.abs(n), { maximumFractionDigits: digits });
   const dir = d.abs > 0 ? 1 : d.abs < 0 ? -1 : 0;
   const arrow = dir > 0 ? "▲" : dir < 0 ? "▼" : "▬";
   const tone = dir === 0 || polarity === "neutral" ? "neutral" : (dir > 0) === (polarity === "up-good") ? "good" : "bad";
-  const word = dir > 0 ? "Більше на" : dir < 0 ? "Менше на" : "Без змін";
+  const phrase = (value: string) => (dir === 0 ? t("delta.same") : t(dir > 0 ? "delta.more" : "delta.less", { value }));
 
   if (kind === "share") {
-    const v = `${sign(d.abs)}${num(d.abs, 1)} п.п.`;
-    return { arrow, text: `${arrow} ${v}`, sr: dir === 0 ? word : `${word} ${num(d.abs, 1)} п.п.`, tone };
+    const points = t("delta.points", { value: num(d.abs, 1) });
+    return { arrow, text: `${arrow} ${sign(d.abs)}${points}`, sr: phrase(points), tone };
   }
-  const absText = kind === "money" ? `${sign(d.abs)}${money(Math.abs(d.abs))}` : `${sign(d.abs)}${num(d.abs)}`;
+  const absText = kind === "money" ? `${sign(d.abs)}${fmt.money(Math.abs(d.abs))}` : `${sign(d.abs)}${num(d.abs)}`;
   const pctText = d.pct === null ? "—" : `${sign(d.pct)}${num(d.pct, 1)}%`;
   return {
     arrow,
     text: `${arrow} ${pctText} (${absText})`,
-    sr: dir === 0 ? word : `${word} ${d.pct === null ? absText.replace(/^[+−]/, "") : `${num(d.pct, 1)}%`}${d.pct === null ? "" : ` (${absText})`}`,
+    sr: phrase(d.pct === null ? absText.replace(/^[+−]/, "") : `${num(d.pct, 1)}% (${absText})`),
     tone,
   };
 }

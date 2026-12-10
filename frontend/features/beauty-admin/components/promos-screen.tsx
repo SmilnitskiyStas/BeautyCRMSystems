@@ -2,6 +2,7 @@
 
 import { useRef, useState, type KeyboardEvent } from "react";
 import { useSearchParams } from "next/navigation";
+import { useT } from "@/lib/i18n";
 import { useAuth } from "@/features/beauty-auth/components/auth-provider";
 import { canManageCatalog, canUseMarketing } from "@/features/beauty-auth/permissions";
 import { useMarketingAvailability } from "../hooks/use-marketing";
@@ -10,7 +11,6 @@ import { PageHeader } from "./ui";
 
 type Tab = "prices" | "offers" | "codes";
 
-const TAB_LABEL: Record<Tab, string> = { prices: "Прайс-лист", offers: "Акції", codes: "Коди" };
 const DEFAULT_TAB: Tab = "offers";
 
 const isTab = (v: string | null | undefined): v is Tab => v === "prices" || v === "offers" || v === "codes";
@@ -23,6 +23,7 @@ function writeTab(tab: Tab) {
 }
 
 export function PromosScreen() {
+  const t = useT("promos");
   const { user } = useAuth();
   const sp = useSearchParams();
   const marketing = useMarketingAvailability(canUseMarketing(user));
@@ -52,28 +53,28 @@ export function PromosScreen() {
 
   return (
     <>
-      <PageHeader title="Ціни та акції" subtitle="Прайс мережі, акції та промокоди." />
-      <div role="tablist" aria-label="Розділи цін та акцій" onKeyDown={onKeyDown} className="flex flex-wrap gap-2">
-        {tabs.map((t) => {
-          const active = t === tab;
+      <PageHeader title={t("title")} subtitle={t("subtitle")} />
+      <div role="tablist" aria-label={t("tabsAria")} onKeyDown={onKeyDown} className="flex flex-wrap gap-2">
+        {tabs.map((id) => {
+          const active = id === tab;
           return (
             <button
-              key={t}
+              key={id}
               ref={(el) => {
-                refs.current[t] = el;
+                refs.current[id] = el;
               }}
               type="button"
               role="tab"
-              id={`promos-tab-${t}`}
+              id={`promos-tab-${id}`}
               aria-selected={active}
-              aria-controls={`promos-panel-${t}`}
+              aria-controls={`promos-panel-${id}`}
               tabIndex={active ? 0 : -1}
-              onClick={() => select(t)}
+              onClick={() => select(id)}
               className={`inline-flex min-h-11 cursor-pointer items-center rounded-[22px] border-2 px-4 text-sm font-semibold ${
                 active ? "border-(--accent) bg-(--accent) text-white" : "border-(--line-strong) bg-white text-(--ink)"
               }`}
             >
-              {TAB_LABEL[t]}
+              {t(`tab.${id}`)}
             </button>
           );
         })}

@@ -1,5 +1,6 @@
 "use client";
 
+import { useT } from "@/lib/i18n";
 import Link from "next/link";
 import { useAuth } from "@/features/beauty-auth/components/auth-provider";
 import { canManageCatalog } from "@/features/beauty-auth/permissions";
@@ -8,6 +9,7 @@ import { Card } from "./ui";
 
 /** «З чого почати» (owner/admin): кроки початкового налаштування зі станом; зникає, коли всі виконано. */
 export function OnboardingChecklist() {
+  const t = useT("onboarding");
   const { user } = useAuth();
   const allowed = user ? canManageCatalog(user) : false;
   const locations = useLocations(allowed);
@@ -19,9 +21,9 @@ export function OnboardingChecklist() {
   if (!locations.data || !staff.data || !services.data) return null;
 
   const steps = [
-    { id: "locations", done: locations.data.length > 0, title: "Створіть заклад", action: "Перейти до закладів", href: "/beauty/locations" },
-    { id: "staff", done: staff.data.length > 0, title: "Додайте спеціалістів", action: "Перейти до спеціалістів", href: "/beauty/staff" },
-    { id: "services", done: services.data.length > 0, title: "Додайте послуги й ціни", action: "Перейти до послуг", href: "/beauty/services" },
+    { id: "locations", done: locations.data.length > 0, title: t("locations.title"), action: t("locations.action"), href: "/beauty/locations" },
+    { id: "staff", done: staff.data.length > 0, title: t("staff.title"), action: t("staff.action"), href: "/beauty/staff" },
+    { id: "services", done: services.data.length > 0, title: t("services.title"), action: t("services.action"), href: "/beauty/services" },
   ];
   if (steps.every((s) => s.done)) return null;
   const doneCount = steps.filter((s) => s.done).length;
@@ -29,10 +31,10 @@ export function OnboardingChecklist() {
   return (
     <Card as="section" className="flex flex-col gap-3">
         <h2 id="onboarding-title" className="text-lg font-semibold">
-          З чого почати
+          {t("title")}
         </h2>
         <p className="text-sm text-(--muted)">
-          Виконано кроків: {doneCount} з {steps.length}
+          {t("progress", { done: doneCount, total: steps.length })}
         </p>
         <ol className="flex flex-col">
           {steps.map((s, i) => (
@@ -40,7 +42,7 @@ export function OnboardingChecklist() {
               <span className="min-w-0 flex-1 text-[15px] font-semibold">
                 {i + 1}. {s.title}
                 <span className={`ml-2 text-[13px] font-normal ${s.done ? "text-(--muted)" : ""}`}>
-                  {s.done ? "(виконано)" : "(не виконано)"}
+                  {s.done ? t("done") : t("notDone")}
                 </span>
               </span>
               {s.done ? null : (

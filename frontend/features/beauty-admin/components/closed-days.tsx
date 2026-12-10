@@ -1,9 +1,12 @@
 "use client";
 
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
-import { BeautyApiError, humanizeError } from "@/features/beauty-auth/errors";
+import { BeautyApiError } from "@/features/beauty-auth/errors";
+import { useErrorText } from "@/features/beauty-auth/use-error-text";
+import { useFormat, useLocale, useT } from "@/lib/i18n";
+import { INTL_LOCALE, type Locale } from "@/lib/i18n/config";
 import { MAX_CLOSURE_REASON, validateClosure } from "../closed-days";
-import { addDaysIso, dateTimeLabel, todayIso } from "../format";
+import { addDaysIso, todayIso } from "../format";
 import { useAddClosure, useClosures, useDeleteClosure, useSetClosedWeekdays } from "../hooks/use-beauty-admin";
 import type { BeautyLocation, ClosedDayConflict, ClosureInput, LocationClosure, Weekday } from "../types";
 import { WEEKDAYS } from "../working-hours";
@@ -14,10 +17,10 @@ import { FIELD_INPUT, FIELD_LABEL, PrimaryButton, SecondaryButton } from "./ui";
 export const isConfirmNeeded = (e: unknown): e is BeautyApiError =>
   e instanceof BeautyApiError && e.status === 409 && e.code === "has_appointments_on_closed_days";
 
-const fullDate = (ymd: string) =>
-  new Date(`${ymd}T00:00:00Z`).toLocaleDateString("uk-UA", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
-export const closureRangeLabel = (c: Pick<LocationClosure, "dateFrom" | "dateTo">) =>
-  c.dateFrom === c.dateTo ? fullDate(c.dateFrom) : `${fullDate(c.dateFrom)} – ${fullDate(c.dateTo)}`;
+const fullDate = (ymd: string, locale: Locale) =>
+  new Date(`${ymd}T00:00:00Z`).toLocaleDateString(INTL_LOCALE[locale], { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+export const closureRangeLabel = (c: Pick<LocationClosure, "dateFrom" | "dateTo">, locale: Locale = "uk") =>
+  c.dateFrom === c.dateTo ? fullDate(c.dateFrom, locale) : `${fullDate(c.dateFrom, locale)} – ${fullDate(c.dateTo, locale)}`;
 
 /**
  * Діалог підтвердження: список активних записів на днях, що стають вихідними. Записи НЕ скасовуються автоматично -
@@ -29,9 +32,9 @@ export function ClosedDaysConflictDialog({
   busy,
   onConfirm,
   onCancel,
-  description = "Записи не скасовуються автоматично: після збереження їх потрібно перенести або скасувати вручну. Нові слоти й онлайн-запис на ці дні вимкнуться одразу.",
-  confirmLabel = "Підтвердити й зберегти вихідний",
-  listLabel = "Записи на вихідних днях",
+  description,
+  confirmLabel,
+  listLabel,
 }: {
   conflicts: ClosedDayConflict[];
   timezone?: string;
@@ -43,6 +46,9 @@ export function ClosedDaysConflictDialog({
   onConfirm: () => void;
   onCancel: () => void;
 }) {
+  const t = useT("locations");
+  const tc = useT("common");
+  const fmt = useFormat();
   const id = useId();
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => heading.current?.focus(), []);
@@ -54,16 +60,16 @@ export function ClosedDaysConflictDialog({
       className="flex flex-col gap-3 rounded-xl bg-[#FFF1CC] p-4 text-[#5C3900]"
     >
       <h4 id={`${id}-title`} ref={heading} tabIndex={-1} className="text-base font-semibold outline-none">
-        На ці дні є активні записи ({conflicts.length})
+        {t("conflict.title", { count: conflicts.length })}
       </h4>
       <p id={`${id}-desc`} className="text-sm">
-        {description}
+        {description ?? t("conflict.description")}
       </p>
       {conflicts.length > 0 ? (
-        <ul className="m-0 flex max-h-64 list-none flex-col gap-1.5 overflow-y-auto p-0 text-sm" aria-label={listLabel}>
+        <ul className="m-0 flex max-h-64 list-none flex-col gap-1.5 overflow-y-auto p-0 text-sm" aria-label={listLabel ?? t("conflict.list")}>
           {conflicts.map((c) => (
             <li key={c.appointmentId} className="rounded-lg bg-white/70 px-3 py-2">
-              <span className="font-semibold">{dateTimeLabel(c.startsAt, timezone)}</span>
+              <span className="font-semibold">{fmt.dateTime(c.startsAt, timezone)}</span>
               {" · "}
               {c.serviceName}
               {c.specialistName ? <> · {c.specialistName}</> : null}
@@ -73,10 +79,10 @@ export function ClosedDaysConflictDialog({
       ) : null}
       <div className="flex flex-wrap gap-2">
         <PrimaryButton disabled={busy} onClick={onConfirm}>
-          {busy ? "Зберігаємо…" : confirmLabel}
+          {busy ? t("saving") : (confirmLabel ?? t("conflict.confirm"))}
         </PrimaryButton>
         <SecondaryButton disabled={busy} onClick={onCancel}>
-          Скасувати
+          {tc("actions.cancel")}
         </SecondaryButton>
       </div>
     </div>
@@ -105,6 +111,11 @@ export function ClosedDaysSection({
   /** Обрамлення секції: у картці закладу - верхня риска, на сторінці закладу (власна картка) - порожньо. */
   className?: string;
 }) {
+  const t = useT("locations");
+  const ts = useT("staff");
+  const tc = useT("common");
+  const errorText = useErrorText();
+  const locale = useLocale();
   const saved = useMemo(() => location.closedWeekdays ?? [], [location.closedWeekdays]);
   const [draft, setDraft] = useState<Weekday[] | null>(null);
   const current = draft ?? saved;
@@ -143,12 +154,12 @@ export function ClosedDaysSection({
       await setWeekdays.mutateAsync({ weekdays, confirm });
       setDraft(null);
       setPending(null);
-      setNotice("Вихідні збережено.");
+      setNotice(t("closed.weekdaysSaved"));
     } catch (e) {
       if (isConfirmNeeded(e)) setPending({ kind: "weekdays", weekdays, conflicts: e.conflicts ?? [] });
       else {
         setPending(null);
-        setError(humanizeError(e, "Не вдалося зберегти вихідні. Спробуйте ще раз."));
+        setError(errorText.error(e, t("closed.weekdaysFailed")));
       }
     }
   }
@@ -162,12 +173,12 @@ export function ClosedDaysSection({
       setFrom("");
       setTo("");
       setReason("");
-      setNotice("Закриття додано.");
+      setNotice(t("closed.added"));
     } catch (e) {
       if (isConfirmNeeded(e)) setPending({ kind: "closure", input: { ...input, confirm: true }, conflicts: e.conflicts ?? [] });
       else {
         setPending(null);
-        setError(humanizeError(e, "Не вдалося додати закриття. Спробуйте ще раз."));
+        setError(errorText.error(e, t("closed.addFailed")));
       }
     }
   }
@@ -175,7 +186,7 @@ export function ClosedDaysSection({
   function submitClosure(e: FormEvent) {
     e.preventDefault();
     const input: ClosureInput = { dateFrom: from, dateTo: to || from, reason: reason.trim() || undefined };
-    const problem = validateClosure(input);
+    const problem = validateClosure(input, t);
     setFormError(problem);
     if (problem) return;
     void applyClosure(input);
@@ -186,9 +197,9 @@ export function ClosedDaysSection({
     setNotice(null);
     try {
       await delClosure.mutateAsync(c.id);
-      setNotice("Закриття видалено.");
+      setNotice(t("closed.removed"));
     } catch (e) {
-      setError(humanizeError(e, "Не вдалося видалити закриття."));
+      setError(errorText.error(e, t("closed.removeFailed")));
     }
   }
 
@@ -198,21 +209,20 @@ export function ClosedDaysSection({
   return (
     <section aria-labelledby={`${ids}-h`} className={`flex min-w-0 flex-col gap-4 ${className}`}>
       <h3 id={`${ids}-h`} className="text-sm font-semibold">
-        Вихідні дні
+        {t("closed.title")}
       </h3>
 
       <fieldset className="m-0 flex min-w-0 flex-col gap-1 border-0 p-0" disabled={!canEdit}>
-        <legend className="mb-1 text-[13px] font-semibold">Щотижневі вихідні</legend>
+        <legend className="mb-1 text-[13px] font-semibold">{t("closed.weekly")}</legend>
         <p className="text-[13px] text-(--muted)">
-          Позначені дні заклад не працює: слотів і онлайн-запису немає незалежно від графіків майстрів. Нічого не
-          позначено — заклад працює 7 днів.
+          {t("closed.weeklyHint")}
         </p>
         {/* Адаптивна сітка за шириною самого контейнера: підпис «Понеділок» не налазить на сусідній чекбокс (320-1280 px). */}
         <div className="grid gap-x-4 gap-y-1" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(min(100%, 9.5rem), 1fr))" }}>
           {WEEKDAYS.map((d) => (
             <CheckRow
               key={d.key}
-              label={d.label}
+              label={ts(`weekday.${d.key}`)}
               checked={current.includes(d.key)}
               disabled={!canEdit}
               onChange={(on) => toggle(d.key, on)}
@@ -222,7 +232,7 @@ export function ClosedDaysSection({
         {canEdit ? (
           <div className="flex flex-wrap gap-2 pt-1">
             <PrimaryButton disabled={!dirty || busy} onClick={() => void applyWeekdays(current, false)}>
-              {setWeekdays.isPending && !pending ? "Зберігаємо…" : "Зберегти вихідні"}
+              {setWeekdays.isPending && !pending ? t("saving") : t("closed.save")}
             </PrimaryButton>
             {dirty ? (
               <SecondaryButton
@@ -231,7 +241,7 @@ export function ClosedDaysSection({
                   setPending((p) => (p?.kind === "weekdays" ? null : p));
                 }}
               >
-                Скасувати зміни
+                {t("discardChanges")}
               </SecondaryButton>
             ) : null}
           </div>
@@ -252,27 +262,27 @@ export function ClosedDaysSection({
       ) : null}
 
       <div className="flex flex-col gap-2">
-        <h4 className="text-[13px] font-semibold">Закриття на дати</h4>
-        {closures.isError ? <ErrorBanner>Не вдалося завантажити закриття.</ErrorBanner> : null}
+        <h4 className="text-[13px] font-semibold">{t("closed.byDates")}</h4>
+        {closures.isError ? <ErrorBanner>{t("closed.loadFailed")}</ErrorBanner> : null}
         {closures.isPending ? (
-          <p className="text-sm text-(--muted)">Завантаження…</p>
+          <p className="text-sm text-(--muted)">{tc("states.loading")}</p>
         ) : list.length === 0 ? (
-          <p className="text-sm text-(--muted)">Закриттів на найближчий рік немає.</p>
+          <p className="text-sm text-(--muted)">{t("closed.empty")}</p>
         ) : (
-          <ul className="m-0 flex list-none flex-col gap-2 p-0" aria-label={`Закриття закладу «${location.name}»`}>
+          <ul className="m-0 flex list-none flex-col gap-2 p-0" aria-label={t("closed.listAria", { name: location.name })}>
             {list.map((c) => (
               <li key={c.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-(--page) px-3 py-2 text-sm">
                 <span className="min-w-0 break-words">
-                  <span className="font-semibold">{closureRangeLabel(c)}</span>
+                  <span className="font-semibold">{closureRangeLabel(c, locale)}</span>
                   {showReason && c.reason ? <span className="text-(--muted)"> · {c.reason}</span> : null}
                 </span>
                 {canEdit ? (
                   <SecondaryButton
-                    aria-label={`Видалити закриття ${closureRangeLabel(c)}`}
+                    aria-label={t("closed.deleteAria", { range: closureRangeLabel(c, locale) })}
                     disabled={delClosure.isPending}
                     onClick={() => void remove(c)}
                   >
-                    Видалити
+                    {tc("actions.delete")}
                   </SecondaryButton>
                 ) : null}
               </li>
@@ -282,11 +292,11 @@ export function ClosedDaysSection({
       </div>
 
       {canEdit ? (
-        <form onSubmit={submitClosure} noValidate className="flex flex-col gap-3" aria-label="Додати закриття на дати">
+        <form onSubmit={submitClosure} noValidate className="flex flex-col gap-3" aria-label={t("closed.addLabel")}>
           <div className="grid gap-3 sm:grid-cols-2">
             <div className="flex flex-col gap-1.5">
               <label htmlFor={`${ids}-from`} className={FIELD_LABEL}>
-                Закрито з<span aria-hidden="true"> *</span>
+                {t("closed.from")}<span aria-hidden="true"> *</span>
               </label>
               <input
                 id={`${ids}-from`}
@@ -303,7 +313,7 @@ export function ClosedDaysSection({
             </div>
             <div className="flex flex-col gap-1.5">
               <label htmlFor={`${ids}-to`} className={FIELD_LABEL}>
-                Закрито по (включно)<span aria-hidden="true"> *</span>
+                {t("closed.to")}<span aria-hidden="true"> *</span>
               </label>
               <input
                 id={`${ids}-to`}
@@ -321,7 +331,7 @@ export function ClosedDaysSection({
           </div>
           <div className="flex flex-col gap-1.5">
             <label htmlFor={`${ids}-reason`} className={FIELD_LABEL}>
-              Причина (необов’язково)
+              {t("closed.reason")}
             </label>
             <input
               id={`${ids}-reason`}
@@ -334,13 +344,13 @@ export function ClosedDaysSection({
               className={FIELD_INPUT}
             />
             <span id={`${ids}-reason-count`} className="text-[13px] text-(--muted)">
-              {reason.length}/{MAX_CLOSURE_REASON}. Причину бачать лише власник і адміністратор.
+              {t("closed.reasonHint", { used: reason.length, max: MAX_CLOSURE_REASON })}
             </span>
           </div>
           {formError ? <ErrorBanner>{formError}</ErrorBanner> : null}
           <div>
             <PrimaryButton type="submit" disabled={busy}>
-              {addClosure.isPending && !pending ? "Додаємо…" : "Додати закриття"}
+              {addClosure.isPending && !pending ? t("closed.adding") : t("closed.add")}
             </PrimaryButton>
           </div>
         </form>

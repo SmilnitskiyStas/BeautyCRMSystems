@@ -2,7 +2,9 @@
 
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { BeautyApiError, humanizeError, retryWaitText } from "../errors";
+import { useT } from "@/lib/i18n";
+import { BeautyApiError } from "../errors";
+import { useErrorText } from "../use-error-text";
 import { inspectOwnerInvite, MAX_PASSWORD, MIN_PASSWORD, takeTokenFromHash, type OwnerInviteInfo } from "../owner-invite";
 import { homeFor } from "../permissions";
 import { acceptOwnerInvite } from "../session";
@@ -14,18 +16,14 @@ type Phase =
   | { kind: "ready"; info: OwnerInviteInfo }
   | { kind: "invalid" }
   | { kind: "suspended" }
-  | { kind: "limited"; wait: string }
+  | { kind: "limited"; retryAfterSeconds?: number }
   | { kind: "failed" };
-
-function waitFor(e: BeautyApiError): string {
-  return e.retryAfterSeconds ? retryWaitText(e.retryAfterSeconds) : "хвилину";
-}
 
 function phaseFromError(e: unknown): Phase {
   if (e instanceof BeautyApiError) {
     if (e.status === 410 || e.status === 404) return { kind: "invalid" };
     if (e.status === 403 && e.code === "tenant_suspended") return { kind: "suspended" };
-    if (e.status === 429) return { kind: "limited", wait: waitFor(e) };
+    if (e.status === 429) return { kind: "limited", retryAfterSeconds: e.retryAfterSeconds };
   }
   return { kind: "failed" };
 }
@@ -63,6 +61,7 @@ function PasswordField({
   onChange: (v: string) => void;
   inputRef?: React.Ref<HTMLInputElement>;
 }) {
+  const t = useT("auth");
   const [shown, setShown] = useState(false);
   const hintId = `${id}-hint`;
   const errId = `${id}-err`;
@@ -88,8 +87,8 @@ function PasswordField({
           className="min-h-11 min-w-0 flex-1 rounded-xl border border-(--line-strong) bg-white px-3.5 text-[15px] text-(--ink) aria-[invalid=true]:border-[#8A1F1F]"
         />
         <SecondaryButton onClick={() => setShown((s) => !s)} aria-pressed={shown} aria-controls={id} className="shrink-0">
-          {shown ? "Приховати" : "Показати"}
-          <span className="sr-only"> пароль у полі «{label}»</span>
+          {shown ? t("ownerInvite.hide") : t("ownerInvite.show")}
+          <span className="sr-only"> {t("ownerInvite.passwordIn", { label })}</span>
         </SecondaryButton>
       </div>
       {hint ? (
@@ -111,6 +110,10 @@ function PasswordField({
  * і живе лише в ref: не в state/DOM, не в localStorage, логах чи query.
  */
 export function OwnerInviteScreen() {
+  const t = useT("auth");
+  const tc = useT("common");
+  const errorText = useErrorText();
+  const waitText = (seconds?: number) => (seconds ? errorText.retryWait(seconds) : t("ownerInvite.minute"));
   const router = useRouter();
   const tokenRef = useRef<string | null | undefined>(undefined);
   const [phase, setPhase] = useState<Phase>({ kind: "loading" });
@@ -150,44 +153,44 @@ export function OwnerInviteScreen() {
   switch (phase.kind) {
     case "loading":
       return (
-        <AuthCard title="Запрошення в Beauty CRM">
+        <AuthCard title={t("ownerInvite.title")}>
           <p role="status" aria-live="polite" className="text-sm text-(--muted)">
-            Перевіряємо посилання…
+            {t("ownerInvite.checking")}
           </p>
         </AuthCard>
       );
     case "invalid":
       return (
-        <Notice title="Посилання недійсне або застаріле">
-          <p>Попросіть нове запрошення в тих, хто підключав ваш бізнес до Beauty CRM.</p>
+        <Notice title={t("ownerInvite.invalidTitle")}>
+          <p>{t("ownerInvite.invalidBody")}</p>
         </Notice>
       );
     case "suspended":
       return (
-        <Notice title="Зараз це недоступно">
-          <p>Роботу цього бізнесу тимчасово призупинено. Зверніться до постачальника послуги.</p>
+        <Notice title={t("ownerInvite.suspendedTitle")}>
+          <p>{t("ownerInvite.suspendedBody")}</p>
         </Notice>
       );
     case "limited":
       return (
         <Notice
-          title="Забагато спроб"
+          title={t("ownerInvite.limitedTitle")}
           action={
-            <SecondaryButton onClick={retry}>Спробувати ще раз</SecondaryButton>
+            <SecondaryButton onClick={retry}>{tc("actions.retry")}</SecondaryButton>
           }
         >
-          <p>Зачекайте {phase.wait} і спробуйте ще раз.</p>
+          <p>{t("ownerInvite.wait", { wait: waitText(phase.retryAfterSeconds) })}</p>
         </Notice>
       );
     case "failed":
       return (
         <Notice
-          title="Не вдалося перевірити посилання"
+          title={t("ownerInvite.failedTitle")}
           action={
-            <SecondaryButton onClick={retry}>Повторити</SecondaryButton>
+            <SecondaryButton onClick={retry}>{t("ownerInvite.retry")}</SecondaryButton>
           }
         >
-          <p>Сервер недоступний або тимчасово не відповідає. Перевірте з&apos;єднання й повторіть.</p>
+          <p>{t("ownerInvite.failedBody")}</p>
         </Notice>
       );
     case "ready":
@@ -206,6 +209,9 @@ function SetPasswordForm({
   onAccepted: (home: string) => void;
   onTerminal: (p: Phase) => void;
 }) {
+  const t = useT("auth");
+  const errorText = useErrorText();
+  const waitText = (seconds?: number) => (seconds ? errorText.retryWait(seconds) : t("ownerInvite.minute"));
   const uid = useId();
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
@@ -222,9 +228,9 @@ function SetPasswordForm({
   async function onSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const next: typeof errors = {};
-    if (password.length < MIN_PASSWORD) next.password = `Щонайменше ${MIN_PASSWORD} символів.`;
-    else if (password.length > MAX_PASSWORD) next.password = `Не більше ${MAX_PASSWORD} символів.`;
-    if (confirm !== password) next.confirm = "Паролі не збігаються.";
+    if (password.length < MIN_PASSWORD) next.password = t("ownerInvite.minChars", { min: MIN_PASSWORD });
+    else if (password.length > MAX_PASSWORD) next.password = t("ownerInvite.maxChars", { max: MAX_PASSWORD });
+    if (confirm !== password) next.confirm = t("ownerInvite.mismatch");
     setErrors(next);
     setFormError(null);
     if (next.password) return void pwRef.current?.focus();
@@ -243,29 +249,29 @@ function SetPasswordForm({
           return onTerminal(phaseFromError(err));
         }
         if (err.status === 422) {
-          setErrors({ password: `Пароль не підходить: потрібно від ${MIN_PASSWORD} до ${MAX_PASSWORD} символів.` });
+          setErrors({ password: t("ownerInvite.rejected", { min: MIN_PASSWORD, max: MAX_PASSWORD }) });
           pwRef.current?.focus();
           return;
         }
         if (err.status === 429) {
-          setFormError(`Забагато спроб. Зачекайте ${waitFor(err)} і спробуйте ще раз.`);
+          setFormError(t("ownerInvite.tooMany", { wait: waitText(err.retryAfterSeconds) }));
           return;
         }
       }
-      setFormError(humanizeError(err, "Не вдалося встановити пароль. Спробуйте ще раз."));
+      setFormError(errorText.error(err, t("ownerInvite.setFailed")));
     }
   }
 
   const longEnough = password.length >= MIN_PASSWORD;
   return (
-    <AuthCard title="Створіть пароль" subtitle="Це запрошення власника бізнесу в Beauty CRM.">
+    <AuthCard title={t("ownerInvite.createTitle")} subtitle={t("ownerInvite.createSubtitle")}>
       <dl className="grid gap-1 rounded-xl bg-(--bg,#f6f3f0) px-3.5 py-3 text-sm">
         <div className="flex flex-wrap gap-x-2">
-          <dt className="text-(--muted)">Бізнес:</dt>
+          <dt className="text-(--muted)">{t("ownerInvite.business")}</dt>
           <dd className="m-0 font-semibold">{info.tenantName}</dd>
         </div>
         <div className="flex flex-wrap gap-x-2">
-          <dt className="text-(--muted)">Пошта для входу:</dt>
+          <dt className="text-(--muted)">{t("ownerInvite.email")}</dt>
           <dd className="m-0 font-semibold">{info.email}</dd>
         </div>
       </dl>
@@ -275,26 +281,26 @@ function SetPasswordForm({
         </div>
         <PasswordField
           id={`${uid}-password`}
-          label="Пароль"
-          hint={`Від ${MIN_PASSWORD} до ${MAX_PASSWORD} символів. Краще довга фраза, яку легко запам'ятати.`}
+          label={t("fields.password")}
+          hint={t("ownerInvite.passwordHint", { min: MIN_PASSWORD, max: MAX_PASSWORD })}
           error={errors.password}
           value={password}
           onChange={setPassword}
           inputRef={pwRef}
         />
         <p aria-live="polite" className={`-mt-2 text-[13px] ${longEnough ? "text-[#1F6B3A]" : "text-(--muted)"}`}>
-          {longEnough ? "Довжина достатня." : `Ще ${MIN_PASSWORD - password.length} символів до мінімуму.`}
+          {longEnough ? t("ownerInvite.longEnough") : t("ownerInvite.remaining", { count: MIN_PASSWORD - password.length })}
         </p>
         <PasswordField
           id={`${uid}-confirm`}
-          label="Повторіть пароль"
+          label={t("fields.confirmPassword")}
           error={errors.confirm}
           value={confirm}
           onChange={setConfirm}
           inputRef={confirmRef}
         />
-        <SubmitButton pending={pending} pendingText="Зберігаємо…">
-          Встановити пароль і увійти
+        <SubmitButton pending={pending} pendingText={t("reset.submitting")}>
+          {t("ownerInvite.submit")}
         </SubmitButton>
       </form>
     </AuthCard>

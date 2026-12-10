@@ -1,6 +1,7 @@
 "use client";
 
 import { useRef, type KeyboardEvent } from "react";
+import { useT } from "@/lib/i18n";
 import type { ServiceCategoryColor } from "../types";
 import { CATEGORY_PALETTE, colorClass, type CategoryKey } from "./overview/category-color";
 
@@ -26,6 +27,9 @@ export function CategoryColorPicker({
 }) {
   const refs = useRef<(HTMLButtonElement | null)[]>([]);
   const current = OPTIONS.indexOf(value);
+  const t = useT("services");
+  const autoColor = CATEGORY_PALETTE.find((c) => c.key === (FB_ALIAS[autoKey] ?? autoKey));
+  const autoName = autoColor ? t(`color.${autoColor.key}`) : t("color.none");
 
   function onKeyDown(e: KeyboardEvent) {
     const step = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 0;
@@ -37,12 +41,12 @@ export function CategoryColorPicker({
   }
 
   return (
-    <div role="radiogroup" aria-label="Колір категорії" onKeyDown={onKeyDown} className="flex flex-wrap items-center gap-2">
+    <div role="radiogroup" aria-label={t("color.group")} onKeyDown={onKeyDown} className="flex flex-wrap items-center gap-2">
       <button
         type="button"
         role="radio"
         aria-checked={value === null}
-        aria-label={`Авто (${CATEGORY_PALETTE.find((c) => c.key === (FB_ALIAS[autoKey] ?? autoKey))?.label ?? "без кольору"})`}
+        aria-label={t("color.autoAria", { color: autoName })}
         ref={(el) => {
           refs.current[0] = el;
         }}
@@ -52,7 +56,7 @@ export function CategoryColorPicker({
         className={`inline-flex min-h-9 items-center gap-1.5 rounded-full border px-3 text-sm disabled:opacity-60 ${FOCUS} ${value === null ? "border-(--ink) font-semibold" : "border-(--outline-variant)"}`}
       >
         <span aria-hidden="true" className={`size-3 rounded-full ${colorClass(autoKey)}`} />
-        Авто
+        {t("color.auto")}
       </button>
       {CATEGORY_PALETTE.map((c, i) => {
         const checked = value === c.key;
@@ -62,8 +66,8 @@ export function CategoryColorPicker({
             type="button"
             role="radio"
             aria-checked={checked}
-            aria-label={c.label}
-            title={c.label}
+            aria-label={t(`color.${c.key}`)}
+            title={t(`color.${c.key}`)}
             ref={(el) => {
               refs.current[i + 1] = el;
             }}

@@ -1,8 +1,16 @@
+import { createFormatter, type Formatter } from "@/lib/i18n/format";
+import type { KeyOf, Translator } from "@/lib/i18n/types";
+import { ukT } from "@/lib/i18n/uk";
 import { instantToLocal } from "../beauty-shared/zone-time";
-import { dateTimeLabel, shortDate } from "./format";
 import { maskCouponCodes } from "./marketing/logic";
-import type { ChannelTextLimit, ConversationMessage, ConversationSummary, MessageSenderType } from "./types";
+import type { ChannelTextLimit, ConversationMessage, ConversationSummary } from "./types";
 import type { Tone } from "./components/ui";
+
+type T = Translator<"inbox">;
+/** Значення за замовчуванням для тестів і чистої логіки; компоненти передають свої `useT`/`useFormat`. */
+const UK_T: T = ukT("inbox");
+const UK_F = createFormatter({ locale: "uk" });
+const lookup = (t: T, key: string, fallback: KeyOf<"inbox">): string => t(t.has(key) ? (key as KeyOf<"inbox">) : fallback);
 
 /** Ліміт довжини відповіді менеджера (§22.6.5): 1..3500 кодових точок. */
 export const MAX_REPLY = 3500;
@@ -23,11 +31,11 @@ export function measureReply(text: string, limit?: ChannelTextLimit): { used: nu
 }
 
 /** §36.7: «залишилось N год», коли до кінця вікна відповіді менше 3 год; інакше `null`. */
-export function replyWindowHint(endsAt: string | undefined, now: number): string | null {
+export function replyWindowHint(endsAt: string | undefined, now: number, t: T = UK_T): string | null {
   const left = endsAt ? Date.parse(endsAt) - now : NaN;
   if (!(left > 0 && left < 3 * 3_600_000)) return null;
   const hours = Math.floor(left / 3_600_000);
-  return hours > 0 ? `залишилось ${hours} год` : "залишилось менше 1 год";
+  return hours > 0 ? t("window.hours", { hours }) : t("window.lessThanHour");
 }
 
 const CHANNEL_LABEL: Record<string, string> = {
@@ -36,10 +44,9 @@ const CHANNEL_LABEL: Record<string, string> = {
   facebook: "Facebook Messenger",
   whatsapp: "WhatsApp",
   viber: "Viber",
-  widget: "Віджет на сайті",
   email: "Email",
 };
-export const channelLabel = (type: string): string => CHANNEL_LABEL[type] ?? type;
+export const channelLabel = (type: string, t: T = UK_T): string => (type === "widget" ? t("channel.widget") : (CHANNEL_LABEL[type] ?? type));
 /** §36.1 `aiAssistant`: з можливостей каналу, а без них за таблицею (лише Telegram). */
 export const supportsAi = (type: string, capabilities?: { aiAssistant?: boolean }): boolean => capabilities?.aiAssistant ?? type === "telegram";
 
@@ -50,71 +57,31 @@ export const INBOX_CHANNEL_FILTERS = ["telegram", "instagram", "facebook", "what
 const CONTROL = /[\x00-\x09\x0b-\x1f\x7f]/;
 export const hasControlChars = (text: string): boolean => CONTROL.test(text);
 
-export const HANDOFF_REASON_LABEL: Record<string, string> = {
-  complaint: "скарга",
-  unclear: "незрозумілий запит",
-  human_requested: "клієнт попросив людину",
-  medical: "медичне питання",
-  other: "інша причина",
-  payment: "питання оплати",
-  ai_unavailable: "ШІ недоступний",
-  limits_required: "не задано ліміти ШІ",
-  policy_unknown: "питання про політику закладу",
-  reschedule_request: "прохання перенести запис",
-  cancel_limit: "перевищено ліміт скасувань за добу",
-  cancel_failed: "не вдалося скасувати запис",
-  cancel_request: "прохання скасувати запис",
-  booking_limit: "ліміт записів",
-  booking_limit_reached: "ліміт записів",
-  booking_failed: "не вдалося створити запис",
-  staff_reply: "відповів адміністратор",
-};
-export const handoffReasonLabel = (code?: string) => (code ? (HANDOFF_REASON_LABEL[code] ?? "інша причина") : "");
+export const handoffReasonLabel = (code?: string, t: T = UK_T) => (code ? lookup(t, `handoff.${code}`, "handoff.other") : "");
 
 /** Помилки доставки (§22.5): лише код, без тексту. */
-export const FAILURE_LABEL: Record<string, string> = {
-  bot_blocked: "не доставлено: клієнт заблокував бота",
-  chat_not_found: "не доставлено: чат клієнта не знайдено",
-  channel_inactive: "не доставлено: канал вимкнено",
-  token_missing: "не доставлено: канал не налаштовано",
-  token_invalid: "не доставлено: токен каналу недійсний",
-  reply_window_closed: "не доставлено: вікно відповіді закрите",
-};
-export const failureLabel = (code?: string) => (code ? (FAILURE_LABEL[code] ?? "не доставлено") : "не доставлено");
-
-export const SENDER_LABEL: Record<MessageSenderType, string> = {
-  client: "Клієнт",
-  ai: "ШІ",
-  staff: "Адміністратор",
-  system: "Система",
-};
+export const failureLabel = (code?: string, t: T = UK_T) => lookup(t, `failure.${code}`, "failure.unknown");
 
 /** Локальна дата-час `YYYY-MM-DDTHH:mm` у зоні закладу (без зони - зона браузера). */
 export const localOf = (iso: string, timezone?: string): string => instantToLocal(iso, timezone);
 export const clockOf = (iso: string, timezone?: string): string => localOf(iso, timezone).slice(11, 16);
 /** «14:05» для сьогодні, «5 жовт., 14:05» для інших днів. */
-export function stamp(iso: string, timezone?: string, now: Date = new Date()): string {
+export function stamp(iso: string, timezone?: string, now: Date = new Date(), f: Formatter = UK_F): string {
   const local = localOf(iso, timezone);
   const today = localOf(now.toISOString(), timezone).slice(0, 10);
-  return local.slice(0, 10) === today ? local.slice(11, 16) : dateTimeLabel(local);
+  return local.slice(0, 10) === today ? local.slice(11, 16) : f.dateTime(local);
 }
 /** Заголовок дня в розмові. */
-export function dayHeading(iso: string, timezone?: string, now: Date = new Date()): string {
+export function dayHeading(iso: string, timezone?: string, now: Date = new Date(), t: T = UK_T, f: Formatter = UK_F): string {
   const day = localOf(iso, timezone).slice(0, 10);
   const today = localOf(now.toISOString(), timezone).slice(0, 10);
-  if (day === today) return "Сьогодні";
+  if (day === today) return t("day.today");
   const yesterday = localOf(new Date(now.getTime() - 86_400_000).toISOString(), timezone).slice(0, 10);
-  return day === yesterday ? "Вчора" : shortDate(day);
+  return day === yesterday ? t("day.yesterday") : f.shortDate(day);
 }
 
 export type InboxPeriod = "all" | "today" | "yesterday" | "7d" | "30d";
-export const PERIOD_OPTIONS: { id: InboxPeriod; label: string }[] = [
-  { id: "all", label: "Усі дати" },
-  { id: "today", label: "Сьогодні" },
-  { id: "yesterday", label: "Вчора" },
-  { id: "7d", label: "7 днів" },
-  { id: "30d", label: "30 днів" },
-];
+export const INBOX_PERIODS: InboxPeriod[] = ["all", "today", "yesterday", "7d", "30d"];
 
 /** Чи потрапляє `lastMessageAt` у період за календарними днями зони закладу (7 днів = сьогодні + 6 попередніх). */
 export function inPeriod(iso: string, period: InboxPeriod, timezone?: string, now: Date = new Date()): boolean {
@@ -142,42 +109,38 @@ export interface AiStateView {
 }
 
 /** Стан ШІ (§22.11): «ШІ відповідає» / «Передано адміністратору {час}, причина» / «Пауза до {час}» / «ШІ не втручається до «Повернути ШІ»». */
-export function aiStateView(c: Pick<ConversationSummary, "aiState" | "handoffReason" | "aiPausedUntil" | "awaitingStaffSince">, timezone?: string, now?: Date, ai = true): AiStateView {
+export function aiStateView(c: Pick<ConversationSummary, "aiState" | "handoffReason" | "aiPausedUntil" | "awaitingStaffSince">, timezone?: string, now?: Date, ai = true, t: T = UK_T, f: Formatter = UK_F): AiStateView {
+  const at = (iso: string) => stamp(iso, timezone, now, f);
   // Канал без ШІ (§36.6): `ai_state` не змінюється й нічого не означає.
   if (!ai) {
-    return c.awaitingStaffSince
-      ? { tone: "wait", label: `Очікує відповіді з ${stamp(c.awaitingStaffSince, timezone, now)}` }
-      : { tone: "neutral", label: "Без ШІ: відповідає адміністратор" };
+    return c.awaitingStaffSince ? { tone: "wait", label: t("state.waitingSince", { time: at(c.awaitingStaffSince) }) } : { tone: "neutral", label: t("state.noAi") };
   }
   if (c.aiState !== "handoff") {
     return c.awaitingStaffSince
-      ? { tone: "wait", label: `Очікує відповіді з ${stamp(c.awaitingStaffSince, timezone, now)}`, extra: "ШІ відповідає на нові повідомлення" }
-      : { tone: "ok", label: "ШІ відповідає" };
+      ? { tone: "wait", label: t("state.waitingSince", { time: at(c.awaitingStaffSince) }), extra: t("state.aiOnNew") }
+      : { tone: "ok", label: t("state.aiActive") };
   }
-  const reason = handoffReasonLabel(c.handoffReason);
+  const reason = handoffReasonLabel(c.handoffReason, t);
   if (c.awaitingStaffSince) {
+    const time = at(c.awaitingStaffSince);
     return {
       tone: "wait",
-      label: `Передано адміністратору ${stamp(c.awaitingStaffSince, timezone, now)}${reason ? `, ${reason}` : ""}`,
-      ...(c.aiPausedUntil ? { extra: `Пауза до ${stamp(c.aiPausedUntil, timezone, now)}` } : { extra: "ШІ не втручається до «Повернути ШІ»" }),
+      label: reason ? t("state.handedOffReason", { time, reason }) : t("state.handedOff", { time }),
+      extra: c.aiPausedUntil ? t("state.pausedUntil", { time: at(c.aiPausedUntil) }) : t("state.aiOff"),
     };
   }
-  if (c.aiPausedUntil) return { tone: "now", label: `Пауза до ${stamp(c.aiPausedUntil, timezone, now)}`, ...(reason ? { extra: reason } : {}) };
-  return { tone: "neutral", label: "ШІ не втручається до «Повернути ШІ»", ...(reason ? { extra: reason } : {}) };
+  if (c.aiPausedUntil) return { tone: "now", label: t("state.pausedUntil", { time: at(c.aiPausedUntil) }), ...(reason ? { extra: reason } : {}) };
+  return { tone: "neutral", label: t("state.aiOff"), ...(reason ? { extra: reason } : {}) };
 }
 
-export function senderOf(m: ConversationMessage): string {
-  return m.senderType === "staff" && m.senderUser?.name ? m.senderUser.name : SENDER_LABEL[m.senderType] ?? "Система";
+export function senderOf(m: ConversationMessage, t: T = UK_T): string {
+  return m.senderType === "staff" && m.senderUser?.name ? m.senderUser.name : lookup(t, `sender.${m.senderType}`, "sender.system");
 }
 
-export const REPLY_BLOCKED_TEXT: Record<string, string> = {
-  channel_inactive: "Канал вимкнено, тому відповісти клієнту з вебу зараз не можна. Увімкніть канал у розділі «Канали».",
-  channel_unsupported: "У цьому каналі відповідь із вебу поки недоступна. Відповідайте клієнту в самому каналі.",
-  reply_window_closed: "Вікно відповіді закрите (24 год після останнього повідомлення клієнта). Відповісти можна буде, коли клієнт напише знову.",
-};
+export const replyBlockedText = (reason: string | undefined, t: T = UK_T): string => lookup(t, `blocked.${reason}`, "blocked.unknown");
 
 /** Префікс тіла `callback`-повідомлення на сервері (§23.10): `"[кнопка] {підпис}"`. */
-const CALLBACK_PREFIX = "[кнопка]";
+const CALLBACK_PREFIX = "[кнопка]"; // eslint-disable-line no-restricted-syntax
 const MAX_BUTTONS = 10;
 const MAX_LABEL = 64;
 
@@ -189,10 +152,10 @@ export function pressedLabelOf(m: Pick<ConversationMessage, "kind" | "body" | "p
 }
 
 /** «Клієнт натиснув: {підпис}» (без підпису - «Клієнт натиснув кнопку»). */
-export function pressedText(m: Pick<ConversationMessage, "kind" | "body" | "pressedLabel">): string | null {
+export function pressedText(m: Pick<ConversationMessage, "kind" | "body" | "pressedLabel">, t: T = UK_T): string | null {
   const label = pressedLabelOf(m);
   if (label === null) return null;
-  return label ? `Клієнт натиснув: ${label}` : "Клієнт натиснув кнопку";
+  return label ? t("chip.pressed", { label }) : t("chip.pressedButton");
 }
 
 /** Підписи кнопок вихідного повідомлення: лише непорожні рядки, до 10 штук. */
@@ -205,65 +168,68 @@ export function buttonLabels(m: Pick<ConversationMessage, "buttons">): string[] 
 }
 
 /** Службові тіла §25.4/§25.5.2: номера в повідомленні немає ні в якому вигляді. */
-export const CONTACT_BODY = "[контакт]";
-export const NUMBER_BODY = "[номер телефону]";
+export const CONTACT_BODY = "[контакт]"; // eslint-disable-line no-restricted-syntax
+export const NUMBER_BODY = "[номер телефону]"; // eslint-disable-line no-restricted-syntax
 /** §28.9: тіло `kind=location`; координат у повідомленні немає. */
-export const LOCATION_BODY = "[локація]";
+export const LOCATION_BODY = "[локація]"; // eslint-disable-line no-restricted-syntax
 
 /**
  * Подія «клієнт поділився номером» (§25.8): чип замість тіла. Для `kind=contact` тіло НЕ показується ніколи; сам номер
  * у повідомленні відсутній за контрактом (є лише в картці клієнта й «Дзвінках»).
  */
-export function contactChip(m: Pick<ConversationMessage, "kind" | "body" | "contactVerdict">): string | null {
+export function contactChip(m: Pick<ConversationMessage, "kind" | "body" | "contactVerdict">, t: T = UK_T): string | null {
   if (m.kind === "contact") {
-    if (m.contactVerdict === "own") return "Клієнт поділився своїм контактом";
-    if (m.contactVerdict === "foreign") return "Надіслано чужий контакт — відхилено";
-    if (m.contactVerdict === "invalid") return "Некоректний номер";
-    return "Клієнт поділився контактом";
+    if (m.contactVerdict === "own") return t("chip.ownContact");
+    if (m.contactVerdict === "foreign") return t("chip.foreignContact");
+    if (m.contactVerdict === "invalid") return t("chip.invalidNumber");
+    return t("chip.contact");
   }
   // §28.9: `kind=location`, тіло `[локація]`, координат у повідомленні немає - показуємо лише факт.
-  if (m.kind === "location" || m.body === LOCATION_BODY) return "Клієнт поділився геолокацією";
-  return m.body === NUMBER_BODY ? "Клієнт написав номер" : null;
+  if (m.kind === "location" || m.body === LOCATION_BODY) return t("chip.location");
+  return m.body === NUMBER_BODY ? t("chip.number") : null;
 }
 
 /** §26.9.3: тіло вхідного повідомлення з кодом купона замінюється сервером - самого коду в історії немає. */
-export const COUPON_BODY = "[код купона]";
+export const COUPON_BODY = "[код купона]"; // eslint-disable-line no-restricted-syntax
 
 /** Шаблонні підписи подій згоди/купона за підписом натиснутої кнопки (без кодів і ПД); `null` - звичайна кнопка. */
-export function marketingChipForLabel(label: string): string | null {
+export function marketingChipForLabel(label: string, t: T = UK_T): string | null {
   const l = label.toLowerCase();
-  if (l.includes("записатися зі знижкою")) return "Клієнт натиснув «Записатися зі знижкою»";
-  if (l.includes("не надсилати")) return "Клієнт відписався від акцій";
-  if (l.includes("повна інформація")) return "Клієнт обрав розсилки: повна інформація";
-  if (l.includes("лише акції")) return "Клієнт обрав розсилки: лише акції на його послуги";
+  // Тексти кнопок бота (їх бачить клієнт): це дані для зіставлення, а не UI-рядки.
+  /* eslint-disable no-restricted-syntax */
+  if (l.includes("записатися зі знижкою")) return t("chip.bookDiscount");
+  if (l.includes("не надсилати")) return t("chip.unsubscribed");
+  if (l.includes("повна інформація")) return t("chip.optFull");
+  if (l.includes("лише акції")) return t("chip.optPromos");
+  /* eslint-enable no-restricted-syntax */
   return null;
 }
 
 /** Подія згоди/купона (§26.12): чип замість тіла. */
-export function marketingChip(m: Pick<ConversationMessage, "kind" | "body" | "pressedLabel">): string | null {
-  if (m.body === COUPON_BODY) return "Клієнт ввів код";
+export function marketingChip(m: Pick<ConversationMessage, "kind" | "body" | "pressedLabel">, t: T = UK_T): string | null {
+  if (m.body === COUPON_BODY) return t("chip.code");
   const label = pressedLabelOf(m);
-  return label ? marketingChipForLabel(label) : null;
+  return label ? marketingChipForLabel(label, t) : null;
 }
 
 /** Превʼю - подія, а не репліка: без префікса відправника. */
 export const isCallbackPreview = (preview: string): boolean => preview.startsWith(CALLBACK_PREFIX) || preview === CONTACT_BODY || preview === NUMBER_BODY || preview === COUPON_BODY || preview === LOCATION_BODY;
 
 /** Превʼю в списку розмов: callback `[кнопка] X` -> «Клієнт натиснув: X»; `[контакт]`/`[номер телефону]` -> подія. */
-export function previewText(preview: string): string {
-  if (preview === CONTACT_BODY) return "Клієнт поділився контактом";
-  if (preview === NUMBER_BODY) return "Клієнт написав номер";
-  if (preview === COUPON_BODY) return "Клієнт ввів код";
-  if (preview === LOCATION_BODY) return "Клієнт поділився геолокацією";
+export function previewText(preview: string, t: T = UK_T): string {
+  if (preview === CONTACT_BODY) return t("chip.contact");
+  if (preview === NUMBER_BODY) return t("chip.number");
+  if (preview === COUPON_BODY) return t("chip.code");
+  if (preview === LOCATION_BODY) return t("chip.location");
   if (preview.startsWith(CALLBACK_PREFIX)) {
     const label = pressedLabelOf({ kind: "callback", body: preview });
-    return (label ? marketingChipForLabel(label) : null) ?? pressedText({ kind: "callback", body: preview }) ?? preview;
+    return (label ? marketingChipForLabel(label, t) : null) ?? pressedText({ kind: "callback", body: preview }, t) ?? preview;
   }
   return maskCouponCodes(preview);
 }
 
 /** Маска для зчитувачів з екрана: «Телефон приховано, закінчується на 33». */
-export function maskLabel(masked: string): string {
+export function maskLabel(masked: string, t: T = UK_T): string {
   const tail = masked.replace(/\D/g, "");
-  return tail ? `Телефон приховано, закінчується на ${tail}` : "Телефон приховано";
+  return tail ? t("phone.hiddenEnding", { tail }) : t("phone.hidden");
 }

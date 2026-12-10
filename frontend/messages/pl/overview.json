@@ -1,0 +1,79 @@
+{
+  "workspace": "Przestrzeń robocza",
+  "network": "Sieć salonów",
+  "greeting": "Witamy, {name}",
+  "intro": "Przegląd na dziś: wizyty, specjaliści i alerty salonu.",
+  "location": "Salon",
+  "allLocations": "Wszystkie salony",
+  "newAppointment": "Nowa wizyta",
+  "duty": {
+    "title": "Specjaliści na zmianie",
+    "all": "Wszyscy"
+  },
+  "alerts": {
+    "title": "Alerty",
+    "urgent": "{count, plural, one {# pilny} few {# pilne} many {# pilnych} other {# pilnego}}",
+    "empty": "Brak aktywnych alertów.",
+    "all": "Wszystkie alerty"
+  },
+  "queue": {
+    "title": "Wizyty na dziś",
+    "count": "Wizyty: {count}",
+    "empty": "W tym salonie nie ma dziś wizyt.",
+    "until": "do {time}",
+    "with": "specjalista: <link>{name}</link>",
+    "duration": "Czas trwania: {minutes} min",
+    "view": "Zobacz",
+    "actions": "Działania dla wizyty: {client}, {time}",
+    "unavailable": "Niedostępne"
+  },
+  "planner": {
+    "unavailable": "Niedostępne w tym przeglądzie",
+    "when": "Data i godzina",
+    "client": "Klient",
+    "master": "Specjalista",
+    "location": "Salon",
+    "price": "Cena",
+    "toCalendar": "Przejdź do kalendarza",
+    "close": "Zamknij",
+    "weekDays": "Dni tygodnia",
+    "todayDay": "{day}, dzisiaj",
+    "dayList": "Wizyty w wybranym dniu",
+    "closed": "Salon zamknięty",
+    "noRecords": "Brak wizyt",
+    "week": "{range}",
+    "prev": "Poprzedni tydzień",
+    "today": "Dzisiaj",
+    "next": "Następny tydzień",
+    "categories": "Kategorie usług",
+    "view": "Widok",
+    "day": "Dzień",
+    "weekView": "Tydzień",
+    "month": "Miesiąc",
+    "loading": "Wczytywanie…",
+    "region": "Planer tygodniowy"
+  },
+  "myRevenue": {
+    "title": "Mój przychód",
+    "period": "Okres",
+    "month": "Ten miesiąc",
+    "prevMonth": "Poprzedni miesiąc",
+    "days30": "30 dni",
+    "loadFailed": "Nie udało się wczytać przychodu.",
+    "unlinked": "Konto nie jest jeszcze powiązane z profilem specjalisty, dlatego nie ma wizyt.",
+    "visits": "Zakończone wizyty",
+    "revenue": "Przychód",
+    "byLocation": "Według salonów",
+    "note": "Tylko własne zakończone wizyty według daty salonu. Bez kosztów i wypłat."
+  },
+  "kpi": {
+    "appointments": "Wizyty dzisiaj",
+    "appointmentsNote": "zakończone: {count}",
+    "revenue": "Obrót dzienny",
+    "revenueNote": "zakończone wizyty",
+    "newClients": "Nowi klienci",
+    "newClientsNote": "w ciągu doby",
+    "freeSlots": "Wolne terminy",
+    "freeSlotsNote": "do końca dnia"
+  }
+}

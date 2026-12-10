@@ -1,3 +1,5 @@
+import type { Translator } from "@/lib/i18n";
+import { ukT } from "@/lib/i18n/uk";
 import { localDateIn, weekdayOf } from "./closed-days";
 import type { BeautyLocation, StaffMember, Weekday, WorkingHours } from "./types";
 import { isLinkActive } from "./staff-links";
@@ -7,14 +9,14 @@ import { summarizeHours, WEEKDAYS } from "./working-hours";
 export const hasLocationHours = (l: Pick<BeautyLocation, "workingHours">) => l.workingHours != null;
 
 /** «Пн 09:00–18:00; Вт …» або «Години не задано». Порожній об'єкт - заклад не працює жодного дня. */
-export function locationHoursLabel(l: Pick<BeautyLocation, "workingHours">): string {
-  return l.workingHours == null ? "Години не задано" : summarizeHours(l.workingHours);
+export function locationHoursLabel(l: Pick<BeautyLocation, "workingHours">, t: Translator<"staff"> = ukT("staff")): string {
+  return l.workingHours == null ? t("hours.notSet") : summarizeHours(l.workingHours, t);
 }
 
 /** «Вихідні: Нд, Пн» або «Без вихідних». */
-export function closedWeekdaysLabel(days: Weekday[] | undefined): string {
+export function closedWeekdaysLabel(days: Weekday[] | undefined, t: Translator<"staff"> = ukT("staff")): string {
   const list = WEEKDAYS.filter((d) => (days ?? []).includes(d.key));
-  return list.length ? `Вихідні: ${list.map((d) => d.short).join(", ")}` : "Без вихідних";
+  return list.length ? t("hours.closedWeekdays", { days: list.map((d) => t(`weekdayShort.${d.key}`)).join(", ") }) : t("hours.noClosedWeekdays");
 }
 
 /** Посилання на карту за текстовою адресою (§18.3); `null`, якщо адреса порожня. */

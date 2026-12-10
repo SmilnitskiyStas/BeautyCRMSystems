@@ -1,0 +1,281 @@
+{
+  "role": {
+    "chat": "Rozmowy z klientami",
+    "analytics": "Analityka i rekomendacje"
+  },
+  "roleDescription": {
+    "chat": "Prostszy i tańszy model do częstych odpowiedzi dla klientów.",
+    "analytics": "Mądrzejszy i droższy model do analiz i porad."
+  },
+  "mode": {
+    "suggest": {
+      "label": "Tylko sugeruje",
+      "hint": "AI przygotowuje propozycje odpowiedzi i działań, ale niczego nie wykonuje. Wszystko robi człowiek."
+    },
+    "confirm": {
+      "label": "Przygotowuje, potwierdzam ja",
+      "hint": "AI przygotowuje szkice wizyt i odpowiedzi, a każde działanie wymaga potwierdzenia. Zalecane."
+    },
+    "auto": {
+      "label": "Działa samodzielnie",
+      "hint": "AI wykonuje działania bez potwierdzenia: tworzy wizyty i wysyła odpowiedzi. Tryb ryzykowny."
+    }
+  },
+  "providerFallback": "dostawcy",
+  "reason": {
+    "own_key_missing": "Dodaj klucz {provider} dla tego scenariusza.",
+    "own_key_unreadable": "Nie udało się odczytać zapisanego klucza. Dodaj go ponownie.",
+    "secrets_unavailable": "Magazyn kluczy na serwerze jest niedostępny. Skontaktuj się z pomocą techniczną.",
+    "provider_not_available": "Ten dostawca nie jest jeszcze obsługiwany. Wybierz innego dostawcę.",
+    "platform_disabled": "Klucz platformy jest niedostępny dla tej firmy. Dodaj własny klucz lub skontaktuj się z pomocą techniczną.",
+    "platform_key_missing": "Klucz platformy nie jest skonfigurowany. Dodaj własny klucz lub skontaktuj się z pomocą techniczną.",
+    "quota_exceeded": "Miesięczny limit wyczerpany do {date}.",
+    "unknown": "AI jest teraz niedostępna."
+  },
+  "overall": {
+    "ready": "AI działa.",
+    "noKey": "AI wyłączona: brak klucza. Dodaj klucz w ustawieniach AI.",
+    "off": "AI wyłączona. {reason}"
+  },
+  "test": {
+    "key_rejected": "Dostawca odrzucił klucz.",
+    "insufficient_permissions": "Klucz nie ma wystarczających uprawnień do tego modelu.",
+    "provider_rate_limited": "Dostawca ograniczył częstotliwość zapytań. Spróbuj za minutę.",
+    "provider_unavailable": "Dostawca jest chwilowo niedostępny. Spróbuj później.",
+    "model_unavailable": "Model jest niedostępny dla tego klucza.",
+    "no_key": "Brak klucza. Dodaj go.",
+    "unknown": "Klucz nie przeszedł weryfikacji."
+  },
+  "price": {
+    "none": "Nie podano ceny",
+    "line": "≈ {input} / 1M tokenów wejściowych · {output} / 1M wyjściowych",
+    "lineDated": "≈ {input} / 1M tokenów wejściowych · {output} / 1M wyjściowych, ceny z dnia {date}"
+  },
+  "monthIn": "{month, select, m1 {styczniu} m2 {lutym} m3 {marcu} m4 {kwietniu} m5 {maju} m6 {czerwcu} m7 {lipcu} m8 {sierpniu} m9 {wrześniu} m10 {październiku} m11 {listopadzie} other {grudniu}} {year}",
+  "error": {
+    "failed": "Nie udało się wykonać działania. Spróbuj ponownie.",
+    "quota": "Miesięczny limit AI wyczerpany.",
+    "tooMany": "Zbyt wiele prób.",
+    "retryMinutes": "{base} Spróbuj ponownie za około {minutes} min.",
+    "retryLater": "{base} Odczekaj chwilę i spróbuj ponownie."
+  },
+  "key": {
+    "label": "Klucz API {provider}",
+    "enter": "Wpisz klucz API.",
+    "saved": "Klucz zapisany.",
+    "saveFailed": "Nie udało się zapisać klucza. Spróbuj ponownie.",
+    "deleted": "Klucz usunięty.",
+    "deleteFailed": "Nie udało się usunąć klucza. Spróbuj ponownie.",
+    "accepted": "Dostawca przyjął klucz.",
+    "checkFailed": "Nie udało się sprawdzić klucza. Spróbuj ponownie.",
+    "platform": "Używany jest klucz platformy.",
+    "platformOwn": "Używany jest klucz platformy. Własny klucz {provider} …{last4} jest zapisany, ale teraz nieużywany.",
+    "deleteShared": "Z tego klucza korzysta też {who}. Po usunięciu oba scenariusze przestaną działać do czasu dodania klucza.",
+    "deleteOwn": "Po usunięciu scenariusz „{role}” przestanie działać do czasu dodania klucza.",
+    "replaceShared": "Z tego klucza korzysta też {who}. Wymiana wpłynie na oba scenariusze.",
+    "quoted": "„{name}”",
+    "hint": "Klucz jest przechowywany w postaci zaszyfrowanej i nie jest więcej pokazywany; po zapisaniu widać tylko 4 ostatnie znaki.",
+    "alsoFor": "Ten klucz będzie użyty także w scenariuszu „{other}”.",
+    "alsoReplace": "Wymiana wpłynie też na „{other}”.",
+    "check": "Sprawdź",
+    "wait": "Czekaj…",
+    "save": "Zapisz klucz",
+    "cancelReplace": "Anuluj wymianę",
+    "shared": "Używany jest ten sam klucz {provider} …{last4} (wspólny z {who})",
+    "stored": "Klucz zapisany: …{last4}",
+    "storedAt": "Klucz zapisany: …{last4} · zmieniono {date}",
+    "replace": "Wymień",
+    "delete": "Usuń",
+    "deleteTitle": "Usunąć klucz?",
+    "usedTitle": "Klucz jest używany w innym scenariuszu",
+    "confirmDelete": "Tak, usuń klucz",
+    "confirmSave": "Tak, wymień klucz",
+    "confirmReplace": "Tak, wymień"
+  },
+  "block": {
+    "notInUse": "Będzie używane przez funkcję „Doradca analityczny” (wkrótce); teraz jest tylko zapisywane.",
+    "ready": "Gotowe",
+    "notWorking": "Nie działa",
+    "readyText": "Scenariusz gotowy do pracy.",
+    "fallback": "Zapisany model jest wyłączony, więc działa domyślny: {model}. Wybierz model i zapisz ustawienia.",
+    "provider": "Dostawca",
+    "soon": "Wkrótce",
+    "unavailable": "Dostawca nie jest jeszcze dostępny i nie można go wybrać.",
+    "model": "Model",
+    "noModels": "Dla tego dostawcy nie ma jeszcze modeli."
+  },
+  "usage": {
+    "title": "Wykorzystanie",
+    "loading": "Wczytywanie wykorzystania…",
+    "loadFailed": "Nie udało się wczytać wykorzystania.",
+    "source": {
+      "tenant": "Obowiązuje limit firmy.",
+      "platform": "Obowiązuje limit platformy.",
+      "min": "Obowiązuje niższy z dwóch: limit firmy i limit platformy."
+    },
+    "tokensOf": "Wykorzystano {used} z {limit} tokenów ({pct}%) w {month}",
+    "tokensNoLimit": "Wykorzystano {used} tokenów w {month}. Brak limitu tokenów.",
+    "requestsOf": "Zapytania: {used} z {limit} ({pct}%)",
+    "requestsNoLimit": "Zapytania: {used}. Brak limitu zapytań.",
+    "errors": ", z błędami: {count}",
+    "cost": "orientacyjnie {cost} według cennika dostawcy",
+    "scenario": "Scenariusz",
+    "model": "Model",
+    "requests": "Zapytania",
+    "tokens": "Tokeny (wej. / wyj.)",
+    "costColumn": "Koszt"
+  },
+  "settings": {
+    "title": "Asystent AI",
+    "subtitle": "Klucze, modele, tryb autonomii, prompt i limity wykorzystania.",
+    "keyPlatform": "Klucz platformy (z limitami wykorzystania)",
+    "keyOwn": "Własny klucz firmy (płatność bezpośrednio dostawcy)",
+    "keySourceReadOnly": "<b>Źródło klucza:</b> {source}. Może je zmienić tylko właściciel.",
+    "keySourceLegend": "Źródło klucza (dla obu scenariuszy)",
+    "keySourceNote": "Własne klucze wpisuje się poniżej, w bloku każdego scenariusza.",
+    "keySourceFailed": "Nie udało się zmienić źródła klucza. Spróbuj ponownie.",
+    "rangeTokens": "Liczba całkowita od 1 do 100 000 000 000 lub puste pole (bez limitu)",
+    "rangeRequests": "Liczba całkowita od 1 do 10 000 000 lub puste pole (bez limitu)",
+    "rangeMaxOut": "Liczba całkowita od 64 do 8192",
+    "promptTooLong": "Prompt jest za długi: {length} z {max} znaków. Skróć tekst.",
+    "saveFailed": "Nie udało się zapisać ustawień AI. Spróbuj ponownie.",
+    "modeLegend": "Tryb autonomii",
+    "default": "{label} (domyślny)",
+    "autoTitle": "Włączyć tryb „Działa samodzielnie”?",
+    "autoConfirm": "Tak, włącz",
+    "autoText1": "AI będzie samodzielnie tworzyć wizyty i wysyłać odpowiedzi klientom bez potwierdzenia. Błędy mogą trafić do klientów.",
+    "autoText2": "Tryb można zmienić w każdej chwili. Zasady bezpieczeństwa i izolacji firm nie zależą od trybu.",
+    "prompt": "Prompt z danymi dla AI",
+    "promptHint": "Dotyczy scenariusza „{role}”. Jest dodawany do niezmiennych zasad bezpieczeństwa i izolacji firm; nie zmienia trybu, rabatów ani dostępu do danych. Nie wklejaj kluczy ani danych osobowych klientów. Puste pole oznacza tekst domyślny.",
+    "promptReset": "Przywróć domyślny",
+    "limitsLegend": "Limity (wspólne dla obu scenariuszy)",
+    "limitTokens": "Tokeny na miesiąc",
+    "limitRequests": "Zapytania na miesiąc",
+    "limitMaxOut": "Maks. tokenów odpowiedzi",
+    "emptyNoLimit": "Puste = bez limitu",
+    "maxOutHint": "Od 64 do 8192",
+    "platformLimit": "Limit platformy: {tokens}, {requests} miesięcznie. Obowiązuje niższy z dwóch.",
+    "platformTokens": "{count} tokenów",
+    "platformTokensNone": "tokeny bez limitu",
+    "platformRequests": "{count} zapytań",
+    "platformRequestsNone": "zapytania bez limitu",
+    "platformOff": "Klucz platformy dla tej firmy jest wyłączony, więc limit platformy nie obowiązuje.",
+    "saved": "Ustawienia AI zapisane.",
+    "warnings": "Uwaga",
+    "saving": "Zapisywanie…"
+  },
+  "screen": {
+    "title": "Asystent AI",
+    "subtitle": "Zgłoszenia, rozmowy z klientami i pomoc przy promocjach",
+    "tabRequests": "Zgłoszenia",
+    "tabChat": "Rozmowy z klientami",
+    "tabPromo": "Pomoc przy promocji",
+    "settingsLink": "Ustawienia AI"
+  },
+  "requests": {
+    "title": "Przychodzące zgłoszenia",
+    "replied": "Odpowiedź wysłana",
+    "new": "Nowe",
+    "draft": "Szkic odpowiedzi od AI",
+    "sent": "Wysłano",
+    "sending": "Wysyłanie…",
+    "send": "Wyślij odpowiedź",
+    "edit": "Edytuj",
+    "openCalendar": "Otwórz kalendarz specjalisty",
+    "channels": "Skonfiguruj kanały",
+    "sendFailed": "Nie udało się wysłać odpowiedzi.",
+    "status": "Status: {status}"
+  },
+  "chat": {
+    "log": "Rozmowa",
+    "suggestions": "Podpowiedzi AI: kliknij, aby wysłać",
+    "context": "Kontekst odpowiedzi",
+    "openProfile": "Otwórz profil klienta"
+  },
+  "promo": {
+    "price": "Zalecana cena: −{percent}%",
+    "service": "Usługa",
+    "now": "Teraz",
+    "withPromo": "W promocji",
+    "when": "Obowiązuje: {when}",
+    "text": "Treść ogłoszenia",
+    "audience": "Do kogo wysłać",
+    "audienceNote": "AI dobrała grupy klientów do celu promocji. Grupy można zmienić.",
+    "reach": "Zasięg",
+    "reachCount": "{n, plural, one {# klient} few {# klientów} many {# klientów} other {# klienta}}",
+    "launch": "Uruchomienie kampanii",
+    "create": "Utwórz kampanię",
+    "note": "Kampanię uruchamia się w kreatorze: wybierz promocję, przejrzyj odbiorców (tylko liczby, bez nazwisk) i potwierdź wysyłkę. Kampanie od AI nie są wysyłane bez potwierdzenia. Automatyczne szkice AI pojawią się później.",
+    "all": "Wszystkie kampanie",
+    "configure": "Skonfiguruj w sekcji „Cennik i promocje”",
+    "confirmNote": "AI tylko sugeruje. Ceny, treść i listę klientów potwierdza człowiek.",
+    "goal": "Cel promocji"
+  },
+  "context": {
+    "calendar": {
+      "title": "kalendarz specjalisty",
+      "heading": "Analiza tygodnia",
+      "body": "W poniedziałek rezerwacja online o 17:00 czeka na potwierdzenie. Wolne okno 11:30–13:00. Obłożenie specjalisty 84%.",
+      "question": "Potwierdzić rezerwację online?",
+      "answer": "Tak: termin jest wolny i nie koliduje z innymi wizytami. Wysłać klientce potwierdzenie i przypomnienie na 1 godzinę przed?",
+      "link1": "Profil klientki",
+      "link2": "Otwórz zgłoszenia"
+    },
+    "clients": {
+      "title": "klienci",
+      "heading": "Wskazówka",
+      "body": "38 klientów nie było od 60+ dni. Klienci VIP mają alergie i preferencje — AI uwzględnia je w propozycjach.",
+      "question": "Komu przypomnieć o salonie?",
+      "answer": "Przygotuj łagodną zachętę do powrotu dla dawno niewidzianych klientów: 20% zniżki na ulubioną usługę.",
+      "link1": "Pomoc przy promocji"
+    },
+    "staff": {
+      "title": "specjaliści",
+      "heading": "Wskazówka",
+      "body": "Obłożenie Maryny 84%, Daryny 74%. W środę po 15:00 są wolne okna.",
+      "question": "Jak równiej rozłożyć wizyty?",
+      "answer": "Proponuj klientom online najbliższe wolne terminy mniej obłożonych specjalistów.",
+      "link1": "Otwórz kalendarz"
+    },
+    "promos": {
+      "title": "cennik i promocje",
+      "heading": "Wskazówka",
+      "body": "Promocja −20% na manicure w salonach Centrum i Podil daje najwięcej nowych klientów spośród aktywnych.",
+      "question": "Jaki rabat wybrać?",
+      "answer": "Do zapełnienia terminów w dni robocze wystarczy −15%. Dla nowych klientów skuteczniejsze jest −20% na pierwszą usługę.",
+      "link1": "AI pomoże z promocją"
+    },
+    "analytics": {
+      "title": "analityka",
+      "heading": "Analiza miesiąca",
+      "body": "Obrót sieci wzrósł o 3% w tydzień. Salon Peczersk ma najniższe obłożenie (61%).",
+      "question": "Co zrobić z salonem Peczersk?",
+      "answer": "Uruchom promocję na oczyszczanie twarzy w dni robocze i przypomnij się dawno niewidzianym klientom.",
+      "link1": "Cennik i promocje"
+    },
+    "ai": {
+      "title": "asystent AI",
+      "heading": "Wskazówka",
+      "body": "4 nowe zgłoszenia. Jedno to wizyta na dziś wieczór, jest wolny termin o 17:00.",
+      "question": "Od czego zacząć?",
+      "answer": "Potwierdź szkic dla Iryny L.: ten wolny termin zniknie najszybciej.",
+      "link1": "Kalendarz"
+    },
+    "channels": {
+      "title": "kanały kontaktu",
+      "heading": "Wskazówka",
+      "body": "Facebook, WhatsApp i Viber nie są jeszcze połączone. Wiadomości od klientów stamtąd nie trafiają do wspólnej skrzynki.",
+      "question": "Od czego zacząć?",
+      "answer": "Włącz rezerwacje przez Instagram i tryb „Przygotowuje, potwierdzam ja”. Po tygodniu można pozwolić AI odpowiadać samodzielnie."
+    },
+    "overview": {
+      "title": "przegląd sieci",
+      "heading": "Analiza dnia",
+      "body": "42 wizyty, 14 wolnych terminów. W salonie Podil obłożenie jest niższe niż w Centrum. Jedna rezerwacja online czeka na potwierdzenie.",
+      "question": "Co zrobić z wolnymi terminami?",
+      "answer": "Zaproponować −15% na manicure w dni robocze 12:00–15:00 i wysłać do 38 klientów, których nie było od 60+ dni. Przygotować promocję?",
+      "link1": "Przygotuj promocję",
+      "link2": "Otwórz kalendarz"
+    }
+  }
+}

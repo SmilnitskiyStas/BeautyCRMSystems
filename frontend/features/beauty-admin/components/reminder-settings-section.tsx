@@ -2,7 +2,8 @@
 
 import { useId, useState, type FormEvent } from "react";
 import { useAuth } from "@/features/beauty-auth/components/auth-provider";
-import { humanizeError } from "@/features/beauty-auth/errors";
+import { useErrorText } from "@/features/beauty-auth/use-error-text";
+import { useT } from "@/lib/i18n";
 import { canEditReminderSettings, canViewReminderSettings } from "@/features/beauty-auth/permissions";
 import { validateQuietHours } from "../reminders";
 import { useReminderSettings, useSaveReminderSettings } from "../hooks/use-reminders";
@@ -10,6 +11,9 @@ import type { ReminderSettings } from "../types";
 import { Card, FIELD_INPUT, FIELD_LABEL, PrimaryButton, QueryState } from "./ui";
 
 function ReminderForm({ initial, canEdit }: { initial: ReminderSettings; canEdit: boolean }) {
+  const t = useT("reminders");
+  const tc = useT("common");
+  const errors = useErrorText();
   const save = useSaveReminderSettings();
   const [draft, setDraft] = useState<ReminderSettings>(initial);
   const [saved, setSaved] = useState(false);
@@ -27,7 +31,7 @@ function ReminderForm({ initial, canEdit }: { initial: ReminderSettings; canEdit
     e.preventDefault();
     if (!canEdit) return;
     if (!validateQuietHours(draft.quietHoursStart, draft.quietHoursEnd)) {
-      setError("Години тиші: початок і кінець мають бути різними, а тиша — не довшою за 12 годин.");
+      setError(t("quietInvalid"));
       return;
     }
     setError(null);
@@ -36,7 +40,7 @@ function ReminderForm({ initial, canEdit }: { initial: ReminderSettings; canEdit
         setDraft(s);
         setSaved(true);
       },
-      onError: (err) => setError(humanizeError(err, "Не вдалося зберегти налаштування. Спробуйте ще раз.")),
+      onError: (err) => setError(errors.error(err, t("saveFailed"))),
     });
   }
 
@@ -44,38 +48,38 @@ function ReminderForm({ initial, canEdit }: { initial: ReminderSettings; canEdit
     <form onSubmit={onSubmit} noValidate data-testid="reminder-settings-form" className="grid grid-cols-1 items-start gap-6 lg:grid-cols-2 lg:gap-x-10">
       {!canEdit ? (
         <p role="note" className="rounded-xl bg-(--tint) px-3.5 py-2.5 text-sm lg:col-span-2">
-          Лише власник може змінювати ці налаштування. Ви бачите поточні значення.
+          {t("readOnly")}
         </p>
       ) : null}
       <fieldset className="flex flex-col gap-1 border-0 p-0">
-        <legend className="mb-1 text-[13px] font-semibold">Способи нагадування</legend>
+        <legend className="mb-1 text-[13px] font-semibold">{t("methods")}</legend>
         <label htmlFor={tgId} className="flex min-h-11 cursor-pointer items-center gap-3 text-sm">
           <input id={tgId} type="checkbox" checked={draft.telegramEnabled} disabled={!canEdit} onChange={(e) => set({ telegramEnabled: e.target.checked })} className="size-5 accent-(--accent)" />
-          Нагадування в Telegram
+          {t("telegram")}
         </label>
         <label htmlFor={callId} className="flex min-h-11 cursor-pointer items-center gap-3 text-sm">
           <input id={callId} type="checkbox" checked={draft.callEnabled} disabled={!canEdit} onChange={(e) => set({ callEnabled: e.target.checked })} className="size-5 accent-(--accent)" />
-          Дзвінки адміністратора (розділ «Дзвінки»)
+          {t("calls")}
         </label>
-        <p className="text-[13px] text-(--muted)">Зміна діє на нові записи й перевірку тиші; наявні точки не перераховуються.</p>
+        <p className="text-[13px] text-(--muted)">{t("methodsNote")}</p>
       </fieldset>
       <fieldset className="flex flex-col gap-2 border-0 p-0">
-        <legend className="mb-1 text-[13px] font-semibold">Нічні години (повідомлення не надсилаються)</legend>
+        <legend className="mb-1 text-[13px] font-semibold">{t("quietTitle")}</legend>
         <div className="flex flex-wrap items-end gap-3">
           <div className="flex flex-col gap-1.5">
             <label htmlFor={startId} className={FIELD_LABEL}>
-              З
+              {t("from")}
             </label>
             <input id={startId} type="time" value={draft.quietHoursStart} disabled={!canEdit} onChange={(e) => set({ quietHoursStart: e.target.value })} className={`${FIELD_INPUT} w-auto`} />
           </div>
           <div className="flex flex-col gap-1.5">
             <label htmlFor={endId} className={FIELD_LABEL}>
-              До
+              {t("to")}
             </label>
             <input id={endId} type="time" value={draft.quietHoursEnd} disabled={!canEdit} onChange={(e) => set({ quietHoursEnd: e.target.value })} className={`${FIELD_INPUT} w-auto`} />
           </div>
         </div>
-        <p className="text-[13px] text-(--muted)">За часовою зоною закладу. Повідомлення, що потрапляють на ці години, переносяться на ранок, якщо до візиту ще є година.</p>
+        <p className="text-[13px] text-(--muted)">{t("quietNote")}</p>
       </fieldset>
       {error ? (
         <p role="alert" className="rounded-xl bg-[#FBE4E4] px-3.5 py-2.5 text-sm text-[#8A1F1F] lg:col-span-2">
@@ -84,13 +88,13 @@ function ReminderForm({ initial, canEdit }: { initial: ReminderSettings; canEdit
       ) : null}
       {saved ? (
         <p role="status" className="rounded-xl bg-[#DDF3E6] px-3.5 py-2.5 text-sm text-[#145A32] lg:col-span-2">
-          Налаштування збережено.
+          {t("saved")}
         </p>
       ) : null}
       {canEdit ? (
         <div className="lg:col-span-2">
           <PrimaryButton type="submit" disabled={save.isPending}>
-            {save.isPending ? "Зберігаємо…" : "Зберегти"}
+            {save.isPending ? t("saving") : tc("actions.save")}
           </PrimaryButton>
         </div>
       ) : null}
@@ -100,13 +104,14 @@ function ReminderForm({ initial, canEdit }: { initial: ReminderSettings; canEdit
 
 /** Секція «Нагадування» в Налаштуваннях (§22.6.4): owner редагує, admin читає; specialist її не бачить. */
 export function ReminderSettingsSection() {
+  const t = useT("reminders");
   const { user } = useAuth();
   const allowed = canViewReminderSettings(user);
   const q = useReminderSettings(allowed);
   if (!allowed) return null;
   return (
     <Card>
-      <h2 className="mb-4 text-lg font-semibold">Нагадування клієнтам</h2>
+      <h2 className="mb-4 text-lg font-semibold">{t("title")}</h2>
       <QueryState isPending={q.isPending} isError={q.isError} onRetry={() => q.refetch()}>
         {q.data ? <ReminderForm initial={q.data} canEdit={canEditReminderSettings(user)} /> : null}
       </QueryState>

@@ -1,5 +1,5 @@
-import type { OverviewKpi } from "../../types";
 import { Icon, type IconName } from "../icons";
+import type { KpiItem } from "../kpi-items";
 import { SHADOW_SM } from "./card";
 
 const ACCENTS: { icon: IconName; box: string }[] = [
@@ -9,8 +9,8 @@ const ACCENTS: { icon: IconName; box: string }[] = [
   { icon: "team", box: "bg-(--primary-fixed)/60 text-(--on-primary-fixed-variant)" },
 ];
 
-/** KPI «Огляду»: тренд-бейджа й спарклайна немає - в OverviewKpi лише label/value/note (note стоїть біля числа, як одиниця в макеті). */
-export function OverviewKpis({ items }: { items: OverviewKpi[] }) {
+/** KPI «Огляду»: тренд-бейджа й спарклайна немає - у KpiItem лише label/value/note (note стоїть біля числа, як одиниця в макеті). */
+export function OverviewKpis({ items }: { items: KpiItem[] }) {
   return (
     <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-5 xl:grid-cols-4">
       {items.map((k, i) => {
