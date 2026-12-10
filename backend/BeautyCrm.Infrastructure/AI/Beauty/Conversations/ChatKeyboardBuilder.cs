@@ -87,6 +87,7 @@ public static class StatelessLabels
         ButtonVerbs.MarketingOff => "Не надсилати акції",
         ButtonVerbs.LangEn => "English",
         ButtonVerbs.LangUk => "Українська",
+        ButtonVerbs.LangPl => "Polski",
         _ => "",
     };
 }
@@ -318,11 +319,12 @@ public sealed class ChatKeyboardBuilder(ChatButtonsOptions opts)
     /// <summary>[👤 Передати адміністратору] (T-help, помилка підготовки запису).</summary>
     public KeyboardPlan HumanOnly(string? lang) => Stateless([[new PlannedButton(StatelessLabels.HumanLong(lang), ButtonVerbs.Human)]]);
 
-    /// <summary>/language: [🇬🇧 English] [🇺🇦 Українська] (безстанові; підписи однакові в обох мовах).</summary>
+    /// <summary>/language: [🇬🇧 English] [🇺🇦 Українська] [🇵🇱 Polski] (безстанові; підписи однакові в обох мовах).</summary>
     public KeyboardPlan LanguageChoice() => Stateless(
     [
         [new PlannedButton(ChatStrings.Get(ChatLanguages.En, "language.btn_en"), ButtonVerbs.LangEn),
          new PlannedButton(ChatStrings.Get(ChatLanguages.Uk, "language.btn_uk"), ButtonVerbs.LangUk)],
+        [new PlannedButton(ChatStrings.Get(ChatLanguages.Pl, "language.btn_pl"), ButtonVerbs.LangPl)],
     ]);
 
     private static KeyboardPlan Stateless(IReadOnlyList<IReadOnlyList<PlannedButton>> rows) => new(null, [], rows);

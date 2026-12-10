@@ -136,6 +136,7 @@ public static partial class ChatStrings
         ["language.text_hint"] = "Щоб змінити мову, напишіть «English» або «Українська».",
         ["language.btn_en"] = "🇬🇧 English",
         ["language.btn_uk"] = "🇺🇦 Українська",
+        ["language.btn_pl"] = "🇵🇱 Polski",
 
         // ---- маркетинг і купони ----
         ["stop_marketing"] = "Добре, більше не надсилатимемо нагадувань, акцій і новин. Увімкнути — напишіть «нагадування» або /marketing.",

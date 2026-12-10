@@ -139,6 +139,7 @@ public static class ButtonVerbs
     /// <summary>Вибір мови спілкування (<c>/language</c>): безстанові кнопки English / Українська; діють завжди.</summary>
     public const string LangEn = "i:len";
     public const string LangUk = "i:luk";
+    public const string LangPl = "i:lpl";
     // TASK-838 (§28.5): станові verb потоку; index обов'язковий; кожне натискання споживає клавіатуру (її замінює клавіатура наступного кроку)
     public const string FlowService = "fs";
     public const string FlowSpecialist = "fp";
@@ -149,7 +150,7 @@ public static class ButtonVerbs
 
     public static bool IsFlow(string? verb) => verb is FlowService or FlowSpecialist or FlowLocation or FlowDay or FlowTime or FlowNav;
 
-    public static readonly IReadOnlySet<string> Stateless = new HashSet<string>(StringComparer.Ordinal) { Book, My, Help, Human, Stop, Phone, MarketingMenu, MarketingOff, LangEn, LangUk };
+    public static readonly IReadOnlySet<string> Stateless = new HashSet<string>(StringComparer.Ordinal) { Book, My, Help, Human, Stop, Phone, MarketingMenu, MarketingOff, LangEn, LangUk, LangPl };
 
     private static readonly IReadOnlyDictionary<string, string[]> ByKind = new Dictionary<string, string[]>
     {
@@ -182,7 +183,7 @@ public static class ButtonVerbs
 
     /// <summary>Дозволені під час handoff (§23.6, §25.5.6, §26.9.1): i:stop, i:my, i:phone, rc, aa, ac, cy, cn, mc, i:mkt, i:mkoff. <c>co</c> заблоковано.</summary>
     public static bool AllowedInHandoff(string verb) =>
-        verb is Stop or My or Phone or ReminderChoice or Attend or CancelAsk or CancelYes or CancelNo or MarketingConsent or MarketingMenu or MarketingOff or LangEn or LangUk;
+        verb is Stop or My or Phone or ReminderChoice or Attend or CancelAsk or CancelYes or CancelNo or MarketingConsent or MarketingMenu or MarketingOff or LangEn or LangUk or LangPl;
 }
 
 /// <summary>Розібраний <c>callback_data</c>. Станові: <c>verb:token[:index]</c>; безстанові: <c>i:book|my|help|human|stop|phone|mkt|mkoff</c>.</summary>
@@ -192,7 +193,7 @@ public readonly record struct CallbackAddress(string Verb, string? Token, int? I
         RegexOptions.CultureInvariant | RegexOptions.Compiled);
     /// <summary>§28.5: <c>^(fl|fs|fp|fd|ft|fn):{token22}:[0-9]$</c> - index обов'язковий.</summary>
     private static readonly Regex FlowRx = new(@"^(fl|fs|fp|fd|ft|fn):([A-Za-z0-9_-]{22}):([0-9])\z", RegexOptions.CultureInvariant | RegexOptions.Compiled);
-    private static readonly Regex StatelessRx = new(@"^i:(book|my|help|human|stop|phone|mkt|mkoff|len|luk)\z", RegexOptions.CultureInvariant | RegexOptions.Compiled);
+    private static readonly Regex StatelessRx = new(@"^i:(book|my|help|human|stop|phone|mkt|mkoff|len|luk|lpl)\z", RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
     public bool IsStateless => Token is null;
 

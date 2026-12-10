@@ -234,11 +234,11 @@ public static class ChatTemplates
 
     /// <summary>Запрошення обрати мову (кнопки EN/UK під повідомленням). Двомовний, бо клієнт може не розуміти поточну мову.</summary>
     public static string LanguageChoose(string? lang) =>
-        $"{S(ChatLanguages.En, "language.choose")} / {S(ChatLanguages.Uk, "language.choose")}\n" + F(lang, "language.current", ChatLanguages.NativeName(L(lang)));
+        string.Join(" / ", ChatLanguages.All.Select(l => S(l, "language.choose"))) + "\n" + F(lang, "language.current", ChatLanguages.NativeName(L(lang)));
 
     /// <summary>Перший /start (мову ще не обирали): двомовне запрошення обрати мову, без рядка «Current».</summary>
     public static string LanguageFirst(bool buttons) =>
-        S(ChatLanguages.En, "language.welcome") + "\n" + S(ChatLanguages.Uk, "language.welcome")
+        string.Join("\n", ChatLanguages.All.Select(l => S(l, "language.welcome")))
         + (buttons ? "" : "\n" + S(ChatLanguages.En, "language.text_hint"));
 
     /// <summary>Перший вибір мови: підтвердження + привітання вже обраною мовою.</summary>

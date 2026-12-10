@@ -129,14 +129,14 @@ public sealed class MarketingButtonsUnitTests
         var rec = new TgRecorder();
         await new TelegramAdapter(new HttpClient(rec), new ChCreds()).SyncCommandsAsync(default);
         var calls = rec.Of("setMyCommands");
-        Assert.Equal(2, calls.Count);
+        Assert.Equal(3, calls.Count);
         foreach (var c in calls)
         {
             using var d = JsonDocument.Parse(c.Body);
             var cmds = d.RootElement.GetProperty("commands").EnumerateArray().ToList();
-            var uk = d.RootElement.TryGetProperty("language_code", out _); // без language_code - англійська (типова), з uk - українська
+            var code = d.RootElement.TryGetProperty("language_code", out var lc) ? lc.GetString() : null; // без language_code - англійська (типова)
             Assert.Equal("marketing", cmds[8].GetProperty("command").GetString());
-            Assert.Equal(uk ? "Новини й акції" : "Offers and news", cmds[8].GetProperty("description").GetString());
+            Assert.Equal(TelegramAdapter.BotCommandsFor(code ?? "en").Single(x => x.Command == "marketing").Description, cmds[8].GetProperty("description").GetString());
             Assert.All(cmds, x => Assert.True(x.GetProperty("description").GetString()!.Length <= 256));
         }
     }
