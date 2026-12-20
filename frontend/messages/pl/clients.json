@@ -1,0 +1,153 @@
+{
+  "title": "Klienci",
+  "subtitle": "Baza klientów sieci",
+  "tag": {
+    "vip": "VIP",
+    "new": "Nowy",
+    "sleep": "Dawno bez wizyty"
+  },
+  "visitStatus": {
+    "completed": "Zakończona",
+    "planned": "Zaplanowana",
+    "cancelled": "Odwołana",
+    "no_show": "Nieobecność klienta"
+  },
+  "note": {
+    "label": "Nowa notatka",
+    "placeholder": "Na przykład: nie lubi intensywnych zapachów",
+    "add": "Dodaj notatkę",
+    "error": "Nie udało się zapisać notatki.",
+    "adminNow": "Administrator · przed chwilą"
+  },
+  "saving": "Zapisywanie…",
+  "saved": "Zapisano.",
+  "profile": {
+    "back": "← Wszyscy klienci",
+    "notFound": "Nie znaleziono klienta.",
+    "book": "Umów wizytę",
+    "write": "Napisz",
+    "cancelled": "Odwołane",
+    "cancelledByClient": "w tym przez klienta: {count}",
+    "tabVisits": "Historia wizyt",
+    "tabPromos": "Promocje klienta",
+    "tabNotes": "Notatki",
+    "colDate": "Data",
+    "colService": "Usługa",
+    "colSpecialist": "Specjalista",
+    "colLocation": "Salon",
+    "colSum": "Kwota",
+    "colStatus": "Status",
+    "promoBadge": "promocja",
+    "coupon": "Wizyta z kodem rabatowym",
+    "couponDiscount": "Wizyta z kodem rabatowym: {discount}",
+    "reason": "Powód: {reason}",
+    "preferences": "Preferencje",
+    "warning": "Uwaga:",
+    "loyalty": "Lojalność",
+    "balance": "Saldo bonusowe",
+    "noContacts": "Nie podano kontaktów",
+    "promoState": {
+      "used": "wykorzystana {date}",
+      "planned": "zaplanowana na {date}"
+    },
+    "points": "Punkty: {points}",
+    "toNextLevel": "Do następnego poziomu: jeszcze {count} {count, plural, one {wizyta} few {wizyty} many {wizyt} other {wizyty}}",
+    "loyaltyOff": "Program lojalnościowy nie jest jeszcze podłączony"
+  },
+  "couponBadge": {
+    "discount": ", rabat −{amount}",
+    "code": " · kod {code}"
+  },
+  "phone": {
+    "title": "Telefon",
+    "source": {
+      "telegram_contact": "z kontaktu Telegram",
+      "manual_chat": "wpisany na czacie",
+      "web_form": "z rezerwacji online",
+      "staff": "dodany przez administratora"
+    },
+    "none": "Brak telefonu",
+    "noneHint": "Bez numeru nie można zadzwonić z przypomnieniem. Klient może podać go na czacie.",
+    "duplicate": "Możliwy duplikat:",
+    "pendingGroup": "Nowy numer od klienta",
+    "pendingText": "Klient podał na czacie inny numer:",
+    "pendingHint": "Obecny numer pozostaje bez zmian do czasu decyzji. Telefon jest wykonywany na obecny numer.",
+    "replaceTitle": "Zastąpić numer?",
+    "keepTitle": "Zostawić obecny numer?",
+    "replace": "Zastąp",
+    "keep": "Zostaw obecny",
+    "replaceText": "Numer {from} zostanie zastąpiony numerem {to}. Kolejne telefony będą wykonywane na nowy numer.",
+    "keepText": "Nowy numer {phone} zostanie usunięty, klient zachowa obecny numer.",
+    "replaced": "Numer zastąpiono nowym.",
+    "kept": "Zostawiono obecny numer, nowy usunięto.",
+    "error": "Nie udało się zapisać decyzji. Spróbuj ponownie."
+  },
+  "prefs": {
+    "title": "Przypomnienia i kontakt",
+    "unset": "Nie wybrano",
+    "source": "Źródło: {source}",
+    "sources": {
+      "chat": "wybór klienta na czacie",
+      "admin": "administrator",
+      "stop": "komenda „Stop” na czacie",
+      "web": "formularz rezerwacji online"
+    },
+    "method": "Sposób przypomnienia",
+    "methods": {
+      "none": "Nie przypominaj",
+      "telegram": "Telegram",
+      "call": "Telefon od administratora",
+      "auto": "Automatycznie"
+    },
+    "whenMessage": "Kiedy przypomnieć (można wybrać kilka)",
+    "whenCall": "Kiedy zadzwonić (jeden termin)",
+    "beforeVisit": "{offset} wizytą",
+    "pickOne": "Wybierz co najmniej jeden termin.",
+    "apply": "Zastosuj do przyszłych wizyt",
+    "savedReplanned": "Zapisano. Przeplanowane przyszłe wizyty: {count}.",
+    "saveError": "Nie udało się zapisać. Spróbuj ponownie.",
+    "telegramOff": "Przypomnienia w Telegramie są wyłączone w ustawieniach.",
+    "noChat": "Brak rozmowy z klientem w Telegramie: nie ma gdzie wysłać przypomnienia.",
+    "callOff": "Telefony z przypomnieniem są wyłączone w ustawieniach.",
+    "noPhone": "Klient nie ma numeru telefonu."
+  },
+  "consent": {
+    "loading": "Wczytywanie…",
+    "loadError": "Nie udało się pobrać zgody.",
+    "channel": "Kanał: Telegram",
+    "noChat": "Brak rozmowy w Telegramie: wiadomość nie dotrze do klienta.",
+    "onlyPromos": "Tylko promocje",
+    "disable": "Wyłącz wysyłki",
+    "keepPromos": "Zostaw tylko promocje",
+    "history": "Historia zmian ({count})",
+    "noHistory": "Nie było jeszcze zmian.",
+    "noteLine": "Notatka: {note}",
+    "noteMax": "Notatka: maksymalnie {max} znaków."
+  },
+  "coupons": {
+    "title": "Kody rabatowe klienta",
+    "empty": "Brak kodów rabatowych.",
+    "revoked": "Unieważniony",
+    "used": "Wykorzystany {date}",
+    "expired": "Wygasł",
+    "validUntil": "Ważny do {date}",
+    "code": "Kod:",
+    "endsWith": "kończy się na {hint}",
+    "campaign": " · kampania „{name}”"
+  },
+  "list": {
+    "lastVisit": "Wizyty: {visits} · ostatnia {date}",
+    "visits": "Wizyty: {visits}",
+    "noVisits": "Nie było jeszcze wizyt"
+  },
+  "kpi": {
+    "visits": "Wizyty",
+    "visitsNote": "zakończone",
+    "visitsCancelled": "w tym odwołane: {count}",
+    "spent": "Wydano",
+    "spentNote": "łącznie",
+    "averageCheck": "Średni rachunek",
+    "averageCheckNote": "z zakończonych wizyt",
+    "lastVisit": "Ostatnia wizyta"
+  }
+}

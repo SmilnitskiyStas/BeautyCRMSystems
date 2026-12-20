@@ -3,14 +3,19 @@
 import Link from "next/link";
 import { useState, type FormEvent } from "react";
 import { z } from "zod";
-import { BeautyApiError, humanizeAuthError, retryWaitText } from "../errors";
+import { useT, type Translator } from "@/lib/i18n";
+import { BeautyApiError } from "../errors";
+import { useErrorText } from "../use-error-text";
 import { requestPasswordReset } from "../session";
 import { AuthCard, FormAlert, SubmitButton, TextField } from "./auth-card";
 
-const emailSchema = z.email("Вкажіть коректну пошту").max(320, "Не більше 320 символів");
+const makeEmailSchema = (t: Translator<"auth">) =>
+  z.email(t("validation.email")).max(320, t("validation.maxChars", { max: 320 }));
 
 /** `/forgot-password` (§31.7.1): відповідь однакова для будь-якої пошти, існування акаунта не розкриваємо. */
 export function ForgotPasswordForm() {
+  const t = useT("auth");
+  const errorText = useErrorText();
   const [pending, setPending] = useState(false);
   const [emailError, setEmailError] = useState<string | undefined>();
   const [formError, setFormError] = useState<string | null>(null);
@@ -18,7 +23,7 @@ export function ForgotPasswordForm() {
 
   async function onSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    const parsed = emailSchema.safeParse(String(new FormData(e.currentTarget).get("email") ?? "").trim());
+    const parsed = makeEmailSchema(t).safeParse(String(new FormData(e.currentTarget).get("email") ?? "").trim());
     if (!parsed.success) {
       setEmailError(parsed.error.issues[0]?.message);
       setFormError(null);
@@ -33,22 +38,22 @@ export function ForgotPasswordForm() {
     } catch (err) {
       setPending(false);
       if (err instanceof BeautyApiError && err.status === 429 && err.retryAfterSeconds) {
-        return setFormError(`Забагато спроб. Спробуйте приблизно через ${retryWaitText(err.retryAfterSeconds)}`);
+        return setFormError(t("forgot.rateLimitedWait", { wait: errorText.retryWait(err.retryAfterSeconds) }));
       }
-      if (err instanceof BeautyApiError && err.code === "invalid_email") return setEmailError(humanizeAuthError(err));
-      setFormError(humanizeAuthError(err, "Не вдалося надіслати запит. Спробуйте ще раз."));
+      if (err instanceof BeautyApiError && err.code === "invalid_email") return setEmailError(errorText.auth(err));
+      setFormError(errorText.auth(err, t("forgot.failed")));
     }
   }
 
   if (done) {
     return (
-      <AuthCard title="Перевірте пошту">
+      <AuthCard title={t("forgot.sentTitle")}>
         <div className="flex flex-col gap-4">
           <p role="status" className="text-sm text-(--muted)">
-            Якщо ця пошта зареєстрована, ми надіслали лист із посиланням
+            {t("forgot.sentBody")}
           </p>
           <Link href="/login" className="inline-flex min-h-11 items-center justify-center text-sm font-semibold text-(--accent)">
-            Повернутися до входу
+            {t("forgot.backToLogin")}
           </Link>
         </div>
       </AuthCard>
@@ -56,15 +61,15 @@ export function ForgotPasswordForm() {
   }
 
   return (
-    <AuthCard title="Скидання пароля" subtitle="Вкажіть пошту облікового запису: ми надішлемо посилання для нового пароля.">
+    <AuthCard title={t("forgot.title")} subtitle={t("forgot.subtitle")}>
       <form onSubmit={onSubmit} noValidate className="flex flex-col gap-4">
         <div aria-live="assertive">{formError ? <FormAlert>{formError}</FormAlert> : null}</div>
-        <TextField id="email" name="email" type="email" label="Пошта" autoComplete="username" required error={emailError} />
-        <SubmitButton pending={pending} pendingText="Надсилаємо…">
-          Надіслати посилання
+        <TextField id="email" name="email" type="email" label={t("fields.email")} autoComplete="username" required error={emailError} />
+        <SubmitButton pending={pending} pendingText={t("forgot.submitting")}>
+          {t("forgot.submit")}
         </SubmitButton>
         <Link href="/login" className="inline-flex min-h-11 items-center justify-center text-sm font-semibold text-(--accent)">
-          Назад до входу
+          {t("forgot.back")}
         </Link>
       </form>
     </AuthCard>

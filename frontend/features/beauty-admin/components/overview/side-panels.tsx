@@ -1,34 +1,36 @@
 "use client";
 
 import Link from "next/link";
+import { useT } from "@/lib/i18n";
 import { useAuth } from "@/features/beauty-auth/components/auth-provider";
 import { canViewInventory, seesOnlyOwnCalendar } from "@/features/beauty-auth/permissions";
 import { initials } from "../../format";
 import { useStaff } from "../../hooks/use-beauty-admin";
 import { useStaffAlerts } from "../../hooks/use-staff-alerts";
 import { alertSummary } from "../../inventory/logic";
+import { useInventoryText } from "../../use-i18n-helpers";
 import type { LocationId, Overview } from "../../types";
 import { Icon } from "../icons";
 import { EmptyState } from "../ui";
 import { OverviewCard } from "./card";
 import { worksAt } from "./week-planner";
 
-const bookings = (n: number) => (n % 10 === 1 && n % 100 !== 11 ? "запис" : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14) ? "записи" : "записів");
-
 /** Активні спеціалісти й кількість їхніх сьогоднішніх записів. Графіка зміни, рейтингів і слотів в API немає. */
 export function SpecialistsOnDuty({ rows, location = null }: { rows: Overview["rows"]; location?: LocationId | null }) {
   const { user } = useAuth();
   const allowed = !seesOnlyOwnCalendar(user);
   const staff = useStaff(allowed);
+  const t = useT("overview");
+  const tc = useT("common");
   if (!allowed || !staff.data) return null;
   const active = staff.data.filter((m) => m.isActive && worksAt(m, location));
   if (active.length === 0) return null;
   return (
     <OverviewCard className="flex flex-col gap-4">
       <div className="flex items-center justify-between">
-        <h2 className="t-title-md text-(--ink)">Спеціалісти на зміні</h2>
+        <h2 className="t-title-md text-(--ink)">{t("duty.title")}</h2>
         <Link href="/beauty/staff" className="t-label-sm inline-flex min-h-11 items-center tracking-wider text-(--accent) uppercase no-underline hover:underline md:min-h-0">
-          Усі
+          {t("duty.all")}
         </Link>
       </div>
       <ul className="flex flex-col gap-4">
@@ -49,7 +51,7 @@ export function SpecialistsOnDuty({ rows, location = null }: { rows: Overview["r
                 </div>
               </div>
               <span className="t-label-md flex-none text-right text-(--ink)">
-                {n} {bookings(n)}
+                {tc("counts.visits", { count: n })}
               </span>
             </li>
           );
@@ -63,6 +65,8 @@ export function SpecialistsOnDuty({ rows, location = null }: { rows: Overview["r
 export function SalonAlerts({ location = null }: { location?: LocationId | null }) {
   const { user } = useAuth();
   const allowed = canViewInventory(user);
+  const t = useT("overview");
+  const { t: inventoryT } = useInventoryText();
   const alerts = useStaffAlerts({ status: "active", take: 5, ...(location ? { locationId: location } : {}) }, allowed);
   if (!allowed || alerts.isError || alerts.isPending) return null;
   const shown = alerts.items.slice(0, 5);
@@ -73,12 +77,12 @@ export function SalonAlerts({ location = null }: { location?: LocationId | null 
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-1">
           <Icon name="bolt" size={18} className="text-(--secondary)" />
-          <h2 className="t-title-md text-(--ink)">Сповіщення</h2>
+          <h2 className="t-title-md text-(--ink)">{t("alerts.title")}</h2>
         </div>
-        {urgentCount > 0 ? <span className="t-label-sm flex-none rounded-full bg-(--error-container) px-2 py-0.5 font-semibold text-(--on-error-container)"><span className="whitespace-nowrap">{urgentCount} термінових</span></span> : null}
+        {urgentCount > 0 ? <span className="t-label-sm flex-none rounded-full bg-(--error-container) px-2 py-0.5 font-semibold text-(--on-error-container)"><span className="whitespace-nowrap">{t("alerts.urgent", { count: urgentCount })}</span></span> : null}
       </div>
       {shown.length === 0 ? (
-        <EmptyState>Активних сповіщень немає.</EmptyState>
+        <EmptyState>{t("alerts.empty")}</EmptyState>
       ) : (
         <ul className="flex flex-col gap-2">
           {shown.map((a) => (
@@ -88,14 +92,14 @@ export function SalonAlerts({ location = null }: { location?: LocationId | null 
               </div>
               <div className="flex min-w-0 flex-1 flex-col">
                 <span className="t-label-md font-medium text-(--ink)">{a.product.name}</span>
-                <p className="t-body-sm text-(--outline)">{alertSummary(a)}</p>
+                <p className="t-body-sm text-(--outline)">{alertSummary(a, inventoryT)}</p>
               </div>
             </li>
           ))}
         </ul>
       )}
       <Link href="/beauty/inventory/alerts" className="t-label-sm inline-flex min-h-11 items-center font-semibold text-(--accent) no-underline hover:underline md:min-h-0">
-        Усі сповіщення
+        {t("alerts.all")}
       </Link>
     </OverviewCard>
   );

@@ -1,0 +1,44 @@
+{
+  "mainMenu": "Menu główne",
+  "menu": "Menu",
+  "close": "Zamknij",
+  "newBooking": "Rezerwacja dla klienta",
+  "feedback": "Zgłoszenie dla deweloperów",
+  "needsReply": ", wymaga odpowiedzi: {count}",
+  "inventoryAlerts": ", nowe powiadomienia magazynu: {count}",
+  "over99": "ponad 99",
+  "groups": {
+    "daily": "Codzienna praca",
+    "catalog": "Katalog i sprzedaż",
+    "insights": "Analityka i AI",
+    "system": "System"
+  },
+  "items": {
+    "overview": "Przegląd",
+    "calendar": "Wizyty",
+    "inbox": "Rozmowy",
+    "calls": "Połączenia",
+    "clients": "Klienci",
+    "locations": "Salony",
+    "staff": "Specjaliści",
+    "services": "Usługi",
+    "promos": "Cennik i promocje",
+    "campaigns": "Kampanie",
+    "inventory": "Magazyn",
+    "analytics": "Analityka",
+    "ai": "Asystent AI",
+    "channels": "Kanały",
+    "settings": "Ustawienia",
+    "team": "Zespół i uprawnienia",
+    "myProfile": "Mój profil"
+  },
+  "ai": {
+    "title": "Asystent AI",
+    "analyzing": "Analizuje: {title}",
+    "questionLabel": "Pytanie do AI",
+    "placeholder": "Zapytaj AI",
+    "send": "Wyślij",
+    "closeAssistant": "Zamknij asystenta AI",
+    "openAssistant": "Otwórz asystenta AI"
+  }
+}

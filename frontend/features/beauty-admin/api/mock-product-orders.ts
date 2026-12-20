@@ -157,7 +157,7 @@ export function createMockProductOrders(deps: ProductOrdersMockDeps) {
       lineCount: r.lines.length,
       itemCount: r.lines.reduce((s, l) => s + l.quantity, 0),
       total: total(r),
-      currency: "UAH",
+      currency: deps.locations().find((l) => l.id === locationOf(r).id)?.currency ?? "UAH",
       createdAt: iso(r.createdAt),
       reservationExpiresAt: status === "pending_payment" && r.reservationExpiresAt !== null ? iso(r.reservationExpiresAt) : null,
       paidAt: r.paidAt === null ? null : iso(r.paidAt),
@@ -211,6 +211,8 @@ export function createMockProductOrders(deps: ProductOrdersMockDeps) {
   };
 
   return {
+    hasOrdersAt: (locationId: string) => all().some((r) => locationOf(r).id === locationId),
+
     async getProductOrders(q: ProductOrderQuery = {}): Promise<Page<ProductOrderSummary>> {
       const status: ProductOrderStatusFilter = q.status ?? "open";
       if (status !== "open" && status !== "all" && !STATUSES.includes(status)) throw err(422, "invalid_status");

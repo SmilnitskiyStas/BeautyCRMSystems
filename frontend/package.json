@@ -7,7 +7,8 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "test": "vitest run"
+    "test": "npm run i18n:check && vitest run",
+    "i18n:check": "node ../scripts/i18n/check-parity.mjs"
   },
   "dependencies": {
     "@beauty/booking-core": "*",
@@ -16,6 +17,7 @@
     "qrcode.react": "^4.2.0",
     "react": "19.3.0",
     "react-dom": "19.3.0",
+    "use-intl": "^4.15.1",
     "zod": "^4.6.5",
     "zustand": "^5.0.15"
   },

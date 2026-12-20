@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useT } from "@/lib/i18n";
 import { buildTree, filterTree, pathOf, visibleNodes, withoutArchived, type CategoryNode } from "../inventory/categories";
 import type { Category } from "../inventory/types";
 import { ERROR_TEXT } from "./staff-parts";
@@ -19,7 +20,7 @@ export function CategoryPicker({
   categories,
   value,
   onChange,
-  noneLabel = "Без категорії",
+  noneLabel: noneLabelProp,
   disabled,
   hint,
   error,
@@ -48,6 +49,8 @@ export function CategoryPicker({
   const button = useRef<HTMLButtonElement>(null);
   const search = useRef<HTMLInputElement>(null);
   const wantFocus = useRef(false);
+  const t = useT("services");
+  const noneLabel = noneLabelProp ?? t("picker.none");
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
@@ -63,7 +66,8 @@ export function CategoryPicker({
   );
 
   const selected = value ? categories.find((c) => c.id === value) : undefined;
-  const display = value ? (selected ? `${pathOf(categories, value)}${selected.isArchived ? " (архів)" : ""}` : (fallbackPath ?? "Категорію не знайдено")) : noneLabel;
+  const selectedPath = value && selected ? pathOf(categories, value) : "";
+  const display = !value ? noneLabel : !selected ? (fallbackPath ?? t("picker.notFound")) : selected.isArchived ? t("picker.archived", { path: selectedPath }) : selectedPath;
 
   function close(focusButton: boolean) {
     setOpen(false);
@@ -227,8 +231,8 @@ export function CategoryPicker({
                 moveTo(items.find((i) => i.id === activeId)?.id ?? items[0]?.id);
               }
             }}
-            placeholder="Пошук категорії"
-            aria-label="Пошук категорії"
+            placeholder={t("picker.search")}
+            aria-label={t("picker.search")}
             autoComplete="off"
             className={FIELD_INPUT}
           />
@@ -275,7 +279,7 @@ export function CategoryPicker({
             })}
             {items.length === 0 ? (
               <li role="none" className="px-2 py-3 text-sm text-(--muted)">
-                Нічого не знайдено.
+                {t("picker.nothing")}
               </li>
             ) : null}
           </ul>

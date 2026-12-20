@@ -37,7 +37,7 @@ beforeEach(() => {
   h.api = {
     getLocations: vi.fn(async () => structuredClone(DEMO_LOCATIONS)),
     getPriceList: vi.fn(async () => CATALOG.map((s) => ({ serviceId: s.id, name: s.name, durationMinutes: s.durationMinutes, price: s.price }))),
-    previewPromotion: vi.fn(async () => ({ rows: [], locationSummary: "Усі заклади", samplePrice: 1, sampleOriginal: 2 })),
+    previewPromotion: vi.fn(async () => ({ rows: [], locationNames: null, samplePrice: 1, sampleOriginal: 2 })),
     createPromotion: vi.fn(async () => ({ id: "newp" })),
     createCoupon: vi.fn(async () => ({})),
     getCampaigns: vi.fn(async () => ({ items: [] })),

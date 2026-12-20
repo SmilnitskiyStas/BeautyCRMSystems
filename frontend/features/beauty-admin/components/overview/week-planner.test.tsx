@@ -5,7 +5,7 @@ import { aggregateWeek } from "./week-planner";
 const appt = (id: string, specialistId: string, startsAt: string, over: Partial<Appointment> = {}) =>
   ({ id, specialistId, startsAt, clientName: `К${id}`, serviceName: `П${id}`, kind: "visit", ...over }) as Appointment;
 const week = (appointments: Appointment[]) =>
-  ({ weekStart: "2026-10-12", weekLabel: "12–18 жовтня", days: ["Пн 12", "Вт 13", "Ср 14", "Чт 15", "Пт 16", "Сб 17", "Нд 18"], masters: [], appointments }) as unknown as CalendarWeek;
+  ({ weekStart: "2026-10-12", masters: [], appointments }) as unknown as CalendarWeek;
 
 describe("aggregateWeek", () => {
   it("групує записи кількох майстрів по днях за часом, без перерв і дублів", () => {
@@ -16,7 +16,6 @@ describe("aggregateWeek", () => {
     expect(r.byDay[0][0]).toMatchObject({ time: "09:30", specialistName: "Арія" });
     expect(r.byDay[2].map((a) => a.id)).toEqual(["2"]);
     expect(r.byDay.flat()).toHaveLength(3);
-    expect(r.weekLabel).toBe("12–18 жовтня");
   });
 
   it("без тижнів повертає 7 порожніх днів", () => {

@@ -1,58 +1,45 @@
+import ukNav from "@/messages/uk/nav.json";
+import type { KeyOf } from "@/lib/i18n/types";
 import { accessOf, type Access, type AccessSubject, type PermissionKey } from "./access";
 
 export interface NavItem {
+  /** Український текст (джерело) - для чистої логіки й тестів; UI показує `t(labelKey)`. */
   label: string;
+  labelKey: KeyOf<"nav">;
   href: string;
 }
 
 export interface NavGroup {
   id: string;
   label: string;
+  labelKey: KeyOf<"nav">;
   items: NavItem[];
 }
 
-/** Логічні блоки бічного меню (TASK-796). Маршрути не змінюються. */
+type ItemId = keyof typeof ukNav.items;
+type GroupId = keyof typeof ukNav.groups;
+const item = (id: ItemId, href: string): NavItem => ({ label: ukNav.items[id], labelKey: `items.${id}`, href });
+const group = (id: GroupId, items: NavItem[]): NavGroup => ({ id, label: ukNav.groups[id], labelKey: `groups.${id}`, items });
+
+/** Логічні блоки бічного меню (TASK-796). Маршрути не змінюються; тексти - у `messages/{uk,pl}/nav.json`. */
 export const NAV_GROUPS: NavGroup[] = [
-  {
-    id: "daily",
-    label: "Щоденна робота",
-    items: [
-      { label: "Огляд", href: "/beauty" },
-      { label: "Записи", href: "/beauty/calendar" },
-      { label: "Розмови", href: "/beauty/inbox" },
-      { label: "Дзвінки", href: "/beauty/calls" },
-      { label: "Клієнти", href: "/beauty/clients" },
-    ],
-  },
-  {
-    id: "catalog",
-    label: "Каталог і продажі",
-    items: [
-      { label: "Заклади", href: "/beauty/locations" },
-      { label: "Спеціалісти", href: "/beauty/staff" },
-      { label: "Послуги", href: "/beauty/services" },
-      { label: "Ціни та акції", href: "/beauty/promos" },
-      { label: "Розсилки", href: "/beauty/campaigns" },
-      { label: "Склад", href: "/beauty/inventory" },
-    ],
-  },
-  {
-    id: "insights",
-    label: "Аналітика та AI",
-    items: [
-      { label: "Аналітика", href: "/beauty/analytics" },
-      { label: "AI-асистент", href: "/beauty/ai" },
-    ],
-  },
-  {
-    id: "system",
-    label: "Система",
-    items: [
-      { label: "Канали", href: "/beauty/channels" },
-      { label: "Налаштування", href: "/beauty/settings" },
-      { label: "Команда й доступи", href: "/beauty/team" },
-    ],
-  },
+  group("daily", [
+    item("overview", "/beauty"),
+    item("calendar", "/beauty/calendar"),
+    item("inbox", "/beauty/inbox"),
+    item("calls", "/beauty/calls"),
+    item("clients", "/beauty/clients"),
+  ]),
+  group("catalog", [
+    item("locations", "/beauty/locations"),
+    item("staff", "/beauty/staff"),
+    item("services", "/beauty/services"),
+    item("promos", "/beauty/promos"),
+    item("campaigns", "/beauty/campaigns"),
+    item("inventory", "/beauty/inventory"),
+  ]),
+  group("insights", [item("analytics", "/beauty/analytics"), item("ai", "/beauty/ai")]),
+  group("system", [item("channels", "/beauty/channels"), item("settings", "/beauty/settings"), item("team", "/beauty/team")]),
 ];
 
 const ALL_NAV: NavItem[] = NAV_GROUPS.flatMap((g) => g.items);
@@ -119,7 +106,7 @@ export function canOpen(subject: AccessSubject, pathname: string): boolean {
 export function navFor(subject: AccessSubject): NavItem[] {
   const a = accessOf(subject);
   return ALL_NAV.filter((n) => canOpen(subject, n.href)).map((n) =>
-    n.href === "/beauty/staff" && !a.can("staff.access", "all") ? { ...n, label: "Мій профіль" } : n,
+    n.href === "/beauty/staff" && !a.can("staff.access", "all") ? item("myProfile", n.href) : n,
   );
 }
 

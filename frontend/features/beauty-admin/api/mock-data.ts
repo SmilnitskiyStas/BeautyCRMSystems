@@ -1,4 +1,3 @@
-import { dateTimeLabel, money, shortDate } from "../format";
 import {
   CATALOG,
   CLIENT_SEED,
@@ -52,8 +51,6 @@ export const demoAppointments = (): Appointment[] => appointmentsSeed(demoToday(
 const staffName = (id: string) => STAFF.find((m) => m.id === id)?.name ?? "";
 const locName = (id: string) => DEMO_LOCATIONS.find((l) => l.id === id)?.name ?? "";
 
-const plural = (n: number) => (n % 10 === 1 && n % 100 !== 11 ? "візит" : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14) ? "візити" : "візитів");
-
 function topBy(items: string[]): string | null {
   const counts = new Map<string, number>();
   for (const i of items) counts.set(i, (counts.get(i) ?? 0) + 1);
@@ -69,7 +66,8 @@ export function clientSummaries(appts: Appointment[]): ClientSummary[] {
     return {
       id: c.id,
       name: c.name,
-      meta: last ? `Візитів: ${c.visits} · останній ${shortDate(last.startsAt.slice(0, 10))}` : `Візитів: ${c.visits}`,
+      visits: c.visits,
+      ...(last ? { lastVisit: last.startsAt.slice(0, 10) } : {}),
       tag: c.tag,
     };
   });
@@ -84,28 +82,29 @@ export function clientProfileFor(id: string, appts: Appointment[]): Omit<ClientP
   const main = topBy(mine.map((a) => locName(a.locationId))) ?? DEMO_LOCATIONS[0].name;
   const favourite = topBy(mine.map((a) => staffName(a.specialistId)));
   const cancelledNow = mine.filter((a) => a.status === "cancelled");
+  const year = demoToday().slice(0, 4);
   // Давня історія лише для постійної клієнтки: узгоджена з майстрами й закладами набору.
   const older =
     id === "oc"
       ? [
-          { id: "old1", dateLabel: "24 серп.", serviceName: "Манікюр", specialistId: "ng", specialistName: staffName("ng"), locationName: locName("k"), sum: "700 ₴", status: "cancelled" as const, viaPromo: false, cancelledAtLabel: "23 серп., 18:05", cancelledBy: { type: "client" as const }, cancelReason: "Змінились плани" },
-          { id: "old2", dateLabel: "2 серп.", serviceName: "Жіноча стрижка", specialistId: "im", specialistName: staffName("im"), locationName: locName("p"), sum: "650 ₴", status: "cancelled" as const, viaPromo: false, cancelledAtLabel: "1 серп., 09:30", cancelledBy: { type: "staff" as const, name: "Світлана Коваленко" } },
+          { id: "old1", startsAt: `${year}-08-24T12:00`, serviceName: "Манікюр", specialistId: "ng", specialistName: staffName("ng"), locationName: locName("k"), price: 700, status: "cancelled" as const, viaPromo: false, cancelledAt: `${year}-08-23T18:05`, cancelledBy: { type: "client" as const }, cancelReason: "Змінились плани" },
+          { id: "old2", startsAt: `${year}-08-02T11:00`, serviceName: "Жіноча стрижка", specialistId: "im", specialistName: staffName("im"), locationName: locName("p"), price: 650, status: "cancelled" as const, viaPromo: false, cancelledAt: `${year}-08-01T09:30`, cancelledBy: { type: "staff" as const, name: "Світлана Коваленко" } },
         ]
       : [];
   const visits: ClientProfile["visits"] = [
     ...mine.map((a) => ({
       id: a.id,
-      dateLabel: `${shortDate(a.startsAt.slice(0, 10))}, ${a.startsAt.slice(11, 16)}`,
+      startsAt: a.startsAt,
       serviceName: a.serviceName,
       specialistId: a.specialistId,
       specialistName: staffName(a.specialistId),
       locationName: locName(a.locationId),
-      sum: money((a.priceFinal ?? 0)),
+      price: a.priceFinal ?? 0,
       status: (a.status === "completed" ? "completed" : a.status === "cancelled" ? "cancelled" : a.status === "no_show" ? "no_show" : "planned") as ClientProfile["visits"][number]["status"],
       viaPromo: !!a.promotionId,
-      ...(a.coupon ? { viaCoupon: true, couponName: a.coupon.promotionName, couponDiscount: `−${money((a.priceOriginal ?? (a.priceFinal ?? 0)) - (a.priceFinal ?? 0))}` } : {}),
+      ...(a.coupon ? { viaCoupon: true, couponName: a.coupon.promotionName, couponDiscount: (a.priceOriginal ?? (a.priceFinal ?? 0)) - (a.priceFinal ?? 0) } : {}),
       ...(a.status === "cancelled"
-        ? { ...(a.cancelledAt ? { cancelledAtLabel: dateTimeLabel(a.cancelledAt) } : {}), ...(a.cancelledBy ? { cancelledBy: a.cancelledBy } : {}), ...(a.cancelReason ? { cancelReason: a.cancelReason } : {}) }
+        ? { ...(a.cancelledAt ? { cancelledAt: a.cancelledAt } : {}), ...(a.cancelledBy ? { cancelledBy: a.cancelledBy } : {}), ...(a.cancelReason ? { cancelReason: a.cancelReason } : {}) }
         : {}),
     })),
     ...older,
@@ -114,30 +113,29 @@ export function clientProfileFor(id: string, appts: Appointment[]): Omit<ClientP
   return {
     contactLine: `${c.phone} · клієнт з ${c.since} · основний заклад: ${main}`,
     kpis: [
-      { label: "Візитів", value: String(c.visits), note: `з них ${cancelledNow.length + older.length} скасовано` },
-      { label: "Витрачено", value: money(c.visits * c.avg), note: "за весь час" },
-      { label: "Середній чек", value: money(c.avg), note: "по завершених візитах" },
-      {
-        label: "Останній візит",
-        value: last ? shortDate(last.startsAt.slice(0, 10)) : "—",
-        note: last ? `${locName(last.locationId)} · ${staffName(last.specialistId)}` : "ще не було",
-      },
+      { id: "visits", value: c.visits, cancelled: cancelledNow.length + older.length },
+      { id: "spent", value: c.visits * c.avg },
+      { id: "averageCheck", value: c.avg },
+      last
+        ? { id: "lastVisit", date: last.startsAt.slice(0, 10), place: `${locName(last.locationId)} · ${staffName(last.specialistId)}` }
+        : { id: "lastVisit", date: null },
     ],
     visits,
     promos: promoUses.map((a) => {
       const base = CATALOG.find((s) => s.id === a.serviceId)?.price ?? a.priceFinal ?? 0;
       return {
         id: `promo-${a.id}`,
-        name: a.promotionName ?? "Акція",
-        when: a.status === "completed" ? `використано ${shortDate(a.startsAt.slice(0, 10))}` : `заплановано на ${shortDate(a.startsAt.slice(0, 10))}`,
-        saved: `−${money(base - (a.priceFinal ?? 0))}`,
+        name: a.promotionName ?? a.serviceName,
+        date: a.startsAt.slice(0, 10),
+        state: a.status === "completed" ? ("used" as const) : ("planned" as const),
+        saved: base - (a.priceFinal ?? 0),
       };
     }),
     notes:
       id === "oc"
         ? [
-            { id: "n1", text: "Алергія на латекс: працювати лише у нітрилових рукавичках.", meta: `${staffName("m")} · 12 березня 2025` },
-            { id: "n2", text: "Любить нюдові відтінки, довжина коротка.", meta: `${staffName("m")} · 7 вересня` },
+            { id: "n1", text: "Алергія на латекс: працювати лише у нітрилових рукавичках.", author: staffName("m"), createdAt: "2025-03-12" },
+            { id: "n2", text: "Любить нюдові відтінки, довжина коротка.", author: staffName("m"), createdAt: `${year}-09-07` },
           ]
         : [],
     preferences: [
@@ -145,7 +143,7 @@ export function clientProfileFor(id: string, appts: Appointment[]): Omit<ClientP
       { label: "Часті послуги", value: topBy(mine.map((a) => a.serviceName)) ?? "—" },
     ],
     warning: id === "oc" ? "Алергія на латекс. Показується майстру перед кожним візитом." : null,
-    loyalty: { balance: `${c.visits * 18} балів`, nextLevel: `До наступного рівня: ще ${10 - (c.visits % 10)} ${plural(10 - (c.visits % 10))}`, progressPct: (c.visits % 10) * 10 },
+    loyalty: { balance: c.visits * 18, toNextLevel: 10 - (c.visits % 10), progressPct: (c.visits % 10) * 10 },
     cancelledCount: cancelledNow.length + older.length,
     cancelledByClientCount: cancelledNow.filter((a) => a.cancelledBy?.type === "client").length + older.filter((o) => o.cancelledBy.type === "client").length,
   };
@@ -153,41 +151,35 @@ export function clientProfileFor(id: string, appts: Appointment[]): Omit<ClientP
 
 export const INITIAL_CHANNELS: ChannelConfig[] = [
   {
-    id: "tg", name: "Telegram", icon: "TG", description: "Бот для записів і повідомлень клієнтів.",
+    id: "tg", name: "Telegram", icon: "TG",
     connected: true, inbox: true, booking: true, ai: true, mode: "confirm", greeting: "", handoff: { negative: true, payment: true, human: true },
     assistantEnabled: true, buttons: true,
     maskedSecret: "••••••••••••",
-    connectHelp: { field: "Токен бота", placeholder: "Вставте токен із BotFather", how: "Створіть бота в @BotFather, скопіюйте токен і вставте його нижче. Клієнти зможуть писати боту й записуватися." },
   },
   {
-    id: "ig", name: "Instagram", icon: "IG", description: "Direct-повідомлення бізнес-акаунта.",
+    id: "ig", name: "Instagram", icon: "IG",
     connected: true, inbox: true, booking: false, ai: true, mode: "suggest", greeting: "", handoff: { negative: true, payment: true, human: true },
     maskedSecret: "••••••••••••",
-    connectHelp: { field: "Токен доступу Instagram", placeholder: "Вставте токен доступу", how: "Вставте токен доступу бізнес-акаунта Instagram. Сервер перевірить його й сам визначить акаунт." },
   },
   {
-    id: "fb", name: "Facebook Messenger", icon: "FB", description: "Повідомлення на сторінку закладу.",
+    id: "fb", name: "Facebook Messenger", icon: "FB",
     connected: false, inbox: true, booking: false, ai: false, mode: "suggest", greeting: "", handoff: { negative: true, payment: true, human: true },
     maskedSecret: null,
-    connectHelp: { field: "Facebook-сторінка", placeholder: "Назва сторінки", how: "Підключення Facebook Messenger поки недоступне." },
   },
   {
-    id: "wa", name: "WhatsApp Business", icon: "WA", description: "Повідомлення на бізнес-номер.",
+    id: "wa", name: "WhatsApp Business", icon: "WA",
     connected: false, inbox: true, booking: false, ai: false, mode: "suggest", greeting: "", handoff: { negative: true, payment: true, human: true },
     maskedSecret: null,
-    connectHelp: { field: "Номер телефону", placeholder: "+380", how: "Підключення WhatsApp Business поки недоступне." },
   },
   {
-    id: "vb", name: "Viber", icon: "VB", description: "Бот у Viber для клієнтів.",
+    id: "vb", name: "Viber", icon: "VB",
     connected: false, inbox: true, booking: false, ai: false, mode: "suggest", greeting: "", handoff: { negative: true, payment: true, human: true },
     maskedSecret: null,
-    connectHelp: { field: "Токен бота", placeholder: "Вставте токен Viber", how: "Підключення Viber поки недоступне." },
   },
   {
-    id: "web", name: "Віджет на сайті", icon: "W", description: "Чат і кнопка запису на вашому сайті.",
+    id: "web", name: "Віджет на сайті", icon: "W",
     connected: true, inbox: true, booking: true, ai: false, mode: "suggest", greeting: "", handoff: { negative: true, payment: true, human: true },
     maskedSecret: "••••••••••••",
-    connectHelp: { field: "Адреса сайту", placeholder: "https://", how: "Підключення віджета на сайті поки недоступне." },
   },
 ];
 

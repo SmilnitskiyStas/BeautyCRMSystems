@@ -7,18 +7,10 @@ import type { ServiceCategoryColor, ServiceCategoryStyle } from "../../types";
 
 export type CategoryKey = ServiceCategoryColor | "fb0" | "fb1" | "fb2" | "fb3" | "none";
 
-/** Палітра для вибору користувачем: ключ + підпис. Порядок = порядок у пікері. */
-export const CATEGORY_PALETTE: { key: ServiceCategoryColor; label: string }[] = [
-  { key: "hair", label: "Зелений" },
-  { key: "nails", label: "Фіолетовий" },
-  { key: "face", label: "Теракотовий" },
-  { key: "brows", label: "Гірчичний" },
-  { key: "spa", label: "Бірюзовий" },
-  { key: "blue", label: "Синій" },
-  { key: "rose", label: "Рожевий" },
-  { key: "olive", label: "Оливковий" },
-  { key: "slate", label: "Сірий" },
-];
+/** Палітра для вибору користувачем (підписи - `services.color.*`). Порядок = порядок у пікері. */
+export const CATEGORY_PALETTE: { key: ServiceCategoryColor }[] = (
+  ["hair", "nails", "face", "brows", "spa", "blue", "rose", "olive", "slate"] as const
+).map((key) => ({ key }));
 
 const BG: Record<CategoryKey, string> = {
   blue: "bg-(--cat-blue)",

@@ -141,6 +141,8 @@ describe("меню «Дії»", () => {
     renderInbox();
     await userEvent.click(await screen.findByRole("button", { name: /Софія Мартин/ }));
     await screen.findByRole("button", { name: /^Дії/ });
+    // effect заголовка забирає фокус після рендера: без очікування він перебиває menuBtn().focus() у тесті
+    await waitFor(() => expect(screen.getByRole("heading", { level: 2, name: "Софія Мартин" })).toHaveFocus());
   };
 
   it("клавіатура: ArrowDown відкриває на першому пункті, стрілки/Home/End, Esc повертає фокус на кнопку", async () => {

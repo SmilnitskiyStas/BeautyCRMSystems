@@ -23,6 +23,8 @@ public class Location : TenantEntity
     public string? Phone { get; set; }
     /// <summary>IANA timezone id, e.g. "Europe/Kyiv".</summary>
     public string Timezone { get; set; } = null!;
+    /// <summary>ADR-030 §2.4, §37: валюта закладу (ISO 4217, whitelist UAH/PLN); суми закладу означають цю валюту. Дефолт БД і моделі - UAH.</summary>
+    public string Currency { get; set; } = "UAH";
     public bool IsActive { get; set; } = true;
     /// <summary>Щотижневі вихідні закладу (TASK-701, §17): підмножина mon..sun; порожньо = працює 7 днів.</summary>
     public string[] ClosedWeekdays { get; set; } = [];

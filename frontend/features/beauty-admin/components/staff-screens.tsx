@@ -2,12 +2,12 @@
 
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
-import { z } from "zod";
 import { useAuth } from "@/features/beauty-auth/components/auth-provider";
 import { accessOf } from "@/features/beauty-auth/access";
 import { canEditStaff, canSeeMyRevenue } from "@/features/beauty-auth/permissions";
 import { MyRevenueCard } from "./my-revenue-card";
-import { humanizeError } from "@/features/beauty-auth/errors";
+import { useErrorText } from "@/features/beauty-auth/use-error-text";
+import { useFormat, useT } from "@/lib/i18n";
 import {
   useAbsences,
   useCreateStaff,
@@ -27,7 +27,6 @@ import type { StaffLocation, StaffMember, WorkingHours } from "../types";
 import { WEEKDAYS, defaultHours, hasWorkingDays, normalizeHours, validateHours } from "../working-hours";
 import { AbsencesTab } from "./staff-absences";
 import {
-  ABSENCE_TYPE_LABEL,
   CheckRow,
   ErrorBanner,
   InviteBox,
@@ -37,6 +36,7 @@ import {
   TextField,
   WorkingHoursEditor,
   ERROR_TEXT,
+  emailSchema,
 } from "./staff-parts";
 import {
   Avatar,
@@ -54,13 +54,15 @@ import {
 } from "./ui";
 
 const PHONE = /^\+?[\d\s()-]{7,20}$/;
-const emailSchema = z.string().trim().min(1, "Вкажіть пошту").email("Некоректна адреса пошти");
 
 // ---------- Створення працівника ----------
 
 type FormErrors = Partial<Record<"name" | "phone" | "position" | "locations" | "email", string>>;
 
 function CreateStaffPanel({ onClose }: { onClose: () => void }) {
+  const t = useT("staff");
+  const tc = useT("common");
+  const errorText = useErrorText();
   const create = useCreateStaff();
   const invite = useInviteStaff();
   const locations = useLocations();
@@ -82,15 +84,15 @@ function CreateStaffPanel({ onClose }: { onClose: () => void }) {
   async function submit(e: FormEvent) {
     e.preventDefault();
     const next: FormErrors = {};
-    if (name.trim().length < 2 || name.trim().length > 100) next.name = "Імʼя від 2 до 100 символів";
-    if (phone.trim() && !PHONE.test(phone.trim())) next.phone = "Некоректний номер телефону";
-    if (position.trim().length > 100) next.position = "Не більше 100 символів";
-    if (locationIds.length === 0) next.locations = "Оберіть хоча б один заклад";
+    if (name.trim().length < 2 || name.trim().length > 100) next.name = t("profile.nameLength");
+    if (phone.trim() && !PHONE.test(phone.trim())) next.phone = t("profile.badPhone");
+    if (position.trim().length > 100) next.position = t("maxChars", { max: 100 });
+    if (locationIds.length === 0) next.locations = t("create.pickLocation");
     if (wantInvite) {
-      const p = emailSchema.safeParse(email);
+      const p = emailSchema(t).safeParse(email);
       if (!p.success) next.email = p.error.issues[0]?.message;
     }
-    const badHours = Object.keys(validateHours(hours)).length > 0;
+    const badHours = Object.keys(validateHours(hours, t)).length > 0;
     setErrors(next);
     setHoursInvalid(badHours);
     setServerError(null);
@@ -116,21 +118,21 @@ function CreateStaffPanel({ onClose }: { onClose: () => void }) {
       }
       setCreated({ member, token, inviteFailed });
     } catch (err) {
-      setServerError(humanizeError(err, "Не вдалося створити працівника. Спробуйте ще раз."));
+      setServerError(errorText.error(err, t("create.failed")));
     }
   }
 
   if (created) {
     return (
       <Card as="div" className="flex flex-col gap-4">
-        <SuccessBanner>{`Профіль «${created.member.name}» створено.`}</SuccessBanner>
+        <SuccessBanner>{t("create.created", { name: created.member.name })}</SuccessBanner>
         {created.token ? <InviteBox token={created.token} onClose={() => setCreated({ ...created, token: null })} /> : null}
         {created.inviteFailed ? (
-          <ErrorBanner>Профіль створено, але запрошення не вдалося створити. Спробуйте ще раз у профілі працівника.</ErrorBanner>
+          <ErrorBanner>{t("create.inviteFailed")}</ErrorBanner>
         ) : null}
         <div className="flex flex-wrap gap-2">
-          <PrimaryButton href={`/beauty/staff/${created.member.id}`}>Відкрити профіль</PrimaryButton>
-          <SecondaryButton onClick={onClose}>Готово</SecondaryButton>
+          <PrimaryButton href={`/beauty/staff/${created.member.id}`}>{t("create.openProfile")}</PrimaryButton>
+          <SecondaryButton onClick={onClose}>{t("create.done")}</SecondaryButton>
         </div>
       </Card>
     );
@@ -138,17 +140,17 @@ function CreateStaffPanel({ onClose }: { onClose: () => void }) {
 
   return (
     <Card as="div">
-      <form onSubmit={submit} noValidate className="flex flex-col gap-6" aria-label="Новий працівник">
-        <h2 className="text-lg font-semibold">Новий працівник</h2>
+      <form onSubmit={submit} noValidate className="flex flex-col gap-6" aria-label={t("create.title")}>
+        <h2 className="text-lg font-semibold">{t("create.title")}</h2>
         <div className="grid gap-4 sm:grid-cols-2">
-          <TextField label="Імʼя та прізвище" required autoComplete="off" value={name} onChange={setName} error={errors.name} />
-          <TextField label="Телефон" type="tel" autoComplete="off" value={phone} onChange={setPhone} error={errors.phone} hint="Необов’язково" />
-          <TextField label="Посада" value={position} onChange={setPosition} error={errors.position} hint="Наприклад: майстер манікюру" />
+          <TextField label={t("profile.fullName")} required autoComplete="off" value={name} onChange={setName} error={errors.name} />
+          <TextField label={t("profile.phone")} type="tel" autoComplete="off" value={phone} onChange={setPhone} error={errors.phone} hint={t("profile.optional")} />
+          <TextField label={t("profile.position")} value={position} onChange={setPosition} error={errors.position} hint={t("profile.positionHint")} />
         </div>
 
         <fieldset className="m-0 flex flex-col gap-0.5 border-0 p-0">
           <legend className="mb-1 text-[13px] font-semibold">
-            Заклади<span aria-hidden="true"> *</span>
+            {t("profile.locations")}<span aria-hidden="true"> *</span>
           </legend>
           <QueryState isPending={locations.isPending} isError={locations.isError} onRetry={() => locations.refetch()}>
             {(locations.data ?? []).map((l) => (
@@ -164,38 +166,38 @@ function CreateStaffPanel({ onClose }: { onClose: () => void }) {
         </fieldset>
 
         <fieldset className="m-0 flex flex-col gap-1 border-0 p-0">
-          <legend className="mb-1 text-[13px] font-semibold">Послуги, які виконує працівник</legend>
-          <p className="mb-2 text-[13px] text-(--muted)">Без призначених послуг працівник не з’явиться в онлайн-записі.</p>
+          <legend className="mb-1 text-[13px] font-semibold">{t("create.servicesLegend")}</legend>
+          <p className="mb-2 text-[13px] text-(--muted)">{t("create.servicesHint")}</p>
           <QueryState isPending={services.isPending} isError={services.isError} onRetry={() => services.refetch()}>
             <ServicesChecklist services={services.data ?? []} selected={serviceIds} onChange={setServiceIds} />
           </QueryState>
         </fieldset>
 
         <fieldset className="m-0 flex flex-col gap-2 border-0 p-0">
-          <legend className="mb-1 text-[13px] font-semibold">Графік роботи (однаковий для всіх обраних закладів)</legend>
+          <legend className="mb-1 text-[13px] font-semibold">{t("create.scheduleLegend")}</legend>
           <WorkingHoursEditor value={hours} onChange={setHours} />
-          {hoursInvalid ? <p role="alert" className={ERROR_TEXT}>Виправте помилки в графіку.</p> : null}
+          {hoursInvalid ? <p role="alert" className={ERROR_TEXT}>{t("schedule.fix")}</p> : null}
         </fieldset>
 
         <fieldset className="m-0 flex flex-col gap-3 border-0 p-0">
-          <legend className="mb-1 text-[13px] font-semibold">Доступ до системи</legend>
+          <legend className="mb-1 text-[13px] font-semibold">{t("invite.accessTitle")}</legend>
           <CheckRow
-            label="Запросити на вхід"
-            hint="Створимо одноразове посилання, яке ви передасте працівнику. Пошта з системи не надсилається."
+            label={t("invite.submit")}
+            hint={t("create.inviteHint")}
             checked={wantInvite}
             onChange={setWantInvite}
           />
           {wantInvite ? (
-            <TextField label="Пошта працівника" type="email" autoComplete="off" required value={email} onChange={setEmail} error={errors.email} />
+            <TextField label={t("invite.email")} type="email" autoComplete="off" required value={email} onChange={setEmail} error={errors.email} />
           ) : null}
         </fieldset>
 
         {serverError ? <ErrorBanner>{serverError}</ErrorBanner> : null}
         <div className="flex flex-wrap gap-2">
           <PrimaryButton type="submit" disabled={create.isPending || invite.isPending}>
-            {create.isPending || invite.isPending ? "Створюємо…" : "Створити працівника"}
+            {create.isPending || invite.isPending ? t("creating") : t("create.submit")}
           </PrimaryButton>
-          <SecondaryButton onClick={onClose}>Скасувати</SecondaryButton>
+          <SecondaryButton onClick={onClose}>{tc("actions.cancel")}</SecondaryButton>
         </div>
       </form>
     </Card>
@@ -205,6 +207,7 @@ function CreateStaffPanel({ onClose }: { onClose: () => void }) {
 // ---------- Список ----------
 
 function StaffCard({ m, absentType, pending }: { m: StaffMember; absentType: string | null; pending: number }) {
+  const t = useT("staff");
   const shown = m.services.slice(0, 4).map((s) => s.name);
   const more = m.services.length - shown.length;
   return (
@@ -215,27 +218,27 @@ function StaffCard({ m, absentType, pending }: { m: StaffMember; absentType: str
           <RowLink href={`/beauty/staff/${m.id}`}>
             <span className="text-base font-semibold break-words">{m.name}</span>
           </RowLink>
-          <span className="text-[13px] text-(--muted)">{m.position ?? "Посада не вказана"}</span>
+          <span className="text-[13px] text-(--muted)">{m.position ?? t("profile.noPosition")}</span>
         </div>
       </div>
       <div className="flex flex-wrap gap-1.5">
         {!m.isActive ? (
-          <Badge tone="neutral">Неактивний</Badge>
+          <Badge tone="neutral">{t("status.inactive")}</Badge>
         ) : absentType ? (
-          <Badge tone="wait">Сьогодні відсутній ({absentType})</Badge>
+          <Badge tone="wait">{t("status.absentToday", { type: absentType })}</Badge>
         ) : (
-          <Badge tone="ok">Активний</Badge>
+          <Badge tone="ok">{t("status.active")}</Badge>
         )}
-        {pending > 0 ? <Badge tone="now">Запити на відсутність: {pending}</Badge> : null}
+        {pending > 0 ? <Badge tone="now">{t("status.pendingAbsences", { count: pending })}</Badge> : null}
       </div>
       <dl className="m-0 flex flex-col gap-1.5 text-sm">
         <div className="flex gap-2">
-          <dt className="w-20 flex-none text-(--muted)">Заклади</dt>
+          <dt className="w-20 flex-none text-(--muted)">{t("profile.locations")}</dt>
           <dd className="m-0 min-w-0">{activeLinks(m).length ? activeLinks(m).map((l) => l.locationName).join(", ") : "—"}</dd>
         </div>
         <div className="flex gap-2">
-          <dt className="w-20 flex-none text-(--muted)">Послуги</dt>
-          <dd className="m-0 min-w-0">{shown.length ? `${shown.join(", ")}${more > 0 ? ` і ще ${more}` : ""}` : "Не призначено"}</dd>
+          <dt className="w-20 flex-none text-(--muted)">{t("profile.services")}</dt>
+          <dd className="m-0 min-w-0">{shown.length ? (more > 0 ? t("card.more", { names: shown.join(", "), count: more }) : shown.join(", ")) : t("card.notAssigned")}</dd>
         </div>
       </dl>
     </li>
@@ -243,6 +246,8 @@ function StaffCard({ m, absentType, pending }: { m: StaffMember; absentType: str
 }
 
 export function StaffListScreen() {
+  const t = useT("staff");
+  const fmt = useFormat();
   const { user } = useAuth();
   const router = useRouter();
   const isManager = accessOf(user).can("staff.access", "all");
@@ -258,7 +263,7 @@ export function StaffListScreen() {
   if (!isManager) {
     return (
       <div role="status" className="text-sm text-(--muted)">
-        Відкриваємо ваш профіль…
+        {t("list.openingOwn")}
       </div>
     );
   }
@@ -266,17 +271,17 @@ export function StaffListScreen() {
   const absentToday = (id: string) =>
     absences.data?.find((a) => a.specialistId === id && a.status === "approved" && a.dateFrom <= today && a.dateTo >= today);
   const pendingFor = (id: string) => absences.data?.filter((a) => a.specialistId === id && a.status === "requested").length ?? 0;
-  const sorted = [...(staff.data ?? [])].sort((a, b) => Number(b.isActive) - Number(a.isActive) || a.name.localeCompare(b.name, "uk"));
+  const sorted = [...(staff.data ?? [])].sort((a, b) => Number(b.isActive) - Number(a.isActive) || fmt.collator().compare(a.name, b.name));
 
   return (
     <>
       <PageHeader
-        title="Спеціалісти"
-        subtitle="Команда мережі"
+        title={t("list.title")}
+        subtitle={t("list.subtitle")}
         actions={
           adding ? null : (
             <PrimaryButton aria-expanded={false} onClick={() => setAdding(true)}>
-              Додати працівника
+              {t("list.add")}
             </PrimaryButton>
           )
         }
@@ -285,13 +290,13 @@ export function StaffListScreen() {
       <QueryState isPending={staff.isPending} isError={staff.isError} onRetry={() => staff.refetch()}>
         {sorted.length === 0 ? (
           <Card>
-            <EmptyState>Працівників ще немає. Додайте першого.</EmptyState>
+            <EmptyState>{t("list.empty")}</EmptyState>
           </Card>
         ) : (
-          <ul className="m-0 grid list-none gap-4 p-0" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(min(100%, 320px), 1fr))" }} aria-label="Працівники">
+          <ul className="m-0 grid list-none gap-4 p-0" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(min(100%, 320px), 1fr))" }} aria-label={t("list.label")}>
             {sorted.map((m) => {
               const a = absentToday(m.id);
-              return <StaffCard key={m.id} m={m} absentType={a ? ABSENCE_TYPE_LABEL[a.type] : null} pending={pendingFor(m.id)} />;
+              return <StaffCard key={m.id} m={m} absentType={a ? t(`absenceType.${a.type}`) : null} pending={pendingFor(m.id)} />;
             })}
           </ul>
         )}
@@ -305,6 +310,9 @@ export function StaffListScreen() {
 type Tab = "profile" | "svc" | "sch" | "abs";
 
 function ProfileTab({ m, canEdit }: { m: StaffMember; canEdit: boolean }) {
+  const t = useT("staff");
+  const tc = useT("common");
+  const errorText = useErrorText();
   const update = useUpdateStaff(m.id);
   const [name, setName] = useState(m.name);
   const [phone, setPhone] = useState(m.phone ?? "");
@@ -316,9 +324,9 @@ function ProfileTab({ m, canEdit }: { m: StaffMember; canEdit: boolean }) {
 
   function validate(): boolean {
     const next: FormErrors = {};
-    if (name.trim().length < 2 || name.trim().length > 100) next.name = "Імʼя від 2 до 100 символів";
-    if (phone.trim() && !PHONE.test(phone.trim())) next.phone = "Некоректний номер телефону";
-    if (position.trim().length > 100) next.position = "Не більше 100 символів";
+    if (name.trim().length < 2 || name.trim().length > 100) next.name = t("profile.nameLength");
+    if (phone.trim() && !PHONE.test(phone.trim())) next.phone = t("profile.badPhone");
+    if (position.trim().length > 100) next.position = t("maxChars", { max: 100 });
     setErrors(next);
     return Object.keys(next).length === 0;
   }
@@ -327,7 +335,7 @@ function ProfileTab({ m, canEdit }: { m: StaffMember; canEdit: boolean }) {
     e.preventDefault();
     setSaved(null);
     if (!validate()) return;
-    update.mutate({ name, phone, position, isActive: m.isActive }, { onSuccess: () => setSaved("Зміни збережено.") });
+    update.mutate({ name, phone, position, isActive: m.isActive }, { onSuccess: () => setSaved(t("profile.saved")) });
   }
 
   function setActive(isActive: boolean) {
@@ -337,7 +345,7 @@ function ProfileTab({ m, canEdit }: { m: StaffMember; canEdit: boolean }) {
       {
         onSuccess: () => {
           setConfirming(false);
-          setSaved(isActive ? "Працівника відновлено." : "Працівника деактивовано. Наявні записи збережено.");
+          setSaved(isActive ? t("profile.restored") : t("profile.deactivated"));
         },
       },
     );
@@ -346,77 +354,77 @@ function ProfileTab({ m, canEdit }: { m: StaffMember; canEdit: boolean }) {
   if (!canEdit) {
     return (
       <div className="flex flex-col gap-2.5">
-        <h2 className="text-lg font-semibold">Профіль</h2>
-        <KeyValue label="Імʼя" value={m.name} />
-        <KeyValue label="Посада" value={m.position ?? "—"} />
-        {m.phone ? <KeyValue label="Телефон" value={m.phone} /> : null}
-        <KeyValue label="Заклади" value={activeLinks(m).map((l) => l.locationName).join(", ") || "—"} />
-        <p className="text-[13px] text-(--muted)">Редагувати профіль може лише керівник.</p>
+        <h2 className="text-lg font-semibold">{t("profile.title")}</h2>
+        <KeyValue label={t("profile.name")} value={m.name} />
+        <KeyValue label={t("profile.position")} value={m.position ?? "—"} />
+        {m.phone ? <KeyValue label={t("profile.phone")} value={m.phone} /> : null}
+        <KeyValue label={t("profile.locations")} value={activeLinks(m).map((l) => l.locationName).join(", ") || "—"} />
+        <p className="text-[13px] text-(--muted)">{t("profile.readOnly")}</p>
       </div>
     );
   }
 
   return (
     <div className="flex flex-col gap-6">
-      <form onSubmit={save} noValidate className="flex flex-col gap-4" aria-label="Редагування профілю">
-        <h2 className="text-lg font-semibold">Профіль</h2>
+      <form onSubmit={save} noValidate className="flex flex-col gap-4" aria-label={t("profile.editLabel")}>
+        <h2 className="text-lg font-semibold">{t("profile.title")}</h2>
         <div className="grid gap-4 sm:grid-cols-2">
-          <TextField label="Імʼя та прізвище" required autoComplete="off" value={name} onChange={setName} error={errors.name} />
-          <TextField label="Телефон" type="tel" autoComplete="off" value={phone} onChange={setPhone} error={errors.phone} />
-          <TextField label="Посада" value={position} onChange={setPosition} error={errors.position} />
+          <TextField label={t("profile.fullName")} required autoComplete="off" value={name} onChange={setName} error={errors.name} />
+          <TextField label={t("profile.phone")} type="tel" autoComplete="off" value={phone} onChange={setPhone} error={errors.phone} />
+          <TextField label={t("profile.position")} value={position} onChange={setPosition} error={errors.position} />
         </div>
-        {update.isError ? <ErrorBanner>{humanizeError(update.error, "Не вдалося зберегти. Спробуйте ще раз.")}</ErrorBanner> : null}
+        {update.isError ? <ErrorBanner>{errorText.error(update.error, t("profile.saveFailed"))}</ErrorBanner> : null}
         {saved ? <SuccessBanner>{saved}</SuccessBanner> : null}
         <div>
           <PrimaryButton type="submit" disabled={update.isPending}>
-            {update.isPending ? "Зберігаємо…" : "Зберегти"}
+            {update.isPending ? t("saving") : tc("actions.save")}
           </PrimaryButton>
         </div>
       </form>
 
       <section className="flex flex-col gap-3 border-t border-(--line) pt-5" aria-labelledby="status-h">
         <h2 id="status-h" className="text-lg font-semibold">
-          Статус
+          {t("profile.status")}
         </h2>
         {m.isActive ? (
           confirming ? (
             <div className="flex flex-col gap-3 rounded-xl bg-[#FFF1CC] p-4 text-[#5C3900]">
               <p className="text-sm">
-                Працівник зникне з онлайн-запису й календаря для нових записів. Наявні записи не видаляються — перенесіть їх за потреби.
+                {t("deactivate.info")}
               </p>
-              <p className="text-sm font-semibold">Деактивація забере вхід у систему для прив’язаного користувача.</p>
+              <p className="text-sm font-semibold">{t("deactivate.login")}</p>
               <div role="status" className="flex flex-col items-start gap-1 text-sm" data-testid="upcoming-info">
                 {upcoming.isPending ? (
-                  <span>Рахуємо майбутні записи…</span>
+                  <span>{t("deactivate.counting")}</span>
                 ) : upcoming.isError ? (
-                  <span>Не вдалося порахувати майбутні записи. Перевірте календар.</span>
+                  <span>{t("deactivate.countFailed")}</span>
                 ) : upcoming.data > 0 ? (
                   <span>
-                    <strong>Майбутніх записів (найближчі 60 днів): {upcoming.data}.</strong> Їх потрібно перенести або скасувати.
+                    {t.rich("deactivate.upcoming", { count: upcoming.data, b: (chunks) => <strong>{chunks}</strong> })}
                   </span>
                 ) : (
-                  <span>Майбутніх записів (найближчі 60 днів) немає.</span>
+                  <span>{t("deactivate.none")}</span>
                 )}
-                <TextLink href={`/beauty/calendar?specialist=${encodeURIComponent(m.id)}`}>Відкрити календар</TextLink>
+                <TextLink href={`/beauty/calendar?specialist=${encodeURIComponent(m.id)}`}>{t("openCalendar")}</TextLink>
               </div>
               <div className="flex flex-wrap gap-2">
                 <PrimaryButton disabled={update.isPending} onClick={() => setActive(false)}>
-                  Так, деактивувати
+                  {t("deactivate.confirm")}
                 </PrimaryButton>
-                <SecondaryButton onClick={() => setConfirming(false)}>Залишити активним</SecondaryButton>
+                <SecondaryButton onClick={() => setConfirming(false)}>{t("deactivate.keep")}</SecondaryButton>
               </div>
             </div>
           ) : (
             <div>
-              <SecondaryButton onClick={() => setConfirming(true)}>Деактивувати працівника</SecondaryButton>
+              <SecondaryButton onClick={() => setConfirming(true)}>{t("deactivate.button")}</SecondaryButton>
             </div>
           )
         ) : (
           <div className="flex flex-col gap-2">
-            <p className="text-sm text-(--muted)">Працівник неактивний і не приймає нові записи.</p>
+            <p className="text-sm text-(--muted)">{t("deactivate.inactive")}</p>
             <div>
               <PrimaryButton disabled={update.isPending} onClick={() => setActive(true)}>
-                Відновити працівника
+                {t("deactivate.restore")}
               </PrimaryButton>
             </div>
           </div>
@@ -433,6 +441,8 @@ function ProfileTab({ m, canEdit }: { m: StaffMember; canEdit: boolean }) {
 }
 
 function ServicesTab({ m, canEdit }: { m: StaffMember; canEdit: boolean }) {
+  const t = useT("staff");
+  const errorText = useErrorText();
   const catalog = useServices();
   const save = useSetStaffServices(m.id);
   const [selected, setSelected] = useState<string[]>(() => m.services.map((s) => s.id));
@@ -441,9 +451,9 @@ function ServicesTab({ m, canEdit }: { m: StaffMember; canEdit: boolean }) {
   if (!canEdit) {
     return (
       <div className="flex flex-col gap-2.5">
-        <h2 className="text-lg font-semibold">Послуги</h2>
+        <h2 className="text-lg font-semibold">{t("profile.services")}</h2>
         {m.services.length === 0 ? (
-          <EmptyState>Послуги не призначено.</EmptyState>
+          <EmptyState>{t("services.none")}</EmptyState>
         ) : (
           <ul className="m-0 flex list-none flex-col gap-1 p-0 text-sm">
             {m.services.map((s) => (
@@ -451,7 +461,7 @@ function ServicesTab({ m, canEdit }: { m: StaffMember; canEdit: boolean }) {
             ))}
           </ul>
         )}
-        <p className="text-[13px] text-(--muted)">Список послуг змінює керівник.</p>
+        <p className="text-[13px] text-(--muted)">{t("services.readOnly")}</p>
       </div>
     );
   }
@@ -459,15 +469,15 @@ function ServicesTab({ m, canEdit }: { m: StaffMember; canEdit: boolean }) {
   return (
     <form
       className="flex flex-col gap-4"
-      aria-label="Послуги працівника"
+      aria-label={t("services.formLabel")}
       onSubmit={(e) => {
         e.preventDefault();
         setSaved(false);
         save.mutate(selected, { onSuccess: () => setSaved(true) });
       }}
     >
-      <h2 className="text-lg font-semibold">Послуги, які може виконувати</h2>
-      <p className="text-sm text-(--muted)">Працівник пропонується в записі лише для позначених послуг.</p>
+      <h2 className="text-lg font-semibold">{t("services.title")}</h2>
+      <p className="text-sm text-(--muted)">{t("services.hint")}</p>
       <QueryState isPending={catalog.isPending} isError={catalog.isError} onRetry={() => catalog.refetch()}>
         <ServicesChecklist
           services={catalog.data ?? []}
@@ -478,11 +488,11 @@ function ServicesTab({ m, canEdit }: { m: StaffMember; canEdit: boolean }) {
           }}
         />
       </QueryState>
-      {save.isError ? <ErrorBanner>{humanizeError(save.error, "Не вдалося зберегти послуги. Спробуйте ще раз.")}</ErrorBanner> : null}
-      {saved ? <SuccessBanner>Послуги збережено.</SuccessBanner> : null}
+      {save.isError ? <ErrorBanner>{errorText.error(save.error, t("services.saveFailed"))}</ErrorBanner> : null}
+      {saved ? <SuccessBanner>{t("services.saved")}</SuccessBanner> : null}
       <div>
         <PrimaryButton type="submit" disabled={save.isPending || catalog.isPending}>
-          {save.isPending ? "Зберігаємо…" : "Зберегти послуги"}
+          {save.isPending ? t("saving") : t("services.save")}
         </PrimaryButton>
       </div>
     </form>
@@ -490,6 +500,8 @@ function ServicesTab({ m, canEdit }: { m: StaffMember; canEdit: boolean }) {
 }
 
 function LocationSchedule({ staffId, loc }: { staffId: string; loc: StaffLocation }) {
+  const t = useT("staff");
+  const errorText = useErrorText();
   const save = useSetStaffSchedule(staffId);
   const [hours, setHours] = useState<WorkingHours>(() => structuredClone(loc.workingHours));
   const [invalid, setInvalid] = useState(false);
@@ -498,11 +510,11 @@ function LocationSchedule({ staffId, loc }: { staffId: string; loc: StaffLocatio
   return (
     <form
       className="flex flex-col gap-3"
-      aria-label={`Графік: ${loc.locationName}`}
+      aria-label={t("schedule.formLabel", { name: loc.locationName })}
       onSubmit={(e) => {
         e.preventDefault();
         setSaved(false);
-        const bad = Object.keys(validateHours(hours)).length > 0;
+        const bad = Object.keys(validateHours(hours, t)).length > 0;
         setInvalid(bad);
         if (bad) return;
         save.mutate({ locationId: loc.locationId, workingHours: normalizeHours(hours) }, { onSuccess: () => setSaved(true) });
@@ -517,14 +529,14 @@ function LocationSchedule({ staffId, loc }: { staffId: string; loc: StaffLocatio
         }}
       />
       {!hasWorkingDays(hours) ? (
-        <p className="text-[13px] text-(--muted)">Немає жодного робочого дня — у цьому закладі майстер не буде доступний для запису.</p>
+        <p className="text-[13px] text-(--muted)">{t("schedule.noWorkDays")}</p>
       ) : null}
-      {invalid ? <p role="alert" className={ERROR_TEXT}>Виправте помилки в графіку.</p> : null}
-      {save.isError ? <ErrorBanner>{humanizeError(save.error, "Не вдалося зберегти графік. Спробуйте ще раз.")}</ErrorBanner> : null}
-      {saved ? <SuccessBanner>Графік збережено.</SuccessBanner> : null}
+      {invalid ? <p role="alert" className={ERROR_TEXT}>{t("schedule.fix")}</p> : null}
+      {save.isError ? <ErrorBanner>{errorText.error(save.error, t("schedule.saveFailed"))}</ErrorBanner> : null}
+      {saved ? <SuccessBanner>{t("schedule.saved")}</SuccessBanner> : null}
       <div>
         <PrimaryButton type="submit" disabled={save.isPending}>
-          {save.isPending ? "Зберігаємо…" : "Зберегти графік"}
+          {save.isPending ? t("saving") : t("schedule.save")}
         </PrimaryButton>
       </div>
     </form>
@@ -532,10 +544,11 @@ function LocationSchedule({ staffId, loc }: { staffId: string; loc: StaffLocatio
 }
 
 function ScheduleTab({ m, canEdit }: { m: StaffMember; canEdit: boolean }) {
+  const t = useT("staff");
   return (
     <div className="flex flex-col gap-6">
-      <h2 className="text-lg font-semibold">Графік роботи</h2>
-      {activeLinks(m).length === 0 ? <EmptyState>Працівника не прив’язано до жодного закладу.</EmptyState> : null}
+      <h2 className="text-lg font-semibold">{t("schedule.title")}</h2>
+      {activeLinks(m).length === 0 ? <EmptyState>{t("schedule.noLocations")}</EmptyState> : null}
       {activeLinks(m).map((loc) =>
         canEdit ? (
           <LocationSchedule key={loc.locationId} staffId={m.id} loc={loc} />
@@ -547,9 +560,9 @@ function ScheduleTab({ m, canEdit }: { m: StaffMember; canEdit: boolean }) {
                 const list = loc.workingHours[d.key] ?? [];
                 return (
                   <li key={d.key} className="flex flex-wrap gap-3 border-t border-(--line) py-2.5 text-sm first:border-t-0">
-                    <span className="w-28 font-semibold">{d.label}</span>
+                    <span className="w-28 font-semibold">{t(`weekday.${d.key}`)}</span>
                     <span className={list.length ? "" : "text-(--muted)"}>
-                      {list.length ? list.map((i) => `${i.from}–${i.to}`).join(", ") : "Вихідний"}
+                      {list.length ? list.map((i) => `${i.from}–${i.to}`).join(", ") : t("editor.dayOff")}
                     </span>
                   </li>
                 );
@@ -563,6 +576,7 @@ function ScheduleTab({ m, canEdit }: { m: StaffMember; canEdit: boolean }) {
 }
 
 export function StaffProfileScreen({ id }: { id: string }) {
+  const t = useT("staff");
   const { user } = useAuth();
   const router = useRouter();
   const isManager = accessOf(user).can("staff.access", "all");
@@ -585,7 +599,7 @@ export function StaffProfileScreen({ id }: { id: string }) {
   if (blocked) {
     return (
       <div role="status" className="text-sm text-(--muted)">
-        Відкриваємо ваш профіль…
+        {t("list.openingOwn")}
       </div>
     );
   }
@@ -595,14 +609,14 @@ export function StaffProfileScreen({ id }: { id: string }) {
       {isSelf && canSeeMyRevenue(user) ? <MyRevenueCard /> : null}
       {fromLocationId || isManager ? (
         <div className="flex flex-wrap gap-x-5">
-          {fromLocationId ? <TextLink href={`/beauty/locations/${encodeURIComponent(fromLocationId)}`}>← Заклад</TextLink> : null}
-          {isManager ? <TextLink href="/beauty/staff">← Усі спеціалісти</TextLink> : null}
+          {fromLocationId ? <TextLink href={`/beauty/locations/${encodeURIComponent(fromLocationId)}`}>{t("back.location")}</TextLink> : null}
+          {isManager ? <TextLink href="/beauty/staff">{t("back.all")}</TextLink> : null}
         </div>
       ) : null}
       <QueryState isPending={q.isPending} isError={q.isError} onRetry={() => q.refetch()}>
         {m === null ? (
           <Card>
-            <p className="text-sm">Спеціаліста не знайдено.</p>
+            <p className="text-sm">{t("notFound")}</p>
           </Card>
         ) : m ? (
           <>
@@ -615,9 +629,9 @@ export function StaffProfileScreen({ id }: { id: string }) {
               </span>
               <div className="flex min-w-0 flex-[1_1_260px] flex-col gap-1.5">
                 <h1 className="beauty-display text-[26px] font-semibold break-words">{m.name}</h1>
-                <div className="text-sm text-(--muted)">{m.position ?? "Посада не вказана"}</div>
+                <div className="text-sm text-(--muted)">{m.position ?? t("profile.noPosition")}</div>
                 <div className="flex flex-wrap gap-1.5">
-                  {m.isActive ? <Badge tone="ok">Активний</Badge> : <Badge tone="neutral">Неактивний</Badge>}
+                  {m.isActive ? <Badge tone="ok">{t("status.active")}</Badge> : <Badge tone="neutral">{t("status.inactive")}</Badge>}
                   {activeLinks(m).map((l) => (
                     <Badge key={l.locationId} tone="vip" className="!text-xs">
                       {l.locationName}
@@ -627,7 +641,7 @@ export function StaffProfileScreen({ id }: { id: string }) {
               </div>
               <div className="flex flex-wrap gap-2">
                 <PrimaryButton href={isManager ? `/beauty/calendar?specialist=${encodeURIComponent(m.id)}` : "/beauty/calendar"}>
-                  Відкрити календар
+                  {t("openCalendar")}
                 </PrimaryButton>
                 {isSelf ? (
                   <SecondaryButton
@@ -636,7 +650,7 @@ export function StaffProfileScreen({ id }: { id: string }) {
                       setAbsFormOpen(true);
                     }}
                   >
-                    Повідомити про відсутність
+                    {t("absence.report")}
                   </SecondaryButton>
                 ) : null}
               </div>
@@ -647,10 +661,10 @@ export function StaffProfileScreen({ id }: { id: string }) {
                 value={tab}
                 onChange={setTab}
                 tabs={[
-                  { id: "profile", label: "Профіль" },
-                  { id: "svc", label: "Послуги" },
-                  { id: "sch", label: "Графік" },
-                  { id: "abs", label: "Відсутність" },
+                  { id: "profile", label: t("profile.title") },
+                  { id: "svc", label: t("profile.services") },
+                  { id: "sch", label: t("tabs.schedule") },
+                  { id: "abs", label: t("absence.title") },
                 ]}
               />
               {tab === "profile" ? <ProfileTab m={m} canEdit={canEdit} /> : null}

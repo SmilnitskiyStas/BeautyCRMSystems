@@ -1,0 +1,42 @@
+{
+  "search": {
+    "label": "Szukaj",
+    "unavailable": "Wyszukiwanie jest na razie niedostępne",
+    "placeholder": "Szukaj klienta, specjalisty, usługi…"
+  },
+  "alerts": {
+    "label": "Powiadomienia magazynowe",
+    "new": "Powiadomienia magazynowe: nowe {count}",
+    "many": "Powiadomienia magazynowe: nowe ponad 99"
+  },
+  "feedback": {
+    "type": {
+      "cooperation": "Współpraca",
+      "improvement": "Ulepszyć",
+      "bug": "Nie działa"
+    },
+    "typeHint": {
+      "cooperation": "Propozycja partnerstwa lub integracji",
+      "improvement": "Pomysł, który ułatwi pracę",
+      "bug": "Błąd lub awaria"
+    },
+    "severity": {
+      "low": "Niska: drobiazg, można obejść",
+      "normal": "Zwykła",
+      "high": "Wysoka: przeszkadza w pracy",
+      "critical": "Krytyczna: praca stanęła"
+    },
+    "tooShort": "Opisz dokładniej: minimalna liczba znaków to {min}.",
+    "tooLong": "Za długi tekst: maksymalna liczba znaków to {max}, obecnie {count}.",
+    "control": "Tekst zawiera znaki sterujące. Usuń je i spróbuj ponownie.",
+    "title": "Zgłoszenie do twórców",
+    "sending": "Wysyłanie…",
+    "send": "Wyślij",
+    "about": "Czego dotyczy zgłoszenie",
+    "severityLabel": "Jak bardzo to pilne",
+    "details": "Opisz szczegóły",
+    "counter": "{length} / {max} (minimum {min})",
+    "sendingStatus": "Wysyłanie zgłoszenia…",
+    "done": "Dziękujemy! Zgłoszenie zostało wysłane do twórców."
+  }
+}

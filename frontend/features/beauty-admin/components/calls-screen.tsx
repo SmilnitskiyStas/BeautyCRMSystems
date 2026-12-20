@@ -3,9 +3,10 @@
 import Link from "next/link";
 import { useId, useState } from "react";
 import { useAuth } from "@/features/beauty-auth/components/auth-provider";
-import { BeautyApiError, humanizeError } from "@/features/beauty-auth/errors";
+import { BeautyApiError } from "@/features/beauty-auth/errors";
+import { useErrorText } from "@/features/beauty-auth/use-error-text";
 import { canUseCalls } from "@/features/beauty-auth/permissions";
-import { dateTimeLabel } from "../format";
+import { useFormat, useT, type Translator } from "@/lib/i18n";
 import { telHref } from "../phone";
 import { offsetLabel } from "../reminders";
 import { useLocations } from "../hooks/use-beauty-admin";
@@ -13,29 +14,27 @@ import { useCallTasks, useUpdateCallTask } from "../hooks/use-reminders";
 import type { CallTask, CallTaskQuery, CallTaskStatus } from "../types";
 import { Badge, Card, Chip, EmptyState, FIELD_INPUT, FIELD_LABEL, PageHeader, PrimaryButton, QueryState, SecondaryButton, TextLink, type Tone } from "./ui";
 
-const STATUS_VIEW: Record<CallTaskStatus, { label: string; tone: Tone }> = {
-  open: { label: "Очікує дзвінка", tone: "wait" },
-  done: { label: "Зроблено", tone: "ok" },
-  skipped: { label: "Пропущено", tone: "neutral" },
-  cancelled: { label: "Скасовано системою", tone: "neutral" },
-};
-const REASON_LABEL = { reminder: "Нагадування про візит", delivery_failed: "Не доставлено в Telegram" } as const;
+const STATUS_TONE: Record<CallTaskStatus, Tone> = { open: "wait", done: "ok", skipped: "neutral", cancelled: "neutral" };
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 /** Хто закрив задачу після 409 `task_already_closed` (поточний стан приходить у `task`). */
-function closedBy(e: unknown): string | null {
+function closedBy(e: unknown, t: Translator<"calls">): string | null {
   if (!(e instanceof BeautyApiError) || e.code !== "task_already_closed") return null;
-  const t = e.task as Partial<CallTask> | undefined;
-  const who = t?.completedBy?.name;
-  return `Цю задачу вже закрито${who ? `: ${who}` : ""}${t?.status === "skipped" ? " (пропущено)" : t?.status === "done" ? " (зроблено)" : ""}. Список оновлено.`;
+  const task = e.task as Partial<CallTask> | undefined;
+  const who = task?.completedBy?.name;
+  const status = task?.status ?? "other";
+  return who ? t("closedBy", { who, status }) : t("closed", { status });
 }
 
 function TaskRow({ task }: { task: CallTask }) {
+  const t = useT("calls");
+  const tCal = useT("calendar");
+  const f = useFormat();
+  const errors = useErrorText();
   const update = useUpdateCallTask();
   const [note, setNote] = useState("");
   const [message, setMessage] = useState<string | null>(null);
   const noteId = useId();
-  const status = STATUS_VIEW[task.status];
   const tz = task.location.timezone;
 
   function act(next: "done" | "skipped" | "open") {
@@ -44,7 +43,7 @@ function TaskRow({ task }: { task: CallTask }) {
       { id: task.id, patch: { status: next, ...(next !== "open" && note.trim() ? { note: note.trim() } : {}) } },
       {
         onSuccess: () => setNote(""),
-        onError: (e) => setMessage(closedBy(e) ?? humanizeError(e, "Не вдалося оновити задачу. Спробуйте ще раз.")),
+        onError: (e) => setMessage(closedBy(e, t) ?? errors.error(e, t("updateFailed"))),
       },
     );
   }
@@ -69,45 +68,45 @@ function TaskRow({ task }: { task: CallTask }) {
               </>
             ) : null}
             <Badge className="text-xs! px-2! py-0.5!" tone={task.reason === "delivery_failed" ? "promo" : "now"}>
-              {REASON_LABEL[task.reason]}
+              {t(`reason.${task.reason}`)}
             </Badge>
-            <Badge className="text-xs! px-2! py-0.5!" tone={status.tone}>
-              {status.label}
+            <Badge className="text-xs! px-2! py-0.5!" tone={STATUS_TONE[task.status]}>
+              {t(`status.${task.status}`)}
             </Badge>
           </div>
           <p className="m-0 text-xs text-(--muted)">
-            {dateTimeLabel(task.appointment.localStartsAt)} · {task.appointment.serviceName} · {task.appointment.specialistName} · {task.location.name}
-            {task.offsetMinutes ? ` · Дзвінок ${offsetLabel(task.offsetMinutes)} до візиту` : ""}
+            {f.dateTime(task.appointment.localStartsAt)} · {task.appointment.serviceName} · {task.appointment.specialistName} · {task.location.name}
+            {task.offsetMinutes ? ` · ${t("callBefore", { offset: offsetLabel(task.offsetMinutes, tCal) })}` : ""}
           </p>
         </div>
 
         {task.status === "open" ? (
           <div className="flex flex-col gap-2 md:flex-row md:flex-nowrap md:items-center">
             <label htmlFor={noteId} className="sr-only">
-              Нотатка (необов’язково)
+              {t("noteLabel")}
             </label>
             <input
               id={noteId}
               type="text"
               maxLength={300}
-              placeholder="Нотатка…"
+              placeholder={t("notePlaceholder")}
               value={note}
               onChange={(e) => setNote(e.target.value)}
               className={`${FIELD_INPUT} md:w-48`}
             />
             <div className="flex flex-wrap items-center gap-2 md:flex-nowrap">
               <PrimaryButton disabled={update.isPending} onClick={() => act("done")}>
-                Зателефонував
+                {t("actions.done")}
               </PrimaryButton>
               <SecondaryButton disabled={update.isPending} onClick={() => act("skipped")}>
-                Пропустити
+                {t("actions.skip")}
               </SecondaryButton>
             </div>
           </div>
         ) : task.status === "cancelled" ? null : (
           <div>
             <SecondaryButton disabled={update.isPending} onClick={() => act("open")}>
-              Повернути
+              {t("actions.reopen")}
             </SecondaryButton>
           </div>
         )}
@@ -115,22 +114,23 @@ function TaskRow({ task }: { task: CallTask }) {
 
       {task.client.phonePending ? (
         <p data-testid="phone-pending-row" className="m-0 flex flex-wrap items-center gap-x-2 py-0 text-xs">
-          <span className="text-(--muted)">Новий номер (не підтверджено):</span>
+          <span className="text-(--muted)">{t("pendingNumber")}</span>
           <a href={telHref(task.client.phonePending)} className="inline-flex min-h-11 items-center font-semibold text-(--accent) underline md:min-h-6">
             {task.client.phonePending}
           </a>
           <TextLink href={`/beauty/clients/${task.client.id}`} className="md:min-h-6 text-xs!">
-            Вирішити в картці клієнта
+            {t("resolve")}
           </TextLink>
         </p>
       ) : null}
       {task.status !== "open" && task.completedBy ? (
         <p className="m-0 text-xs text-(--muted)">
-          {task.status === "done" ? "Зробив(ла)" : "Пропустив(ла)"}: {task.completedBy.name}
-          {task.completedAt ? `, ${dateTimeLabel(task.completedAt, tz)}` : ""}
+          {task.completedAt
+            ? t(task.status === "done" ? "doneByAt" : "skippedByAt", { name: task.completedBy.name, date: f.dateTime(task.completedAt, tz) })
+            : t(task.status === "done" ? "doneBy" : "skippedBy", { name: task.completedBy.name })}
         </p>
       ) : null}
-      {task.note ? <p className="m-0 rounded-xl bg-(--page) px-3 py-1 text-xs">Нотатка: {task.note}</p> : null}
+      {task.note ? <p className="m-0 rounded-xl bg-(--page) px-3 py-1 text-xs">{t("note", { note: task.note })}</p> : null}
       {message ? (
         <p role="alert" className="m-0 rounded-xl bg-[#FBE4E4] px-3 py-1.5 text-xs text-[#8A1F1F]">
           {message}
@@ -141,6 +141,7 @@ function TaskRow({ task }: { task: CallTask }) {
 }
 
 function CallsView() {
+  const t = useT("calls");
   const [day, setDay] = useState("today");
   const [status, setStatus] = useState<CallTaskQuery["status"]>("open");
   const [locationId, setLocationId] = useState("");
@@ -150,19 +151,19 @@ function CallsView() {
 
   return (
     <>
-      <PageHeader title="Дзвінки" subtitle="Кому з клієнтів зателефонувати перед візитом. Список оновлюється сам." />
+      <PageHeader title={t("title")} subtitle={t("subtitle")} />
       <div className="flex flex-wrap items-end gap-4">
-        <div className="flex flex-wrap gap-2" role="group" aria-label="День">
+        <div className="flex flex-wrap gap-2" role="group" aria-label={t("filter.day")}>
           <Chip pressed={day === "today"} onClick={() => setDay("today")}>
-            Сьогодні
+            {t("filter.today")}
           </Chip>
           <Chip pressed={day === "tomorrow"} onClick={() => setDay("tomorrow")}>
-            Завтра
+            {t("filter.tomorrow")}
           </Chip>
         </div>
         <div className="flex flex-col gap-1.5">
           <label htmlFor="calls-date" className={FIELD_LABEL}>
-            Дата
+            {t("filter.date")}
           </label>
           <input
             id="calls-date"
@@ -174,10 +175,10 @@ function CallsView() {
         </div>
         <div className="flex flex-col gap-1.5">
           <label htmlFor="calls-location" className={FIELD_LABEL}>
-            Заклад
+            {t("filter.location")}
           </label>
           <select id="calls-location" value={locationId} onChange={(e) => setLocationId(e.target.value)} className={`${FIELD_INPUT} w-auto`}>
-            <option value="">Усі заклади</option>
+            <option value="">{t("filter.allLocations")}</option>
             {locations.data?.map((l) => (
               <option key={l.id} value={l.id}>
                 {l.name}
@@ -187,35 +188,35 @@ function CallsView() {
         </div>
         <div className="flex flex-col gap-1.5">
           <label htmlFor="calls-status" className={FIELD_LABEL}>
-            Статус
+            {t("filter.status")}
           </label>
           <select id="calls-status" value={status} onChange={(e) => setStatus(e.target.value as CallTaskQuery["status"])} className={`${FIELD_INPUT} w-auto`}>
-            <option value="open">Очікують дзвінка</option>
-            <option value="done">Зроблено</option>
-            <option value="skipped">Пропущено</option>
-            <option value="all">Усі</option>
+            <option value="open">{t("filter.statusOpen")}</option>
+            <option value="done">{t("filter.statusDone")}</option>
+            <option value="skipped">{t("filter.statusSkipped")}</option>
+            <option value="all">{t("filter.statusAll")}</option>
           </select>
         </div>
       </div>
       {counts ? (
         <p role="status" className="text-sm text-(--muted)">
-          За цей день: очікують {counts.open} · зроблено {counts.done} · пропущено {counts.skipped}
+          {t("counts", { open: counts.open, done: counts.done, skipped: counts.skipped })}
         </p>
       ) : null}
       <QueryState isPending={q.isPending} isError={q.isError} onRetry={() => q.refetch()}>
         {q.data && q.data.items.length > 0 ? (
-          <ul aria-label="Задачі дзвінків" className="m-0 flex list-none flex-col gap-3 p-0">
-            {q.data.items.map((t) => (
-              <TaskRow key={t.id} task={t} />
+          <ul aria-label={t("listLabel")} className="m-0 flex list-none flex-col gap-3 p-0">
+            {q.data.items.map((task) => (
+              <TaskRow key={task.id} task={task} />
             ))}
           </ul>
         ) : (
           <Card>
             <EmptyState>
-              {status === "open" ? "На цей день немає дзвінків, що очікують. " : "За цими фільтрами задач немає. "}
-              Клієнти, яким потрібен дзвінок-нагадування, налаштовуються в профілі клієнта.
+              {t(status === "open" ? "emptyOpen" : "emptyFiltered")}
+              {t("emptyHint")}
             </EmptyState>
-            <TextLink href="/beauty/clients">До клієнтів</TextLink>
+            <TextLink href="/beauty/clients">{t("toClients")}</TextLink>
           </Card>
         )}
       </QueryState>
@@ -224,14 +225,15 @@ function CallsView() {
 }
 
 export function CallsScreen() {
+  const t = useT("calls");
   const { user } = useAuth();
   if (!canUseCalls(user)) {
     return (
       <>
-        <PageHeader title="Дзвінки" />
+        <PageHeader title={t("title")} />
         <Card>
           <p role="note" className="text-sm">
-            Задачі дзвінків доступні лише власнику й адміністратору.
+            {t("forbidden")}
           </p>
         </Card>
       </>

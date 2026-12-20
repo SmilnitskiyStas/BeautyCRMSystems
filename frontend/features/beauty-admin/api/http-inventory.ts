@@ -1,3 +1,4 @@
+import { requireTimeZone } from "@/lib/i18n/config";
 import { apiJson } from "@/features/beauty-auth/session";
 import { downscaleImage } from "../inventory/images";
 import type { BeautyAdminApi } from "./client";
@@ -312,7 +313,7 @@ function toScope(v: unknown): InventoryScope {
   return {
     locations: list(o.locations).map((l) => {
       const x = obj(l);
-      return { id: str(x.id) ?? "", name: str(x.name) ?? "", isActive: x.isActive !== false, timezone: str(x.timezone) ?? "UTC", canManage: x.canManage === true };
+      return { id: str(x.id) ?? "", name: str(x.name) ?? "", isActive: x.isActive !== false, timezone: requireTimeZone(x.timezone), canManage: x.canManage === true };
     }),
     costs: oneOf<CostsAccess>(o.costs, COSTS, "none"),
     canEditCatalog: o.canEditCatalog === true,
@@ -502,7 +503,7 @@ export const httpInventoryApi: InventoryApi = {
     const l = obj(obj(raw).location);
     return {
       ...toPage(raw, toStockRow),
-      location: { id: str(l.id) ?? q.locationId, name: str(l.name) ?? "", timezone: str(l.timezone) ?? "UTC", isActive: l.isActive !== false },
+      location: { id: str(l.id) ?? q.locationId, name: str(l.name) ?? "", timezone: requireTimeZone(l.timezone), isActive: l.isActive !== false },
     };
   },
   getStockSummary: async (q = {}) => {

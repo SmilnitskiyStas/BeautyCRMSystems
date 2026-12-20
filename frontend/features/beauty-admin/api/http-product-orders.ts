@@ -1,3 +1,4 @@
+import { requireCurrency } from "@/lib/i18n/config";
 import { apiJson } from "@/features/beauty-auth/session";
 import type { BeautyAdminApi } from "./client";
 import { toProductRef } from "./http-inventory";
@@ -48,7 +49,7 @@ export function toProductOrderSummary(v: unknown): ProductOrderSummary {
     lineCount: num0(o.lineCount),
     itemCount: num0(o.itemCount),
     total: num0(o.total),
-    currency: str(o.currency) ?? "UAH",
+    currency: requireCurrency(o.currency),
     createdAt: str(o.createdAt) ?? "",
     reservationExpiresAt: str(o.reservationExpiresAt),
     paidAt: str(o.paidAt),

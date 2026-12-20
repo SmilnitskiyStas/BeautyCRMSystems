@@ -33,7 +33,7 @@ const center: BeautyLocation = {
   name: "Центр",
   address: "вул. Хрещатик, 22 & Київ",
   phone: "+380 44 000 11 22",
-  timezone: "Europe/Kyiv",
+  timezone: "Europe/Kyiv", currency: "UAH",
   isActive: true,
   closedWeekdays: ["sun"],
   workingHours: { mon: [{ from: "09:00", to: "18:00" }] },
@@ -247,7 +247,7 @@ describe("основне: редагування закладу", () => {
     await user.click(screen.getByRole("button", { name: "Зберегти" }));
     expect(updateLocation).not.toHaveBeenCalled();
     await user.click(await screen.findByRole("button", { name: "Так, деактивувати" }));
-    await waitFor(() => expect(updateLocation).toHaveBeenCalledWith("c", expect.objectContaining({ isActive: false, timezone: "Europe/Kyiv" })));
+    await waitFor(() => expect(updateLocation).toHaveBeenCalledWith("c", expect.objectContaining({ isActive: false, timezone: "Europe/Kyiv", currency: "UAH" })));
   });
 
   it("зміна назви зберігається, has_future_appointments пояснено", async () => {

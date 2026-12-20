@@ -1,7 +1,8 @@
 import type { Metadata } from "next";
 import { Inter, Onest } from "next/font/google";
-import type { ReactNode } from "react";
+import { Suspense, type ReactNode } from "react";
 import { AdminShell } from "@/features/beauty-admin/components/admin-shell";
+import { LocaleBoundary } from "@/lib/i18n/locale-boundary";
 import "./beauty.css";
 
 const onest = Onest({ subsets: ["latin", "cyrillic"], variable: "--font-onest", display: "swap" });
@@ -13,9 +14,12 @@ export const metadata: Metadata = {
 };
 
 export default function BeautyLayout({ children }: { children: ReactNode }) {
+  const className = `beauty-admin ${onest.variable} ${inter.variable} min-h-screen`;
   return (
-    <div lang="uk" className={`beauty-admin ${onest.variable} ${inter.variable} min-h-screen`}>
-      <AdminShell>{children}</AdminShell>
-    </div>
+    <Suspense fallback={<div className={className} aria-busy="true" />}>
+      <LocaleBoundary className={className}>
+        <AdminShell>{children}</AdminShell>
+      </LocaleBoundary>
+    </Suspense>
   );
 }

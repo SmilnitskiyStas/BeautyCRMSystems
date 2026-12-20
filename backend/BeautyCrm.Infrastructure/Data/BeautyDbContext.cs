@@ -161,7 +161,10 @@ public class BeautyDbContext : DbContext
                 // ADR-022
                 t.HasCheckConstraint("ck_beauty_locations_public_code", "public_code ~ '^[0-9A-HJKMNP-TV-Z]{8}$'");
                 t.HasCheckConstraint("ck_beauty_locations_logo_storage_key", "logo_storage_key IS NULL OR logo_storage_key ~ '^[0-9a-f]{32}$'");
+                // ADR-030 §2.4, §37.1: whitelist валют (нова валюта = нова міграція CHECK)
+                t.HasCheckConstraint("ck_beauty_locations_currency", "currency IN ('UAH','PLN')");
             });
+            b.Property(x => x.Currency).HasMaxLength(3).IsFixedLength().IsRequired().HasDefaultValue("UAH");
             b.Property(x => x.Latitude).HasPrecision(9, 6);
             b.Property(x => x.Longitude).HasPrecision(9, 6);
             b.Property(x => x.PublicCode).HasMaxLength(8).IsRequired()
@@ -1053,7 +1056,7 @@ public class BeautyDbContext : DbContext
                 t.HasCheckConstraint("ck_beauty_product_orders_guest_name", "char_length(btrim(guest_name)) BETWEEN 2 AND 100");
                 t.HasCheckConstraint("ck_beauty_product_orders_guest_phone", @"guest_phone ~ '^\+[1-9][0-9]{7,14}$'");
                 t.HasCheckConstraint("ck_beauty_product_orders_total", "total_amount > 0 AND total_amount <= 1000000");
-                t.HasCheckConstraint("ck_beauty_product_orders_currency", "currency = 'UAH'");
+                t.HasCheckConstraint("ck_beauty_product_orders_currency", "currency IN ('UAH','PLN')"); // ADR-030 §37.1: було currency = 'UAH'
                 t.HasCheckConstraint("ck_beauty_product_orders_payment_attempts", "payment_attempts BETWEEN 0 AND 10");
                 t.HasCheckConstraint("ck_beauty_product_orders_closed",
                     "(status IN ('cancelled', 'expired', 'refunded')) = (closed_at IS NOT NULL AND close_reason IS NOT NULL)");

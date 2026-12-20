@@ -9,10 +9,11 @@ import {
   useSyncTelegramCommands,
   useUpdateChannel,
 } from "../hooks/use-beauty-admin";
-import { humanizeChannelError, humanizeSyncCommandsError } from "@/features/beauty-auth/errors";
+import { useErrorText } from "@/features/beauty-auth/use-error-text";
+import { useFormat, useT } from "@/lib/i18n";
 import { stamp, supportsAi } from "../inbox-logic";
 import type { ChannelConfig, ChannelId, ChannelPatch } from "../types";
-import { AI_MODES, buildChannelPreview } from "./channel-preview";
+import { buildChannelPreview } from "./channel-preview";
 import {
   Badge,
   Card,
@@ -25,12 +26,7 @@ import {
   Switch,
 } from "./ui";
 
-const LAST_ERROR_TEXT: Record<string, string> = {
-  token_invalid: "Месенджер відхилив токен, повідомлення не надсилаються. Вставте новий токен.",
-  token_missing: "Для каналу не задано токен. Вставте його ще раз.",
-  telegram_set_webhook_failed: "Токен збережено, але не вдалося налаштувати доставку повідомлень із Telegram. Збережіть токен ще раз.",
-  instagram_subscribe_failed: "Токен збережено, але не вдалося підписати акаунт Instagram на повідомлення. Збережіть токен ще раз.",
-};
+const MODES = ["suggest", "confirm", "auto"] as const;
 
 /** Без `capabilities` (старий backend) - за таблицею §36.1: підключаються лише Telegram та Instagram. */
 const isConnectable = (c: ChannelConfig) => c.capabilities?.connectable ?? (c.id === "tg" || c.id === "ig");
@@ -40,12 +36,21 @@ const needsRebind = (c: ChannelConfig) => c.connected && c.capabilities?.routing
 const TYPE_BY_ID: Record<ChannelId, string> = { tg: "telegram", ig: "instagram", fb: "facebook", wa: "whatsapp", vb: "viber", web: "widget" };
 const hasAi = (c: ChannelConfig) => supportsAi(TYPE_BY_ID[c.id], c.capabilities);
 
+/** Назва каналу: бренди як є, власний віджет - мовою адмінки. */
+function useChannelName() {
+  const t = useT("channels");
+  return (c: ChannelConfig) => (c.id === "web" ? t("meta.web.name") : c.name);
+}
+
 function AccountStatus({ channel }: { channel: ChannelConfig }) {
+  const t = useT("channels");
+  const f = useFormat();
+  const at = (iso: string) => stamp(iso, undefined, undefined, f);
   const account = channel.externalAccountLabel ?? channel.externalAccountId;
   const rows: [string, string][] = [];
-  if (account) rows.push(["Привʼязаний акаунт", account]);
-  if (channel.externalAccountVerifiedAt) rows.push(["Перевірено", stamp(channel.externalAccountVerifiedAt)]);
-  if (channel.lastInboundAt) rows.push(["Останнє повідомлення від клієнта", stamp(channel.lastInboundAt)]);
+  if (account) rows.push([t("account.linked"), account]);
+  if (channel.externalAccountVerifiedAt) rows.push([t("account.verified"), at(channel.externalAccountVerifiedAt)]);
+  if (channel.lastInboundAt) rows.push([t("account.lastInbound"), at(channel.lastInboundAt)]);
   return (
     <>
       {rows.length > 0 ? (
@@ -60,13 +65,13 @@ function AccountStatus({ channel }: { channel: ChannelConfig }) {
       ) : null}
       {channel.lastError ? (
         <div role="note" data-testid="channel-error" className="rounded-xl bg-[#FBE4E4] px-3.5 py-2.5 text-sm text-[#8A1F1F]">
-          <strong>Помилка каналу{channel.lastErrorAt ? ` (${stamp(channel.lastErrorAt)})` : ""}: </strong>
-          {LAST_ERROR_TEXT[channel.lastError] ?? `канал повідомив про помилку (${channel.lastError}).`}
+          <strong>{channel.lastErrorAt ? t("account.errorTitleAt", { time: at(channel.lastErrorAt) }) : t("account.errorTitle")}</strong>
+          {t.has(`lastError.${channel.lastError}`) ? t(`lastError.${channel.lastError}` as "lastError.token_invalid") : t("lastError.unknown", { code: channel.lastError })}
         </div>
       ) : null}
       {needsRebind(channel) ? (
         <p role="note" className="rounded-xl bg-[#FFF1CC] px-3.5 py-2.5 text-sm text-[#5C3900]">
-          Акаунт ще не привʼязано, тому повідомлення не надходитимуть. Вставте токен ще раз.
+          {t("account.rebind")}
         </p>
       ) : null}
     </>
@@ -74,8 +79,11 @@ function AccountStatus({ channel }: { channel: ChannelConfig }) {
 }
 
 function ConnectForm({ channel, onDone }: { channel: ChannelConfig; onDone: (message: string) => void }) {
+  const t = useT("channels");
+  const errors = useErrorText();
+  const name = useChannelName();
   const [secret, setSecret] = useState("");
-  const connect = useConnectChannel(() => onDone(channel.connected ? "Токен оновлено" : "Канал підключено"));
+  const connect = useConnectChannel(() => onDone(channel.connected ? t("connect.updated") : t("connect.done")));
   const inputId = useId();
   return (
     <form
@@ -85,10 +93,10 @@ function ConnectForm({ channel, onDone }: { channel: ChannelConfig; onDone: (mes
         connect.mutate({ id: channel.id, secret }, { onSuccess: () => setSecret("") });
       }}
     >
-      <div className="text-[15px] font-semibold">{channel.connected ? "Оновити токен" : "Як підключити"}</div>
-      <div className="rounded-xl bg-(--page) px-3.5 py-3 text-sm leading-normal">{channel.connectHelp.how}</div>
+      <div className="text-[15px] font-semibold">{channel.connected ? t("connect.updateTitle") : t("connect.howTitle")}</div>
+      <div className="rounded-xl bg-(--page) px-3.5 py-3 text-sm leading-normal">{t(`meta.${channel.id}.how`)}</div>
       <label htmlFor={inputId} className={FIELD_LABEL}>
-        {channel.connectHelp.field}
+        {t(`meta.${channel.id}.field`)}
       </label>
       <input
         id={inputId}
@@ -96,19 +104,19 @@ function ConnectForm({ channel, onDone }: { channel: ChannelConfig; onDone: (mes
         autoComplete="off"
         value={secret}
         onChange={(e) => setSecret(e.target.value)}
-        placeholder={channel.connectHelp.placeholder}
+        placeholder={t(`meta.${channel.id}.placeholder`)}
         className={FIELD_INPUT}
       />
       <div className="text-[13px] text-(--muted)">
-        Ключі зберігаються в зашифрованому вигляді й після підключення показуються лише частково.
+        {t("connect.keysNote")}
       </div>
       {connect.isError ? (
         <p role="alert" className="text-sm text-[#8A1F1F]">
-          {humanizeChannelError(connect.error, "Не вдалося підключити канал.")}
+          {errors.channel(connect.error, t("connect.failed"))}
         </p>
       ) : null}
       <PrimaryButton type="submit" disabled={connect.isPending}>
-        {connect.isPending ? "Підключаємо…" : channel.connected ? "Зберегти новий токен" : `Підключити ${channel.name}`}
+        {connect.isPending ? t("connect.busy") : channel.connected ? t("connect.saveToken") : t("connect.submit", { name: name(channel) })}
       </PrimaryButton>
     </form>
   );
@@ -116,6 +124,8 @@ function ConnectForm({ channel, onDone }: { channel: ChannelConfig; onDone: (mes
 
 /** §23.10: кнопки в Telegram-чаті й оновлення меню команд бота. Токен бота в UI не показується й не передається. */
 function TelegramButtons({ channel, patch }: { channel: ChannelConfig; patch: (p: ChannelPatch) => void }) {
+  const t = useT("channels");
+  const errors = useErrorText();
   const sync = useSyncTelegramCommands();
   const assistantNoteId = useId();
   const noteId = useId();
@@ -123,16 +133,16 @@ function TelegramButtons({ channel, patch }: { channel: ChannelConfig; patch: (p
   const assistantOn = channel.assistantEnabled === true;
   const buttonsOn = assistantOn && channel.buttons !== false;
   const flowOn = buttonsOn && channel.bookingFlow !== false;
-  const assistantLabel = "ШІ-асистент у каналі";
-  const label = "Кнопки в чаті";
-  const flowLabel = "Покроковий запис";
+  const assistantLabel = t("telegram.assistant");
+  const label = t("telegram.buttons");
+  const flowLabel = t("telegram.flow");
   return (
     <div data-testid="telegram-buttons" className="flex flex-col gap-2.5 border-t border-(--line) pt-3.5">
       <div className="flex items-center justify-between gap-4">
         <span className="flex min-w-0 flex-col gap-0.5">
           <span className="text-[15px] font-semibold">{assistantLabel}</span>
           <span id={assistantNoteId} className="text-[13px] leading-snug text-(--muted)">
-            Бот у Telegram відповідає клієнтам і веде запис. Вимкнено — бот не користується ШІ-асистентом у цьому каналі.
+            {t("telegram.assistantNote")}
           </span>
         </span>
         <span aria-describedby={assistantNoteId}>
@@ -144,8 +154,8 @@ function TelegramButtons({ channel, patch }: { channel: ChannelConfig; patch: (p
           <span className="text-[15px] font-semibold">{label}</span>
           <span id={noteId} className="text-[13px] leading-snug text-(--muted)">
             {assistantOn
-              ? "Бот додає кнопки під повідомленнями: підтвердити запис, обрати час, скасувати візит. Вимкнено — бот підкаже, що написати текстом."
-              : "Кнопки діють лише тоді, коли для каналу ввімкнено чат-асистента. Зараз він вимкнений."}
+              ? t("telegram.buttonsNote")
+              : t("telegram.buttonsOff")}
           </span>
         </span>
         <span aria-describedby={noteId}>
@@ -157,8 +167,8 @@ function TelegramButtons({ channel, patch }: { channel: ChannelConfig; patch: (p
           <span className="text-[15px] font-semibold">{flowLabel}</span>
           <span id={flowNoteId} className="text-[13px] leading-snug text-(--muted)">
             {buttonsOn
-              ? "Клієнт обирає послугу, спеціаліста, заклад і час кнопками, без ШІ на кроках. Вимкнено — запис ведеться у вільній розмові."
-              : "Покроковий запис потребує ввімкненого ШІ-асистента та кнопок у чаті."}
+              ? t("telegram.flowNote")
+              : t("telegram.flowOff")}
           </span>
         </span>
         <span aria-describedby={flowNoteId}>
@@ -167,20 +177,20 @@ function TelegramButtons({ channel, patch }: { channel: ChannelConfig; patch: (p
       </div>
       <div className="flex flex-wrap items-center gap-3">
         <SecondaryButton disabled={sync.isPending || !channel.connected} onClick={() => sync.mutate(channel.id)}>
-          {sync.isPending ? "Оновлюємо…" : "Оновити меню команд бота"}
+          {sync.isPending ? t("telegram.syncBusy") : t("telegram.sync")}
         </SecondaryButton>
         <span className="min-w-[200px] flex-1 text-[13px] text-(--muted)">
-          Оновіть, якщо змінився токен бота або в Telegram не видно команд /start, /my, /cancel.
+          {t("telegram.syncNote")}
         </span>
       </div>
       {sync.isSuccess ? (
         <p role="status" className="rounded-xl bg-[#DDF3E6] px-3.5 py-2.5 text-sm text-[#145A32]">
-          Меню команд бота оновлено.
+          {t("telegram.syncDone")}
         </p>
       ) : null}
       {sync.isError ? (
         <p role="alert" className="rounded-xl bg-[#FBE4E4] px-3.5 py-2.5 text-sm text-[#8A1F1F]">
-          {humanizeSyncCommandsError(sync.error)}
+          {errors.syncCommands(sync.error)}
         </p>
       ) : null}
     </div>
@@ -188,8 +198,10 @@ function TelegramButtons({ channel, patch }: { channel: ChannelConfig; patch: (p
 }
 
 function ChannelSettings({ channel, onDone }: { channel: ChannelConfig; onDone: (message: string) => void }) {
+  const t = useT("channels");
+  const errors = useErrorText();
   const update = useUpdateChannel();
-  const disconnect = useDisconnectChannel(() => onDone("Канал відключено"));
+  const disconnect = useDisconnectChannel(() => onDone(t("settings.disconnected")));
   const [confirmOff, setConfirmOff] = useState(false);
   const offButton = useRef<HTMLButtonElement>(null);
   const keepButton = useRef<HTMLButtonElement>(null);
@@ -207,34 +219,34 @@ function ChannelSettings({ channel, onDone }: { channel: ChannelConfig; onDone: 
   const patch = (p: ChannelPatch) => update.mutate({ id: channel.id, patch: p });
   const ai = hasAi(channel);
   const aiActive = ai && channel.connected && channel.ai;
-  const mode = AI_MODES.find((m) => m.id === channel.mode) ?? AI_MODES[0];
+  const mode = MODES.find((m) => m === channel.mode) ?? MODES[0];
 
   const toggles: { label: string; note: string; checked: boolean; onChange: (v: boolean) => void }[] = [
-    { label: "Приймати повідомлення в єдиний ящик", note: ai ? "Повідомлення з каналу зʼявляються в розділі «AI-асистент → Заявки»." : "Повідомлення з каналу зʼявляються в розділі «Розмови».", checked: channel.inbox, onChange: (v) => patch({ inbox: v }) },
-    { label: "Запис клієнтів через канал", note: "Клієнт обирає заклад, майстра, послугу й час прямо в чаті. Запис потрапляє в календар.", checked: channel.booking, onChange: (v) => patch({ booking: v }) },
-    { label: "AI-агент спілкується з клієнтами", note: "Відповідає про ціни, акції та вільний час, пропонує запис.", checked: channel.ai, onChange: (v) => patch({ ai: v }) },
+    { label: t("settings.inbox"), note: ai ? t("settings.inboxNoteAi") : t("settings.inboxNote"), checked: channel.inbox, onChange: (v) => patch({ inbox: v }) },
+    { label: t("settings.booking"), note: t("settings.bookingNote"), checked: channel.booking, onChange: (v) => patch({ booking: v }) },
+    { label: t("settings.ai"), note: t("settings.aiNote"), checked: channel.ai, onChange: (v) => patch({ ai: v }) },
   ];
 
   return (
     <>
       {update.isError ? (
         <p role="alert" className="text-sm text-[#8A1F1F]">
-          Не вдалося зберегти зміни.
+          {t("settings.saveFailed")}
         </p>
       ) : null}
       <div className="flex flex-col gap-1">
-        {toggles.slice(0, ai ? toggles.length : 1).map((t) => (
-          <div key={t.label} className="flex items-center justify-between gap-4 border-t border-(--line) py-3">
+        {toggles.slice(0, ai ? toggles.length : 1).map((item) => (
+          <div key={item.label} className="flex items-center justify-between gap-4 border-t border-(--line) py-3">
             <span className="flex min-w-0 flex-col gap-0.5">
-              <span className="text-[15px] font-semibold">{t.label}</span>
-              <span className="text-[13px] leading-snug text-(--muted)">{t.note}</span>
+              <span className="text-[15px] font-semibold">{item.label}</span>
+              <span className="text-[13px] leading-snug text-(--muted)">{item.note}</span>
             </span>
-            <Switch label={t.label} checked={t.checked} onChange={t.onChange} />
+            <Switch label={item.label} checked={item.checked} onChange={item.onChange} />
           </div>
         ))}
         {ai ? null : (
           <p role="note" className="m-0 border-t border-(--line) py-3 text-[13px] text-(--muted)">
-            AI-агент і запис клієнтів через цей канал будуть пізніше.
+            {t("settings.later")}
           </p>
         )}
       </div>
@@ -244,7 +256,7 @@ function ChannelSettings({ channel, onDone }: { channel: ChannelConfig; onDone: 
       {aiActive ? (
         <div className="flex flex-col gap-2.5 border-t border-(--line) pt-3.5">
           <label htmlFor={modeId} className="text-[15px] font-semibold">
-            Як діє AI-агент
+            {t("settings.modeLabel")}
           </label>
           <select
             id={modeId}
@@ -252,16 +264,16 @@ function ChannelSettings({ channel, onDone }: { channel: ChannelConfig; onDone: 
             onChange={(e) => patch({ mode: e.target.value as ChannelConfig["mode"] })}
             className="min-h-[52px] w-full rounded-[14px] border-2 border-(--line-strong) bg-white px-3.5 text-[15px] font-semibold"
           >
-            {AI_MODES.map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.label}
+            {MODES.map((m) => (
+              <option key={m} value={m}>
+                {t(`mode.${m}.label`)}
               </option>
             ))}
           </select>
-          <div className="text-[13px] text-(--muted)">{mode.hint}</div>
+          <div className="text-[13px] text-(--muted)">{t(`mode.${mode}.hint`)}</div>
 
           <label htmlFor={greetingId} className="mt-1.5 text-[15px] font-semibold">
-            Привітання клієнту
+            {t("settings.greeting")}
           </label>
           <textarea
             id={greetingId}
@@ -275,14 +287,8 @@ function ChannelSettings({ channel, onDone }: { channel: ChannelConfig; onDone: 
             className="w-full resize-y rounded-xl border-2 border-(--line-strong) px-3.5 py-3 text-[15px] leading-snug"
           />
 
-          <div className="mt-1.5 text-[15px] font-semibold">Передавати розмову менеджеру</div>
-          {(
-            [
-              ["negative", "Скарга або негативний відгук"],
-              ["payment", "Питання про оплату й повернення коштів"],
-              ["human", "Клієнт просить звʼязати з людиною"],
-            ] as const
-          ).map(([key, label]) => (
+          <div className="mt-1.5 text-[15px] font-semibold">{t("settings.handoffTitle")}</div>
+          {(["negative", "payment", "human"] as const).map((key) => [key, t(`settings.handoff.${key}`)] as const).map(([key, label]) => (
             <div key={key} className="flex items-center justify-between gap-4">
               <span className="text-sm">{label}</span>
               <Switch label={label} checked={channel.handoff[key]} onChange={(v) => patch({ handoff: { [key]: v } })} />
@@ -299,24 +305,24 @@ function ChannelSettings({ channel, onDone }: { channel: ChannelConfig; onDone: 
 
       {disconnect.isError ? (
         <p role="alert" className="text-sm text-[#8A1F1F]">
-          {humanizeChannelError(disconnect.error, "Не вдалося відключити канал.")}
+          {errors.channel(disconnect.error, t("settings.disconnectFailed"))}
         </p>
       ) : null}
-      {confirmOff ? <p id={warningId} className="m-0 text-[13px] text-(--muted)">Токен і привʼязку акаунта буде видалено. Розмови залишаться.</p> : null}
+      {confirmOff ? <p id={warningId} className="m-0 text-[13px] text-(--muted)">{t("settings.disconnectWarning")}</p> : null}
       <div className="flex flex-wrap items-center gap-2 border-t border-(--line) pt-3.5">
-        <div className="min-w-[200px] flex-1 text-[13px] text-(--muted)">Ключ підключення: {channel.maskedSecret ?? "••••••••••••"}</div>
+        <div className="min-w-[200px] flex-1 text-[13px] text-(--muted)">{t("settings.key", { key: channel.maskedSecret ?? "••••••••••••" })}</div>
         {confirmOff ? (
           <>
             <PrimaryButton aria-describedby={warningId} disabled={disconnect.isPending} onClick={() => disconnect.mutate(channel.id)}>
-              {disconnect.isPending ? "Відключаємо…" : "Так, відключити"}
+              {disconnect.isPending ? t("settings.disconnecting") : t("settings.confirmDisconnect")}
             </PrimaryButton>
             <SecondaryButton ref={keepButton} aria-describedby={warningId} onClick={() => setConfirmOff(false)}>
-              Залишити
+              {t("settings.keep")}
             </SecondaryButton>
           </>
         ) : (
           <SecondaryButton ref={offButton} onClick={() => setConfirmOff(true)}>
-            Відключити канал
+            {t("settings.disconnect")}
           </SecondaryButton>
         )}
       </div>
@@ -325,6 +331,8 @@ function ChannelSettings({ channel, onDone }: { channel: ChannelConfig; onDone: 
 }
 
 export function ChannelsScreen() {
+  const t = useT("channels");
+  const name = useChannelName();
   const q = useChannels();
   const [selectedId, setSelectedId] = useState<ChannelId>("tg");
   const channels = q.data;
@@ -340,13 +348,13 @@ export function ChannelsScreen() {
   const connectedCount = channels?.filter((c) => c.connected).length ?? 0;
   const aiCount = channels?.filter((c) => c.connected && c.ai && hasAi(c)).length ?? 0;
   const curAi = !!cur && hasAi(cur);
-  const preview = cur ? buildChannelPreview(curAi ? cur : { ...cur, ai: false }) : [];
+  const preview = cur ? buildChannelPreview(curAi ? cur : { ...cur, ai: false }, t("preview.connectFirst")) : [];
 
   return (
     <>
       <PageHeader
-        title="Канали"
-        subtitle={channels ? `Підключено ${connectedCount} з ${channels.length} · AI відповідає у ${aiCount}` : "Канали зв’язку з клієнтами"}
+        title={t("title")}
+        subtitle={channels ? t("summary", { connected: connectedCount, total: channels.length, ai: aiCount }) : t("subtitle")}
       />
       <QueryState isPending={q.isPending} isError={q.isError} onRetry={() => q.refetch()}>
         {channels && cur ? (
@@ -367,14 +375,14 @@ export function ChannelsScreen() {
                     {c.icon}
                   </span>
                   <span className="flex min-w-0 flex-1 flex-col gap-1">
-                    <span className="text-[15px] font-semibold">{c.name}</span>
+                    <span className="text-[15px] font-semibold">{name(c)}</span>
                     <span className="flex flex-wrap gap-1.5">
                       <Badge tone={c.connected ? "ok" : "neutral"} className="!rounded-md !px-2 !py-0.5 !text-xs">
-                        {c.connected ? "Підключено" : "Не підключено"}
+                        {c.connected ? t("connected") : t("notConnected")}
                       </Badge>
                       {c.lastError ? (
                         <Badge tone="wait" className="!rounded-md !px-2 !py-0.5 !text-xs">
-                          Помилка
+                          {t("error")}
                         </Badge>
                       ) : null}
                       {c.connected && c.ai && hasAi(c) ? (
@@ -392,11 +400,11 @@ export function ChannelsScreen() {
               <Card className="flex flex-[999_1_460px] flex-col gap-4">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <h2 ref={heading} tabIndex={-1} className="text-xl font-semibold">
-                    {cur.name}
+                    {name(cur)}
                   </h2>
-                  <Badge tone={cur.connected ? "ok" : "neutral"}>{cur.connected ? "Підключено" : "Не підключено"}</Badge>
+                  <Badge tone={cur.connected ? "ok" : "neutral"}>{cur.connected ? t("connected") : t("notConnected")}</Badge>
                 </div>
-                <div className="text-sm text-(--muted)">{cur.description}</div>
+                <div className="text-sm text-(--muted)">{t(`meta.${cur.id}.description`)}</div>
                 <div role="status" data-testid="channel-status" className={notice ? "rounded-xl bg-[#DDF3E6] px-3.5 py-2.5 text-sm text-[#145A32]" : "sr-only"}>
                   {notice}
                 </div>
@@ -407,15 +415,15 @@ export function ChannelsScreen() {
                   <ConnectForm key={cur.id} channel={cur} onDone={done} />
                 ) : (
                   <p role="note" className="rounded-xl bg-(--page) px-3.5 py-3 text-sm">
-                    {cur.connectHelp.how}
+                    {t(`meta.${cur.id}.how`)}
                   </p>
                 )}
               </Card>
 
               <aside className="flex min-w-0 flex-[1_1_340px] flex-col gap-4">
                 <Card as="div" className="flex flex-col gap-3">
-                  <h2 className="text-lg font-semibold">Так це бачить клієнт</h2>
-                  <div className="flex min-h-[120px] flex-col gap-2 rounded-[14px] bg-(--page) p-3" aria-label="Попередній перегляд розмови" role="log">
+                  <h2 className="text-lg font-semibold">{t("preview.title")}</h2>
+                  <div className="flex min-h-[120px] flex-col gap-2 rounded-[14px] bg-(--page) p-3" aria-label={t("preview.label")} role="log">
                     {preview.map((m, i) => (
                       <div
                         key={`${cur.id}-${i}`}
@@ -433,29 +441,29 @@ export function ChannelsScreen() {
                   </div>
                   {curAi && cur.connected && cur.ai && cur.booking ? (
                     <div className="rounded-xl bg-[#E3E9FB] px-3.5 py-3 text-[13px] leading-snug text-[#223A8C]">
-                      Запис створено в чаті й одразу зʼявився в календарі майстра.
+                      {t("preview.booked")}
                       <br />
                       <Link href="/beauty/calendar" className="inline-flex min-h-11 items-center font-semibold text-[#223A8C] underline">
-                        Переглянути в календарі
+                        {t("preview.openCalendar")}
                       </Link>
                     </div>
                   ) : null}
                   {cur.connected && cur.inbox ? (
                     <div className="rounded-xl bg-[#FFF1CC] px-3.5 py-3 text-[13px] leading-snug text-[#5C3900]">
-                      {curAi ? "Нова заявка зʼявиться в розділі «AI-асистент → Заявки»." : "Нове повідомлення зʼявиться в розділі «Розмови»."}{" "}
+                      {curAi ? t("preview.newRequest") : t("preview.newMessage")}{" "}
                       <Link href={curAi ? "/beauty/ai" : "/beauty/inbox"} className="inline-flex min-h-11 items-center font-semibold text-[#5C3900] underline">
-                        {curAi ? "Відкрити заявки" : "Відкрити розмови"}
+                        {curAi ? t("preview.openRequests") : t("preview.openInbox")}
                       </Link>
                     </div>
                   ) : null}
                 </Card>
                 <Card as="div" className="flex flex-col gap-2">
-                  <h2 className="text-lg font-semibold">Сповіщення персоналу</h2>
+                  <h2 className="text-lg font-semibold">{t("notify.title")}</h2>
                   <div className="text-[13px] leading-snug text-(--muted)">
-                    Адміністратор отримає сповіщення про нове повідомлення, запис через канал або розмову, яку AI передав людині.
+                    {t("notify.text")}
                   </div>
-                  <div className="flex justify-between gap-3 text-sm"><span className="text-(--muted)">Куди</span><span className="font-semibold">Telegram адміністратора</span></div>
-                  <div className="flex justify-between gap-3 text-sm"><span className="text-(--muted)">Коли</span><span className="font-semibold">Завжди, у робочі години</span></div>
+                  <div className="flex justify-between gap-3 text-sm"><span className="text-(--muted)">{t("notify.where")}</span><span className="font-semibold">{t("notify.whereValue")}</span></div>
+                  <div className="flex justify-between gap-3 text-sm"><span className="text-(--muted)">{t("notify.when")}</span><span className="font-semibold">{t("notify.whenValue")}</span></div>
                 </Card>
               </aside>
             </div>

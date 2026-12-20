@@ -1,5 +1,6 @@
 "use client";
 
+import { useT } from "@/lib/i18n";
 import { useEffect, useId, useRef, type KeyboardEvent, type ReactNode } from "react";
 import { PrimaryButton, SecondaryButton } from "./ui";
 
@@ -24,6 +25,7 @@ export function AiConfirmDialog({
   onConfirm: () => void;
   onCancel: () => void;
 }) {
+  const tc = useT("common");
   const id = useId();
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => heading.current?.focus(), []);
@@ -49,10 +51,10 @@ export function AiConfirmDialog({
       </div>
       <div className="flex flex-wrap gap-2">
         <PrimaryButton disabled={busy} onClick={onConfirm}>
-          {busy ? "Зачекайте…" : confirmLabel}
+          {busy ? tc("states.wait") : confirmLabel}
         </PrimaryButton>
         <SecondaryButton disabled={busy} onClick={onCancel}>
-          Скасувати
+          {tc("actions.cancel")}
         </SecondaryButton>
       </div>
     </div>

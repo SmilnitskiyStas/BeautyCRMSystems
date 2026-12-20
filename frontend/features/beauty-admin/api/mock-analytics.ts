@@ -1,3 +1,4 @@
+import { requireTimeZone } from "@/lib/i18n/config";
 import { BeautyApiError } from "@/features/beauty-auth/errors";
 import { CATALOG, blocksOn, type CostSnapshot } from "../../beauty-shared/demo-seed";
 import { dayAvailability } from "../../beauty-shared/availability";
@@ -380,7 +381,7 @@ export function createMockAnalytics(ctx: AnalyticsCtx) {
           return {
             locationId: l.id,
             name: l.name,
-            timezone: l.timezone ?? "UTC",
+            timezone: requireTimeZone(l.timezone),
             completed: mine.filter((a) => a.status === "completed").length,
             revenue: counts(mine).revenue,
             cost: lf.cost,
@@ -431,7 +432,7 @@ export function createMockAnalytics(ctx: AnalyticsCtx) {
         fromDate: r.from,
         toDate: r.to,
         timezone: zone,
-        ...(loc ? { location: { id: loc.id, name: loc.name, timezone: loc.timezone ?? "UTC" } } : {}),
+        ...(loc ? { location: { id: loc.id, name: loc.name, timezone: requireTimeZone(loc.timezone) } } : {}),
         summary,
         locations,
         items,
@@ -448,7 +449,7 @@ export function createMockAnalytics(ctx: AnalyticsCtx) {
         .map<LocationStat>((l) => ({
           locationId: l.id,
           name: l.name,
-          timezone: l.timezone ?? "UTC",
+          timezone: requireTimeZone(l.timezone),
           isActive: l.isActive !== false,
           ...locationMetrics(l, r),
           previous: q.compare ? locationMetrics(l, p) : null,
@@ -473,7 +474,7 @@ export function createMockAnalytics(ctx: AnalyticsCtx) {
       return {
         locationId: loc.id,
         name: loc.name,
-        timezone: loc.timezone ?? "UTC",
+        timezone: requireTimeZone(loc.timezone),
         fromDate: r.from,
         toDate: r.to,
         busyMinutes: busy,
@@ -515,8 +516,9 @@ export function createMockAnalytics(ctx: AnalyticsCtx) {
           return {
             id: `promo-${name}`,
             name,
-            period: "постійна",
-            where: locNames.length ? locNames.join(", ") : "Усі заклади",
+            startsAt: null,
+            endsAt: null,
+            where: locNames.length ? locNames : null,
             uses: c.uses,
             revenue: c.revenue,
             discountTotal: c.discountTotal,

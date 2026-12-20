@@ -84,7 +84,7 @@ beforeEach(() => {
   getNetworkBreakdown.mockReset().mockImplementation(async () => ({ fromDate: "2026-09-25", toDate: T, timezone: "Europe/Kyiv", discountTotal: 0, newClients: 3, returningClients: 5, categories: [], specialists: [], sources: [], payments: [], previous: null }));
   getLocationsAnalytics.mockReset().mockImplementation(async () => [locRow("11111111-aaaa", "Центр"), locRow("22222222-bbbb", "Поділ")]);
   getLocationBreakdown.mockReset().mockImplementation(async (id) => breakdown(id));
-  getPromotionAnalytics.mockReset().mockResolvedValue({ rows: [{ id: "p", name: "=Осінь", period: "постійна", where: "Центр", uses: 2, discountTotal: 100, revenue: 800, previous: null }] });
+  getPromotionAnalytics.mockReset().mockResolvedValue({ rows: [{ id: "p", name: "=Осінь", startsAt: null, endsAt: null, where: ["Центр"], uses: 2, discountTotal: 100, revenue: 800, previous: null }] });
 });
 afterEach(() => vi.useRealTimers());
 

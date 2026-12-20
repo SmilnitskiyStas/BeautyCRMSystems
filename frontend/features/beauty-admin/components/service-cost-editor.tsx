@@ -1,11 +1,12 @@
 "use client";
 
 import { useId, useState } from "react";
-import { BeautyApiError, humanizeError } from "@/features/beauty-auth/errors";
-import { dateTimeLabel, moneyExact } from "../format";
+import { BeautyApiError } from "@/features/beauty-auth/errors";
+import { useErrorText } from "@/features/beauty-auth/use-error-text";
+import { useFormat, useT } from "@/lib/i18n";
 import { useDeleteServiceCost, useServiceCostDetail, useSetServiceCost } from "../hooks/use-finance";
 import { useLocations } from "../hooks/use-beauty-admin";
-import { lossWarning, toFormValues, validateCostForm, type CostFormErrors } from "../service-costs";
+import { currencySymbol, lossWarning, toFormValues, validateCostForm, type CostFormErrors } from "../service-costs";
 import type { LocationId, ServiceCost } from "../types";
 import { AiConfirmDialog } from "./ai-confirm-dialog";
 import { Card, FIELD_INPUT, FIELD_LABEL, PrimaryButton, QueryState, SecondaryButton } from "./ui";
@@ -24,6 +25,10 @@ interface ScopeProps {
 /** Одна область: мережа або заклад. Окремі поля, валідація, помилки 422 під полями, видалення з підтвердженням. */
 function ScopeForm({ serviceId, locationId, title, initial, price, onSaved }: ScopeProps) {
   const uid = useId();
+  const t = useT("services");
+  const common = useT("common");
+  const fmt = useFormat();
+  const errorText = useErrorText();
   const save = useSetServiceCost(serviceId);
   const remove = useDeleteServiceCost(serviceId);
   const [values, setValues] = useState(() => toFormValues(initial));
@@ -39,7 +44,7 @@ function ScopeForm({ serviceId, locationId, title, initial, price, onSaved }: Sc
   const [formError, setFormError] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
 
-  const warning = lossWarning(price, values);
+  const warning = lossWarning(price, values, t, fmt);
   const dirty = !initial || values.cost.trim() !== toFormValues(initial).cost || values.percent.trim() !== toFormValues(initial).percent;
 
   const change = (patch: Partial<typeof values>) => {
@@ -50,7 +55,7 @@ function ScopeForm({ serviceId, locationId, title, initial, price, onSaved }: Sc
   };
 
   function submit() {
-    const r = validateCostForm(values);
+    const r = validateCostForm(values, t, fmt);
     setErrors(r.errors);
     if (!r.value) return;
     setFormError(null);
@@ -63,9 +68,9 @@ function ScopeForm({ serviceId, locationId, title, initial, price, onSaved }: Sc
         },
         onError: (e) => {
           // 422 показуємо під відповідним полем, решту - над кнопками.
-          if (e instanceof BeautyApiError && e.code === "invalid_cost") setErrors({ cost: humanizeError(e) });
-          else if (e instanceof BeautyApiError && e.code === "invalid_master_percent") setErrors({ percent: humanizeError(e) });
-          else setFormError(humanizeError(e, "Не вдалося зберегти. Спробуйте ще раз."));
+          if (e instanceof BeautyApiError && e.code === "invalid_cost") setErrors({ cost: errorText.error(e) });
+          else if (e instanceof BeautyApiError && e.code === "invalid_master_percent") setErrors({ percent: errorText.error(e) });
+          else setFormError(errorText.error(e, t("saveError")));
         },
       },
     );
@@ -86,7 +91,7 @@ function ScopeForm({ serviceId, locationId, title, initial, price, onSaved }: Sc
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <div className="flex flex-col gap-1">
           <label htmlFor={`${uid}-cost`} className={FIELD_LABEL}>
-            Собівартість, ₴
+            {t("cost.field", { currency: currencySymbol(fmt) })}
           </label>
           <input
             id={`${uid}-cost`}
@@ -106,21 +111,21 @@ function ScopeForm({ serviceId, locationId, title, initial, price, onSaved }: Sc
         </div>
         <div className="flex flex-col gap-1">
           <label htmlFor={`${uid}-pct`} className={FIELD_LABEL}>
-            Відсоток майстру, %
+            {t("cost.percent")}
           </label>
           <input
             id={`${uid}-pct`}
             inputMode="decimal"
             autoComplete="off"
             value={values.percent}
-            placeholder="необов’язково"
+            placeholder={t("cost.optional")}
             onChange={(e) => change({ percent: e.target.value })}
             aria-invalid={errors.percent ? true : undefined}
             aria-describedby={`${uid}-pct-h${errors.percent ? ` ${uid}-pct-e` : ""}`}
             className={FIELD_INPUT}
           />
           <p id={`${uid}-pct-h`} className="m-0 text-xs text-(--muted)">
-            Виплата майстру, % від ціни продажу (0–100).
+            {t("cost.percentHint")}
           </p>
           {errors.percent ? (
             <p id={`${uid}-pct-e`} role="alert" className="m-0 text-[13px] font-semibold text-[#9B1C1C]">
@@ -137,7 +142,7 @@ function ScopeForm({ serviceId, locationId, title, initial, price, onSaved }: Sc
       ) : null}
       {initial?.updatedBy ? (
         <p className="m-0 text-xs text-(--muted)">
-          Оновлено {initial.updatedBy.name}, {dateTimeLabel(initial.updatedAt)}
+          {t("updatedBy", { name: initial.updatedBy.name, date: fmt.dateTime(initial.updatedAt) })}
         </p>
       ) : null}
       {formError ? (
@@ -147,14 +152,14 @@ function ScopeForm({ serviceId, locationId, title, initial, price, onSaved }: Sc
       ) : null}
       {saved ? (
         <p role="status" className="m-0 rounded-xl bg-[#DDF3E6] px-3 py-2 text-sm text-[#145A32]">
-          Збережено. Діє на записи, завершені після цього моменту.
+          {t("cost.saved")}
         </p>
       ) : null}
 
       {confirming ? (
         <AiConfirmDialog
-          title={locationId === null ? "Видалити мережеву собівартість?" : "Видалити значення для закладу?"}
-          confirmLabel="Видалити"
+          title={locationId === null ? t("cost.deleteNetwork") : t("cost.deleteLocation")}
+          confirmLabel={common("actions.delete")}
           danger
           busy={remove.isPending}
           onCancel={() => setConfirming(false)}
@@ -163,27 +168,24 @@ function ScopeForm({ serviceId, locationId, title, initial, price, onSaved }: Sc
               onSuccess: () => setConfirming(false),
               onError: (e) => {
                 setConfirming(false);
-                setFormError(humanizeError(e, "Не вдалося видалити. Спробуйте ще раз."));
+                setFormError(errorText.error(e, t("deleteError")));
               },
             })
           }
         >
           <p>
-            {locationId === null
-              ? "Нові завершені записи без значення закладу рахуватимуться без собівартості."
-              : "Заклад знову використовуватиме мережеву собівартість."}{" "}
-            Минулі записи не змінюються.
+            {locationId === null ? t("cost.deleteNetworkText") : t("cost.deleteLocationText")} {t("cost.pastUnchanged")}
           </p>
         </AiConfirmDialog>
       ) : null}
 
       <div className="flex flex-wrap gap-2">
         <PrimaryButton type="submit" disabled={save.isPending || (!dirty && !!initial)}>
-          {save.isPending ? "Зберігаємо…" : "Зберегти"}
+          {save.isPending ? t("saving") : common("actions.save")}
         </PrimaryButton>
         {initial && !confirming ? (
-          <SecondaryButton onClick={() => setConfirming(true)} aria-label={`Видалити: ${title}`}>
-            {locationId === null ? "Очистити" : "Видалити"}
+          <SecondaryButton onClick={() => setConfirming(true)} aria-label={t("deleteAria", { title })}>
+            {locationId === null ? t("cost.clear") : common("actions.delete")}
           </SecondaryButton>
         ) : null}
       </div>
@@ -192,6 +194,8 @@ function ScopeForm({ serviceId, locationId, title, initial, price, onSaved }: Sc
 }
 
 function AddOverride({ serviceId, taken, price }: { serviceId: string; taken: Set<string>; price?: number }) {
+  const t = useT("services");
+  const common = useT("common");
   const locations = useLocations();
   const [adding, setAdding] = useState(false);
   const [locationId, setLocationId] = useState("");
@@ -203,9 +207,9 @@ function AddOverride({ serviceId, taken, price }: { serviceId: string; taken: Se
     return (
       <div>
         <SecondaryButton disabled={free.length === 0} onClick={() => setAdding(true)}>
-          Додати для закладу
+          {t("cost.addLocation")}
         </SecondaryButton>
-        {free.length === 0 && locations.isSuccess ? <p className="mt-1 text-xs text-(--muted)">Для всіх закладів значення вже задано.</p> : null}
+        {free.length === 0 && locations.isSuccess ? <p className="mt-1 text-xs text-(--muted)">{t("cost.allTaken")}</p> : null}
       </div>
     );
   }
@@ -213,10 +217,10 @@ function AddOverride({ serviceId, taken, price }: { serviceId: string; taken: Se
     <div className="flex flex-col gap-3">
       <div className="flex flex-col gap-1">
         <label htmlFor={selectId} className={FIELD_LABEL}>
-          Заклад
+          {t("location")}
         </label>
         <select id={selectId} value={locationId} onChange={(e) => setLocationId(e.target.value)} className={FIELD_INPUT}>
-          <option value="">Оберіть заклад</option>
+          <option value="">{t("locationPick")}</option>
           {free.map((l) => (
             <option key={l.id} value={l.id}>
               {l.name}
@@ -229,7 +233,7 @@ function AddOverride({ serviceId, taken, price }: { serviceId: string; taken: Se
           key={chosen.id}
           serviceId={serviceId}
           locationId={chosen.id}
-          title={`Заклад: ${chosen.name}`}
+          title={t("locationTitle", { name: chosen.name })}
           price={price}
           onSaved={() => {
             setAdding(false);
@@ -244,7 +248,7 @@ function AddOverride({ serviceId, taken, price }: { serviceId: string; taken: Se
             setLocationId("");
           }}
         >
-          Скасувати
+          {common("actions.cancel")}
         </SecondaryButton>
       </div>
     </div>
@@ -256,27 +260,30 @@ function AddOverride({ serviceId, taken, price }: { serviceId: string; taken: Se
  * для specialist запитів немає). Мережеве значення + override закладів; зміна не перераховує завершені записи.
  */
 export function ServiceCostEditor({ serviceId, serviceName, price, onClose }: { serviceId: string; serviceName: string; price?: number; onClose: () => void }) {
+  const t = useT("services");
+  const common = useT("common");
+  const fmt = useFormat();
   const q = useServiceCostDetail(serviceId);
   const d = q.data;
   return (
     <Card as="div" className="flex flex-col gap-4" >
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex min-w-0 flex-col gap-1">
-          <h2 className="text-lg font-semibold break-words">Собівартість і виплата майстру: {serviceName}</h2>
-          {price !== undefined ? <p className="m-0 text-sm text-(--muted)">Мережева ціна: {moneyExact(price)}</p> : null}
+          <h2 className="text-lg font-semibold break-words">{t("cost.title", { name: serviceName })}</h2>
+          {price !== undefined ? <p className="m-0 text-sm text-(--muted)">{t("cost.networkPrice", { price: fmt.moneyExact(price) })}</p> : null}
         </div>
-        <SecondaryButton onClick={onClose}>Закрити</SecondaryButton>
+        <SecondaryButton onClick={onClose}>{common("actions.close")}</SecondaryButton>
       </div>
-      <p className="m-0 rounded-xl bg-(--page) px-3.5 py-2.5 text-sm">Діє на записи, завершені після збереження; минулі записи не змінюються.</p>
+      <p className="m-0 rounded-xl bg-(--page) px-3.5 py-2.5 text-sm">{t("cost.appliesAfter")}</p>
       <QueryState isPending={q.isPending} isError={q.isError} onRetry={() => q.refetch()}>
         {d ? (
           <>
-            <ScopeForm key="network" serviceId={serviceId} locationId={null} title="Для всієї мережі" initial={d.network} price={price} />
-            <section className="flex flex-col gap-3" aria-label="Значення для закладів">
-              <h3 className="text-[15px] font-semibold">Окремо для закладів</h3>
-              {d.locations.length === 0 ? <p className="m-0 text-sm text-(--muted)">Заклади використовують мережеве значення.</p> : null}
+            <ScopeForm key="network" serviceId={serviceId} locationId={null} title={t("network")} initial={d.network} price={price} />
+            <section className="flex flex-col gap-3" aria-label={t("cost.locationValues")}>
+              <h3 className="text-[15px] font-semibold">{t("perLocation")}</h3>
+              {d.locations.length === 0 ? <p className="m-0 text-sm text-(--muted)">{t("cost.useNetwork")}</p> : null}
               {d.locations.map((l) => (
-                <ScopeForm key={l.locationId} serviceId={serviceId} locationId={l.locationId} title={`Заклад: ${l.locationName}`} initial={l} price={price} />
+                <ScopeForm key={l.locationId} serviceId={serviceId} locationId={l.locationId} title={t("locationTitle", { name: l.locationName })} initial={l} price={price} />
               ))}
               <AddOverride serviceId={serviceId} taken={new Set(d.locations.map((l) => l.locationId))} price={price} />
             </section>

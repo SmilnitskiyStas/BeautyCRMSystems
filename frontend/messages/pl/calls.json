@@ -1,0 +1,52 @@
+{
+  "title": "Połączenia",
+  "subtitle": "Do których klientów zadzwonić przed wizytą. Lista odświeża się automatycznie.",
+  "forbidden": "Zadania telefoniczne są dostępne tylko dla właściciela i administratora.",
+  "status": {
+    "open": "Czeka na telefon",
+    "done": "Wykonane",
+    "skipped": "Pominięte",
+    "cancelled": "Anulowane przez system"
+  },
+  "reason": {
+    "reminder": "Przypomnienie o wizycie",
+    "delivery_failed": "Niedostarczone w Telegramie"
+  },
+  "closed": "To zadanie jest już zamknięte{status, select, skipped { (pominięte)} done { (wykonane)} other {}}. Lista odświeżona.",
+  "closedBy": "To zadanie jest już zamknięte: {who}{status, select, skipped { (pominięte)} done { (wykonane)} other {}}. Lista odświeżona.",
+  "updateFailed": "Nie udało się zaktualizować zadania. Spróbuj ponownie.",
+  "callBefore": "Telefon {offset} przed wizytą",
+  "noteLabel": "Notatka (opcjonalnie)",
+  "notePlaceholder": "Notatka…",
+  "note": "Notatka: {note}",
+  "actions": {
+    "done": "Zadzwoniono",
+    "skip": "Pomiń",
+    "reopen": "Przywróć"
+  },
+  "pendingNumber": "Nowy numer (niepotwierdzony):",
+  "resolve": "Rozstrzygnij w karcie klienta",
+  "doneBy": "Wykonane przez: {name}",
+  "doneByAt": "Wykonane przez: {name}, {date}",
+  "skippedBy": "Pominięte przez: {name}",
+  "skippedByAt": "Pominięte przez: {name}, {date}",
+  "filter": {
+    "day": "Dzień",
+    "today": "Dzisiaj",
+    "tomorrow": "Jutro",
+    "date": "Data",
+    "location": "Salon",
+    "allLocations": "Wszystkie salony",
+    "status": "Status",
+    "statusOpen": "Czekają na telefon",
+    "statusDone": "Wykonane",
+    "statusSkipped": "Pominięte",
+    "statusAll": "Wszystkie"
+  },
+  "counts": "W tym dniu: czekają {open} · wykonane {done} · pominięte {skipped}",
+  "listLabel": "Zadania telefoniczne",
+  "emptyOpen": "W tym dniu nie ma oczekujących telefonów.",
+  "emptyFiltered": "Brak zadań dla tych filtrów.",
+  "emptyHint": "Przypomnienie telefoniczne ustawia się w profilu klienta.",
+  "toClients": "Do klientów"
+}

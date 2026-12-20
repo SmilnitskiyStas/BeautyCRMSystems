@@ -30,12 +30,12 @@ const center: BeautyLocation = {
   name: "Центр",
   address: "вул. Хрещатик, 22",
   phone: "+380 44 000 11 22",
-  timezone: "Europe/Kyiv",
+  timezone: "Europe/Kyiv", currency: "UAH",
   isActive: true,
   closedWeekdays: ["sun"],
   workingHours: { mon: [{ from: "09:00", to: "20:00" }], tue: [{ from: "09:00", to: "20:00" }] },
 };
-const closed: BeautyLocation = { id: "x", name: "Старий", address: null, phone: null, timezone: "Europe/Kyiv", isActive: false };
+const closed: BeautyLocation = { id: "x", name: "Старий", address: null, phone: null, timezone: "Europe/Kyiv", currency: "UAH", isActive: false };
 const member = (id: string, locs: string[], isActive = true): StaffMember => ({
   id,
   name: `М ${id}`,
@@ -144,7 +144,7 @@ describe("додавання закладу (мінімальна форма)", 
     await user.type(screen.getByLabelText(/Адреса/), "вул. Нова, 1");
     await user.click(screen.getByRole("button", { name: "Додати заклад" }));
     await waitFor(() =>
-      expect(createLocation).toHaveBeenCalledWith({ name: "Нова філія", address: "вул. Нова, 1", phone: "", timezone: "Europe/Kyiv", isActive: true, isDiscoverable: false }),
+      expect(createLocation).toHaveBeenCalledWith({ name: "Нова філія", address: "вул. Нова, 1", phone: "", timezone: "Europe/Kyiv", currency: "UAH", isActive: true, isDiscoverable: false }),
     );
     await waitFor(() => expect(push).toHaveBeenCalledWith("/beauty/locations/n"));
   });

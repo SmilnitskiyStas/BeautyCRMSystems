@@ -1,5 +1,6 @@
 "use client";
 
+import { useT } from "@/lib/i18n";
 import { useId } from "react";
 import type { AccessCatalog, AccessCatalogPermission } from "@/features/beauty-auth/access";
 import { blockEntries, levelLabel, menuScopeNote, permTitle, type OptionState } from "../team/logic";
@@ -26,9 +27,10 @@ export interface AccessEditorProps {
 }
 
 export function AccessEditor(props: AccessEditorProps) {
+  const t = useT("team");
   return (
     <div className="grid gap-4" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(min(100%, 340px), 1fr))" }}>
-      {blockEntries(props.catalog).map((b) => (
+      {blockEntries(props.catalog, t).map((b) => (
         <BlockCard key={b.block} {...props} title={b.title} main={b.main} subs={b.subs} />
       ))}
     </div>
@@ -60,6 +62,7 @@ function BlockCard({
 }
 
 function PermissionGroup({ perm, ...p }: AccessEditorProps & { perm: AccessCatalogPermission; sub?: boolean }) {
+  const t = useT("team");
   const current = p.value(perm.key);
   const problem = p.invalid?.get(perm.key);
   const uid = useId();
@@ -74,13 +77,13 @@ function PermissionGroup({ perm, ...p }: AccessEditorProps & { perm: AccessCatal
       data-testid={`perm-${perm.key}`}
     >
       <legend className="mb-1 p-0 text-sm font-semibold">
-        {permTitle(perm.key)}
-        {p.changed?.has(perm.key) ? <span className="ml-2 rounded-full bg-(--tint) px-2 py-0.5 text-[12px] font-semibold text-(--ink)">змінено</span> : null}
+        {permTitle(perm.key, t)}
+        {p.changed?.has(perm.key) ? <span className="ml-2 rounded-full bg-(--tint) px-2 py-0.5 text-[12px] font-semibold text-(--ink)">{t("changed")}</span> : null}
       </legend>
       {perm.levels.map((level) => {
         const st = p.state(perm.key, level);
         const checked = current === level;
-        const menuNote = menuScopeNote(perm, level);
+        const menuNote = menuScopeNote(perm, level, t);
         const descId = `${p.name}-${perm.key}-${level}-d`;
         return (
           <label
@@ -100,10 +103,10 @@ function PermissionGroup({ perm, ...p }: AccessEditorProps & { perm: AccessCatal
               className="mt-1 size-4 flex-none accent-(--accent)"
             />
             <span className="flex min-w-0 flex-col">
-              <span className={checked ? "font-semibold" : ""}>{levelLabel(perm.key, level)}</span>
+              <span className={checked ? "font-semibold" : ""}>{levelLabel(perm.key, level, t)}</span>
               {st.reason || menuNote ? (
                 <span id={descId} className="text-[13px] text-(--muted)">
-                  {st.reason ? `Недоступно: ${st.reason}` : null}
+                  {st.reason ? t("unavailable", { reason: st.reason }) : null}
                   {st.reason && menuNote ? ". " : null}
                   {menuNote}
                 </span>
@@ -114,7 +117,7 @@ function PermissionGroup({ perm, ...p }: AccessEditorProps & { perm: AccessCatal
       })}
       {moduleOff ? (
         <p id={moduleId} className="m-0 text-[13px] text-(--muted)">
-          Модуль вимкнено для вашого бізнесу: фактично діє найнижчий рівень, збережене значення повернеться після ввімкнення.
+          {t("moduleOff")}
         </p>
       ) : null}
       {problem ? (

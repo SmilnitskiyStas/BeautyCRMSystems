@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { useFormat, useT } from "@/lib/i18n";
 import { useAuth } from "@/features/beauty-auth/components/auth-provider";
 import { accessOf } from "@/features/beauty-auth/access";
 import { canEditLocations } from "@/features/beauty-auth/permissions";
@@ -14,6 +15,8 @@ import { Badge, Card, EmptyState, PrimaryButton, PageHeader, QueryState } from "
 
 /** Картка закладу у списку: лише перегляд (§18.3), налаштування - на сторінці закладу. */
 function LocationCard({ l, staff }: { l: BeautyLocation; staff: StaffMember[] | undefined }) {
+  const t = useT("locations");
+  const ts = useT("staff");
   const active = l.isActive !== false;
   const hasHours = l.workingHours != null;
   return (
@@ -23,35 +26,35 @@ function LocationCard({ l, staff }: { l: BeautyLocation; staff: StaffMember[] | 
           <LocationAvatar location={l} />
           <h2 className="min-w-0 text-base font-semibold break-words">{l.name}</h2>
         </div>
-        {active ? <Badge tone="ok">Активний</Badge> : <Badge tone="neutral">Неактивний</Badge>}
+        {active ? <Badge tone="ok">{t("status.active")}</Badge> : <Badge tone="neutral">{t("status.inactive")}</Badge>}
       </div>
       <dl className="m-0 flex flex-col gap-1.5 text-sm">
         <div className="flex gap-2">
-          <dt className="w-28 flex-none text-(--muted)">Адреса</dt>
+          <dt className="w-28 flex-none text-(--muted)">{t("fields.address")}</dt>
           <dd className="m-0 min-w-0 break-words">{l.address || "—"}</dd>
         </div>
         <div className="flex gap-2">
-          <dt className="w-28 flex-none text-(--muted)">Телефон</dt>
+          <dt className="w-28 flex-none text-(--muted)">{t("fields.phone")}</dt>
           <dd className="m-0 min-w-0 break-words">{l.phone || "—"}</dd>
         </div>
         <div className="flex gap-2">
-          <dt className="w-28 flex-none text-(--muted)">Спеціалістів</dt>
+          <dt className="w-28 flex-none text-(--muted)">{t("list.staffCount")}</dt>
           <dd className="m-0 min-w-0">{staff ? countActiveStaff(staff, l.id) : "—"}</dd>
         </div>
         <div className="flex gap-2">
-          <dt className="w-28 flex-none text-(--muted)">Години</dt>
+          <dt className="w-28 flex-none text-(--muted)">{t("list.hours")}</dt>
           <dd className={`m-0 min-w-0 break-words ${hasHours ? "" : "text-(--muted)"}`}>
-            {hasHours ? <>Працює: {locationHoursLabel(l)}</> : locationHoursLabel(l)}
+            {hasHours ? t("list.works", { hours: locationHoursLabel(l, ts) }) : locationHoursLabel(l, ts)}
           </dd>
         </div>
         <div className="flex gap-2">
-          <dt className="w-28 flex-none text-(--muted)">Вихідні</dt>
-          <dd className="m-0 min-w-0">{closedWeekdaysLabel(l.closedWeekdays)}</dd>
+          <dt className="w-28 flex-none text-(--muted)">{t("list.closed")}</dt>
+          <dd className="m-0 min-w-0">{closedWeekdaysLabel(l.closedWeekdays, ts)}</dd>
         </div>
       </dl>
       <div>
-        <PrimaryButton href={`/beauty/locations/${encodeURIComponent(l.id)}`} aria-label={`Відкрити заклад «${l.name}»`}>
-          Відкрити
+        <PrimaryButton href={`/beauty/locations/${encodeURIComponent(l.id)}`} aria-label={t("list.openAria", { name: l.name })}>
+          {t("list.open")}
         </PrimaryButton>
       </div>
     </li>
@@ -59,6 +62,8 @@ function LocationCard({ l, staff }: { l: BeautyLocation; staff: StaffMember[] | 
 }
 
 export function LocationsScreen() {
+  const t = useT("locations");
+  const fmt = useFormat();
   const { user } = useAuth();
   const router = useRouter();
   const isManager = accessOf(user).can("locations.access", "all");
@@ -70,24 +75,24 @@ export function LocationsScreen() {
   if (!isManager) {
     return (
       <>
-        <PageHeader title="Заклади" />
+        <PageHeader title={t("list.title")} />
         <Card>
-          <p className="text-sm">Список закладів недоступний для вашого рівня доступу. Свій заклад відкривайте зі сторінки «Мій профіль».</p>
+          <p className="text-sm">{t("list.noAccess")}</p>
         </Card>
       </>
     );
   }
 
   const sorted = [...(q.data ?? [])].sort(
-    (a, b) => Number(b.isActive !== false) - Number(a.isActive !== false) || a.name.localeCompare(b.name, "uk"),
+    (a, b) => Number(b.isActive !== false) - Number(a.isActive !== false) || fmt.collator().compare(a.name, b.name),
   );
 
   return (
     <>
       <PageHeader
-        title="Заклади"
-        subtitle="Філії мережі: адреса, години роботи й вихідні. Налаштування — на сторінці закладу"
-        actions={adding || !canEdit ? null : <PrimaryButton onClick={() => setAdding(true)}>Додати заклад</PrimaryButton>}
+        title={t("list.title")}
+        subtitle={t("list.subtitle")}
+        actions={adding || !canEdit ? null : <PrimaryButton onClick={() => setAdding(true)}>{t("add")}</PrimaryButton>}
       />
       {adding ? (
         <LocationForm
@@ -99,10 +104,10 @@ export function LocationsScreen() {
       <QueryState isPending={q.isPending} isError={q.isError} onRetry={() => q.refetch()}>
         {sorted.length === 0 ? (
           <Card>
-            <EmptyState>Закладів ще немає. Додайте перший.</EmptyState>
+            <EmptyState>{t("list.empty")}</EmptyState>
           </Card>
         ) : (
-          <ul className="m-0 grid list-none gap-4 p-0" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(min(100%, 320px), 1fr))" }} aria-label="Заклади">
+          <ul className="m-0 grid list-none gap-4 p-0" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(min(100%, 320px), 1fr))" }} aria-label={t("list.title")}>
             {sorted.map((l) => (
               <LocationCard key={l.id} l={l} staff={staff.data} />
             ))}

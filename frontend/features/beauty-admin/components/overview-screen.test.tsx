@@ -15,10 +15,10 @@ import { OverviewScreen } from "./overview-screen";
 
 const row = { id: "a1", time: "10:00", clientId: "c1", clientName: "Олена Ростова", serviceName: "Балаяж", specialistId: "s1", specialistName: "Марко Ванс", locationId: "l1", locationName: "Центр", status: "confirmed" as const };
 const overview = (over: Partial<Overview> = {}): Overview => ({
-  dateLabel: "п'ятниця, 17 жовтня",
-  kpis: [{ label: "Записів сьогодні", value: "12", note: "+2 до вчора" }],
+  date: "2026-10-17",
+  kpis: [{ id: "appointments", value: 12, completed: 2 }],
   rows: [row],
-  clients: [{ id: "c1", name: "Олена Ростова", meta: "x", tag: "vip" }],
+  clients: [{ id: "c1", name: "Олена Ростова", visits: 1, tag: "vip" }],
   ...over,
 });
 
@@ -87,7 +87,7 @@ describe("OverviewScreen", () => {
   it("смужка картки черги і планера - колір категорії послуги, легенда й модалка показують категорію", async () => {
     const stripeOf = (el: HTMLElement) => el.querySelector("span[aria-hidden].absolute")!;
     const link = { locationId: "l1", locationName: "Центр", workingHours: {} as never };
-    const week = { weekStart: "2026-10-12", weekLabel: "12–18 жовтня", days: [], masters: [], specialistId: "s1", locations: [], appointments: [{ id: "w1", kind: "appointment", startsAt: "2026-10-14T10:00", serviceName: "Гель-лак", serviceId: "sv-n", specialistId: "s1", clientName: "К", clientId: null, locationId: "l1", durationMinutes: 30, status: "confirmed" }] } as unknown as CalendarWeek;
+    const week = { weekStart: "2026-10-12", masters: [], specialistId: "s1", locations: [], appointments: [{ id: "w1", kind: "appointment", startsAt: "2026-10-14T10:00", serviceName: "Гель-лак", serviceId: "sv-n", specialistId: "s1", clientName: "К", clientId: null, locationId: "l1", durationMinutes: 30, status: "confirmed" }] } as unknown as CalendarWeek;
     setup(async () => overview({ rows: [{ ...row, serviceId: "sv-h", serviceCategory: "Волосся" }, { ...row, id: "a2", serviceId: "sv-n" }, { ...row, id: "a3" }] }), {
       getServices: async () => [{ id: "sv-h", name: "Балаяж", category: "Волосся", durationMinutes: 60 }, { id: "sv-n", name: "Гель-лак", category: "Нігті", durationMinutes: 30 }],
       getStaff: async () => [{ id: "s1", name: "Марко Ванс", phone: null, position: null, isActive: true, services: [], locations: [link] }],
@@ -111,7 +111,7 @@ describe("OverviewScreen", () => {
   it("збережений колір категорії застосовується в черзі, планері й легенді", async () => {
     const stripeOf = (el: HTMLElement) => el.querySelector("span[aria-hidden].absolute")!;
     const link = { locationId: "l1", locationName: "Центр", workingHours: {} as never };
-    const week = { weekStart: "2026-10-12", weekLabel: "12–18 жовтня", days: [], masters: [], specialistId: "s1", locations: [], appointments: [{ id: "w1", kind: "appointment", startsAt: "2026-10-14T10:00", serviceName: "Гель-лак", serviceId: "sv-n", specialistId: "s1", clientName: "К", clientId: null, locationId: "l1", durationMinutes: 30, status: "confirmed" }] } as unknown as CalendarWeek;
+    const week = { weekStart: "2026-10-12", masters: [], specialistId: "s1", locations: [], appointments: [{ id: "w1", kind: "appointment", startsAt: "2026-10-14T10:00", serviceName: "Гель-лак", serviceId: "sv-n", specialistId: "s1", clientName: "К", clientId: null, locationId: "l1", durationMinutes: 30, status: "confirmed" }] } as unknown as CalendarWeek;
     setup(async () => overview({ rows: [{ ...row, serviceId: "sv-n", serviceCategory: "Нігті" }] }), {
       getServices: async () => [{ id: "sv-n", name: "Гель-лак", category: "Нігті", durationMinutes: 30 }],
       getStaff: async () => [{ id: "s1", name: "Марко Ванс", phone: null, position: null, isActive: true, services: [], locations: [link] }],
@@ -136,7 +136,7 @@ describe("OverviewScreen", () => {
       { id: "s2", name: "Анна Крей", phone: null, position: null, isActive: true, services: [], locations: [link("l2")] },
     ];
     const week = (id: string): CalendarWeek =>
-      ({ weekStart: "2026-10-12", weekLabel: "12–18 жовтня", days: [], masters: [], specialistId: id, locations: [], appointments: [{ id: `ap-${id}`, kind: "appointment", startsAt: "2026-10-14T10:00", serviceName: `Послуга ${id}`, serviceId: "x", specialistId: id, clientName: "К", clientId: null, locationId: "l", durationMinutes: 30, status: "confirmed" }] }) as unknown as CalendarWeek;
+      ({ weekStart: "2026-10-12", masters: [], specialistId: id, locations: [], appointments: [{ id: `ap-${id}`, kind: "appointment", startsAt: "2026-10-14T10:00", serviceName: `Послуга ${id}`, serviceId: "x", specialistId: id, clientName: "К", clientId: null, locationId: "l", durationMinutes: 30, status: "confirmed" }] }) as unknown as CalendarWeek;
     const getWeek = vi.fn(async (id: unknown) => week(id as string));
     const getAlerts = vi.fn(async (q: unknown) => ({ items: [] as never[], hasMore: false, nextCursor: null as string | null, q }));
     const getOverview = vi.fn(async (loc: unknown) => overview({ rows: loc === "l2" ? [{ ...row, id: "a2", specialistId: "s2", specialistName: "Анна Крей", locationId: "l2" }, { ...row, id: "a3", specialistId: "s2", locationId: "l2" }] : [row] }));

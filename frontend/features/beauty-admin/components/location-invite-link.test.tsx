@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { BeautyLocation } from "../types";
 import { inviteLinkFor, LocationInviteLink } from "./location-invite-link";
 
-const loc = (over: Partial<BeautyLocation> = {}): BeautyLocation => ({ id: "l1", name: "Центр", publicCode: "7K3M9PQ2", ...over });
+const loc = (over: Partial<BeautyLocation> = {}): BeautyLocation => ({ id: "l1", name: "Центр", timezone: "Europe/Kyiv", currency: "UAH", publicCode: "7K3M9PQ2", ...over });
 
 afterEach(() => vi.unstubAllEnvs());
 

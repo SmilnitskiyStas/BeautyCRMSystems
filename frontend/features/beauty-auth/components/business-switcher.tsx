@@ -3,10 +3,11 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import { useId, useState } from "react";
-import { BeautyApiError, humanizeError } from "../errors";
+import { useT } from "@/lib/i18n";
+import { BeautyApiError } from "../errors";
+import { useErrorText } from "../use-error-text";
 import { homeFor } from "../permissions";
 import { fetchMemberships, switchBusiness } from "../session";
-import { ROLE_LABEL } from "../types";
 import { useAuth } from "./auth-provider";
 
 /**
@@ -14,6 +15,9 @@ import { useAuth } from "./auth-provider";
  * Після перемикання кеш запитів скидається, права читаються з `me` нового членства (ADR-023).
  */
 export function BusinessSwitcher() {
+  const t = useT("auth");
+  const errorText = useErrorText();
+  const roleName = (role: string) => (t.has(`roles.${role}`) ? t(`roles.${role}` as Parameters<typeof t>[0]) : role);
   const { user } = useAuth();
   const qc = useQueryClient();
   const router = useRouter();
@@ -43,7 +47,7 @@ export function BusinessSwitcher() {
       });
       router.replace(homeFor(next));
     } catch (e) {
-      setError(humanizeError(e, "Не вдалося перемкнути бізнес. Спробуйте ще раз."));
+      setError(errorText.error(e, t("switcher.failed")));
       if (e instanceof BeautyApiError && e.code === "membership_not_found") void refetch();
     } finally {
       setBusy(false);
@@ -53,7 +57,7 @@ export function BusinessSwitcher() {
   return (
     <div className="flex flex-col gap-1.5">
       <label htmlFor={id} className="text-[13px] font-semibold text-[#D9D4E4]">
-        Бізнес
+        {t("switcher.label")}
       </label>
       <select
         id={id}
@@ -64,11 +68,11 @@ export function BusinessSwitcher() {
       >
         {data.map((m) => (
           <option key={m.tenantId} value={m.tenantId}>
-            {m.name} ({ROLE_LABEL[m.role] ?? m.role})
+            {m.name} ({roleName(m.role)})
           </option>
         ))}
       </select>
-      <div aria-live="polite">{busy ? <span className="text-[13px] text-[#D9D4E4]">Перемикаємо…</span> : null}</div>
+      <div aria-live="polite">{busy ? <span className="text-[13px] text-[#D9D4E4]">{t("switcher.switching")}</span> : null}</div>
       {error ? (
         <p role="alert" className="text-[13px] text-[#FBE4E4]">
           {error}

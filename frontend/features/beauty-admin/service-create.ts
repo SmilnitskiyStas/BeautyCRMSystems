@@ -1,3 +1,5 @@
+import type { Translator } from "@/lib/i18n";
+import { ukT } from "@/lib/i18n/uk";
 import type { BeautyAdminApi } from "./api/client";
 import type { ServiceCreateInput } from "./types";
 
@@ -32,17 +34,17 @@ export interface ServiceFormErrors {
   locationPrices: Record<string, string>;
 }
 
-export function validateServiceForm(v: ServiceFormValues): ServiceFormErrors {
+export function validateServiceForm(v: ServiceFormValues, t: Translator<"services"> = ukT("services")): ServiceFormErrors {
   const e: ServiceFormErrors = { locationPrices: {} };
-  if (!v.name.trim()) e.name = "Вкажіть назву послуги.";
+  if (!v.name.trim()) e.name = t("validation.name");
   const d = v.duration.trim();
-  if (!d) e.duration = "Вкажіть тривалість у хвилинах.";
+  if (!d) e.duration = t("validation.durationRequired");
   else if (!/^\d+$/.test(d) || Number(d) < MIN_DURATION_MINUTES || Number(d) > MAX_DURATION_MINUTES)
-    e.duration = `Тривалість — ціле число хвилин від ${MIN_DURATION_MINUTES} до ${MAX_DURATION_MINUTES}.`;
-  if (!v.price.trim()) e.price = "Вкажіть мережеву ціну.";
-  else if (parsePrice(v.price) === null) e.price = "Ціна — число від 0, наприклад 500 або 499,50.";
+    e.duration = t("validation.durationRange", { min: MIN_DURATION_MINUTES, max: MAX_DURATION_MINUTES });
+  if (!v.price.trim()) e.price = t("validation.priceRequired");
+  else if (parsePrice(v.price) === null) e.price = t("validation.price");
   for (const [id, raw] of Object.entries(v.locationPrices)) {
-    if (raw.trim() && parsePrice(raw) === null) e.locationPrices[id] = "Ціна — число від 0, наприклад 500 або 499,50.";
+    if (raw.trim() && parsePrice(raw) === null) e.locationPrices[id] = t("validation.price");
   }
   return e;
 }
@@ -68,15 +70,21 @@ export interface CreateProgress {
 
 export const newProgress = (): CreateProgress => ({ serviceId: null, networkDone: false, locationsDone: [], specialistsDone: [], specialistsSkipped: [] });
 
+/** Дескриптор кроку, що не вдався: текст рендерить форма (`step.*`). */
+export interface CreateStep {
+  key: "step.network" | "step.location" | "step.specialist";
+  values?: { name: string };
+}
+
 /** Послугу створено, але наступний крок не вдався. */
 export class PartialCreateError extends Error {
   constructor(
-    public readonly step: string,
+    public readonly step: CreateStep,
     public readonly reason: unknown,
     /** Майстер, на якому збій (лише для кроку призначення). */
     public readonly specialistId?: string,
   ) {
-    super(`service created, step failed: ${step}`);
+    super(`service created, step failed: ${step.key}`);
     this.name = "PartialCreateError";
   }
 }
@@ -93,7 +101,7 @@ export async function runCreateService(api: FlowApi, plan: ServiceCreatePlan, pr
     progress.serviceId = (await api.createService(plan.input)).id;
   }
   const serviceId = progress.serviceId;
-  const step = async (label: string, fn: () => Promise<void>, specialistId?: string) => {
+  const step = async (label: CreateStep, fn: () => Promise<void>, specialistId?: string) => {
     try {
       await fn();
     } catch (err) {
@@ -102,21 +110,21 @@ export async function runCreateService(api: FlowApi, plan: ServiceCreatePlan, pr
   };
 
   if (!progress.networkDone) {
-    await step("не вдалося зберегти мережеву ціну", async () => {
+    await step({ key: "step.network" }, async () => {
       await api.setServicePrice(serviceId, plan.networkPrice);
       progress.networkDone = true;
     });
   }
   for (const lp of plan.locationPrices) {
     if (progress.locationsDone.includes(lp.locationId)) continue;
-    await step(`не вдалося зберегти ціну для закладу «${lp.locationName}»`, async () => {
+    await step({ key: "step.location", values: { name: lp.locationName } }, async () => {
       await api.setServicePrice(serviceId, lp.price, lp.locationId);
       progress.locationsDone.push(lp.locationId);
     });
   }
   for (const sp of plan.specialists) {
     if (progress.specialistsDone.includes(sp.id) || progress.specialistsSkipped.includes(sp.id)) continue;
-    await step(`не вдалося призначити послугу майстру «${sp.name}»`, async () => {
+    await step({ key: "step.specialist", values: { name: sp.name } }, async () => {
       const profile = await api.getStaffProfile(sp.id);
       if (!profile) throw new Error("specialist not found");
       const ids = Array.from(new Set([...profile.services.map((s) => s.id), serviceId]));

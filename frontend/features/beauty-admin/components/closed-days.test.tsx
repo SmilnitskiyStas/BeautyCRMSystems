@@ -20,7 +20,7 @@ vi.mock("../api", () => ({
 
 import { ClosedDaysSection } from "./closed-days";
 
-const center: BeautyLocation = { id: "c", name: "Центр", timezone: "Europe/Kyiv", isActive: true, closedWeekdays: [] };
+const center: BeautyLocation = { id: "c", name: "Центр", timezone: "Europe/Kyiv", currency: "UAH", isActive: true, closedWeekdays: [] };
 const conflicts = [
   { appointmentId: "a1", startsAt: "2026-10-11T08:00:00Z", serviceName: "Манікюр", specialistName: "Марина Бойко" },
   { appointmentId: "a2", startsAt: "2026-10-11T10:30:00Z", serviceName: "Стрижка", specialistName: "Ірина Мельник" },

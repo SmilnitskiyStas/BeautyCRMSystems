@@ -1,6 +1,8 @@
+import { useT } from "@/lib/i18n";
 import Link from "next/link";
 import type { ComponentProps, ReactNode } from "react";
-import type { AppointmentStatus, ClientTag, OverviewKpi } from "../types";
+import type { AppointmentStatus, ClientTag } from "../types";
+import type { KpiItem } from "./kpi-items";
 
 export const TONES = {
   ok: "bg-[#dcebe2] text-[#244233]",
@@ -12,20 +14,17 @@ export const TONES = {
 } as const;
 export type Tone = keyof typeof TONES;
 
-export const STATUS_VIEW: Record<AppointmentStatus, { label: string; tone: Tone }> = {
-  completed: { label: "Завершено", tone: "ok" },
-  in_progress: { label: "У процесі", tone: "now" },
-  confirmed: { label: "Підтверджено", tone: "ok" },
-  pending: { label: "Очікує підтвердження", tone: "wait" },
-  cancelled: { label: "Скасовано", tone: "neutral" },
-  no_show: { label: "Не прийшов", tone: "neutral" },
+/** Колір бейджа; підписи - `calendar.status.*` / `clients.tag.*`. */
+export const STATUS_TONE: Record<AppointmentStatus, Tone> = {
+  completed: "ok",
+  in_progress: "now",
+  confirmed: "ok",
+  pending: "wait",
+  cancelled: "neutral",
+  no_show: "neutral",
 };
 
-export const CLIENT_TAG_VIEW: Record<ClientTag, { label: string; tone: Tone }> = {
-  vip: { label: "VIP", tone: "vip" },
-  new: { label: "Новий", tone: "ok" },
-  sleep: { label: "Давно не був", tone: "wait" },
-};
+export const CLIENT_TAG_TONE: Record<ClientTag, Tone> = { vip: "vip", new: "ok", sleep: "wait" };
 
 export function Badge({ tone, children, className = "" }: { tone: Tone; children: ReactNode; className?: string }) {
   return (
@@ -51,7 +50,7 @@ export function PageHeader({ title, subtitle, actions }: { title: string; subtit
   );
 }
 
-export function KpiGrid({ items, min = 210 }: { items: OverviewKpi[]; min?: number }) {
+export function KpiGrid({ items, min = 210 }: { items: KpiItem[]; min?: number }) {
   return (
     <div className="grid gap-4" style={{ gridTemplateColumns: `repeat(auto-fit, minmax(${min}px, 1fr))` }}>
       {items.map((k) => (
@@ -92,8 +91,9 @@ export function Chip({
 }
 
 export function Tabs<T extends string>({ tabs, value, onChange }: { tabs: { id: T; label: string }[]; value: T; onChange: (id: T) => void }) {
+  const tc = useT("common");
   return (
-    <div className="flex flex-wrap gap-2" role="group" aria-label="Розділи">
+    <div className="flex flex-wrap gap-2" role="group" aria-label={tc("states.tabsLabel")}>
       {tabs.map((t) => (
         <Chip key={t.id} pressed={value === t.id} onClick={() => onChange(t.id)}>
           {t.label}
@@ -210,8 +210,9 @@ export function Avatar({ text, size = 40 }: { text: string; size?: number }) {
 
 /** `caption` - підпис таблиці для скрінрідерів (sr-only) і назва прокручуваної області (клавіатурний скрол). */
 export function Table({ headers, children, minWidth = 560, caption }: { headers: string[]; children: ReactNode; minWidth?: number; caption?: string }) {
+  const tc = useT("common");
   return (
-    <div className="overflow-x-auto" role="region" aria-label={caption ?? "Таблиця"} tabIndex={0}>
+    <div className="overflow-x-auto" role="region" aria-label={caption ?? tc("states.tableLabel")} tabIndex={0}>
       <table className="w-full border-collapse text-sm" style={{ minWidth }}>
         {caption ? <caption className="sr-only">{caption}</caption> : null}
         <thead>
@@ -243,18 +244,19 @@ export function QueryState({
   onRetry?: () => void;
   children: ReactNode;
 }) {
+  const tc = useT("common");
   if (isPending) {
     return (
       <div role="status" aria-live="polite" className="rounded-2xl bg-white p-6 text-sm text-(--muted)">
-        Завантаження…
+        {tc("states.loading")}
       </div>
     );
   }
   if (isError) {
     return (
       <div role="alert" className="flex flex-wrap items-center gap-3 rounded-2xl bg-white p-6 text-sm">
-        <span>Не вдалося завантажити дані.</span>
-        {onRetry ? <SecondaryButton onClick={onRetry}>Спробувати ще раз</SecondaryButton> : null}
+        <span>{tc("states.loadError")}</span>
+        {onRetry ? <SecondaryButton onClick={onRetry}>{tc("actions.retry")}</SecondaryButton> : null}
       </div>
     );
   }

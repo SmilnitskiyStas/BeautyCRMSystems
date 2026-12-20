@@ -1,5 +1,8 @@
+import type { Currency, Locale, Translator } from "@/lib/i18n";
+import { createFormatter } from "@/lib/i18n/format";
+import { ukT } from "@/lib/i18n/uk";
 import { BeautyApiError } from "@/features/beauty-auth/errors";
-import { alertBadgeText, formatMoney, formatQuantity, humanizeInventoryError } from "./logic";
+import { alertBadgeText, formatMoney, formatQuantity, humanizeInventoryError, type InventoryT } from "./logic";
 import type { NamedRef, ProductRef, StockUnit } from "./types";
 
 /**
@@ -31,7 +34,7 @@ export interface ProductOrderSummary {
   lineCount: number;
   itemCount: number;
   total: number;
-  currency: string;
+  currency: Currency;
   createdAt: string;
   reservationExpiresAt: string | null;
   paidAt: string | null;
@@ -92,45 +95,27 @@ export const CANCEL_REASON_MAX = 300;
 // ---------- підписи ----------
 
 type Tone = "ok" | "wait" | "now" | "neutral" | "promo";
+export type OrdersT = Translator<"productOrders">;
+const UK: OrdersT = ukT("productOrders");
 
 /** Статус завжди словами; колір - додатковий сигнал. */
+const view = (s: ProductOrderStatus, tone: Tone) => ({ label: UK(`status.${s}`), tone });
 export const ORDER_STATUS_VIEW: Record<ProductOrderStatus, { label: string; tone: Tone }> = {
-  pending_payment: { label: "Очікує оплати", tone: "wait" },
-  paid: { label: "Оплачено, до видачі", tone: "now" },
-  fulfilled: { label: "Видано", tone: "ok" },
-  cancelled: { label: "Скасовано", tone: "neutral" },
-  expired: { label: "Прострочено", tone: "neutral" },
-  refunded: { label: "Повернено кошти", tone: "promo" },
+  pending_payment: view("pending_payment", "wait"),
+  paid: view("paid", "now"),
+  fulfilled: view("fulfilled", "ok"),
+  cancelled: view("cancelled", "neutral"),
+  expired: view("expired", "neutral"),
+  refunded: view("refunded", "promo"),
 };
-export const orderStatusLabel = (s: ProductOrderStatus) => ORDER_STATUS_VIEW[s].label;
+export const orderStatusLabel = (s: ProductOrderStatus, t: OrdersT = UK) => t(`status.${s}`);
 
 /** Чіпи статусу; API приймає один статус, тому «скасовані» й «прострочені» окремо. */
-export const ORDER_STATUS_FILTERS: { id: ProductOrderStatusFilter; label: string }[] = [
-  { id: "open", label: "Оплачені до видачі" },
-  { id: "all", label: "Усі" },
-  { id: "fulfilled", label: "Видані" },
-  { id: "cancelled", label: "Скасовані" },
-  { id: "refunded", label: "Повернені" },
-  { id: "expired", label: "Прострочені" },
-];
+export const ORDER_STATUS_FILTERS = (["open", "all", "fulfilled", "cancelled", "refunded", "expired"] as const).map((id) => ({ id, label: UK(`filter.${id}`) }));
 
-export const ORDER_PAYMENT_LABEL: Record<ProductOrderPaymentStatus, string> = {
-  pending: "Очікує оплати",
-  paid: "Оплачено",
-  failed: "Не пройшла",
-  refunded: "Повернено",
-};
-export const ORDER_SOURCE_LABEL: Record<ProductOrderSource, string> = { web: "Сайт", ios: "Застосунок iOS", android: "Застосунок Android" };
-
-const CLOSE_REASON_LABEL: Record<string, string> = {
-  client: "Скасував клієнт",
-  staff: "Скасував заклад",
-  stock_unavailable: "Товар закінчився під час оплати",
-  expired: "Минув час на оплату",
-  payment_failed: "Оплата не пройшла",
-};
 /** `null` для невідомих причин (не показуємо технічні коди). */
-export const closeReasonLabel = (r: string | null): string | null => (r ? (CLOSE_REASON_LABEL[r] ?? null) : null);
+export const closeReasonLabel = (r: string | null, t: OrdersT = UK): string | null =>
+  r && t.has(`closeReason.${r}`) ? t(`closeReason.${r}` as Parameters<OrdersT>[0]) : null;
 
 export const orderNumberLabel = (n: number) => `№${n}`;
 
@@ -142,28 +127,22 @@ export function customerPhone(c: Pick<ProductOrderCustomer, "phone" | "phoneMask
 }
 
 /** «Приховано» для скрінрідера: маска з крапок не озвучується осмислено. */
-export const phoneAriaLabel = (c: Pick<ProductOrderCustomer, "phone" | "phoneMasked">) => {
+export const phoneAriaLabel = (c: Pick<ProductOrderCustomer, "phone" | "phoneMasked">, t: OrdersT = UK) => {
   const p = customerPhone(c);
-  return p.masked && p.text !== "—" ? `Телефон приховано, закінчується на ${p.text.replace(/\D/g, "").slice(-2)}` : undefined;
+  return p.masked && p.text !== "—" ? t("phoneHidden", { digits: p.text.replace(/\D/g, "").slice(-2) }) : undefined;
 };
 
-const plural = (n: number, one: string, few: string, many: string) => {
-  const m10 = n % 10;
-  const m100 = n % 100;
-  if (m10 === 1 && m100 !== 11) return one;
-  if (m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14)) return few;
-  return many;
-};
 /** «2 позиції, 5 шт». */
-export const orderSizeLabel = (o: Pick<ProductOrderSummary, "lineCount" | "itemCount">) =>
-  `${o.lineCount} ${plural(o.lineCount, "позиція", "позиції", "позицій")}, ${o.itemCount} шт`;
+export const orderSizeLabel = (o: Pick<ProductOrderSummary, "lineCount" | "itemCount">, t: OrdersT = UK) => t("size", { lines: o.lineCount, items: o.itemCount });
 
-export const orderTotalLabel = (o: Pick<ProductOrderSummary, "total" | "currency">) => (o.currency === "UAH" ? formatMoney(o.total) : `${formatMoney(o.total).replace(" ₴", "")} ${o.currency}`);
-export const orderLineQuantity = (l: Pick<ProductOrderLine, "quantity" | "unit">) => formatQuantity(l.quantity, l.unit);
+/** Сума у валюті замовлення (знімок §37), не мережі. */
+export const orderMoney = (n: number, currency: Currency, locale: Locale = "uk") => formatMoney(n, createFormatter({ locale, currency }));
+export const orderTotalLabel = (o: Pick<ProductOrderSummary, "total" | "currency">, locale: Locale = "uk") => orderMoney(o.total, o.currency, locale);
+export const orderLineQuantity = (l: Pick<ProductOrderLine, "quantity" | "unit">, t?: InventoryT) => formatQuantity(l.quantity, l.unit, t);
 
 /** Індикатори поряд зі статусом (словами). */
-export function orderIndicators(o: Pick<ProductOrderSummary, "paymentInProgress" | "refundInProgress">): string[] {
-  return [...(o.paymentInProgress ? ["Оплата в процесі"] : []), ...(o.refundInProgress ? ["Повернення в процесі"] : [])];
+export function orderIndicators(o: Pick<ProductOrderSummary, "paymentInProgress" | "refundInProgress">, t: OrdersT = UK): string[] {
+  return [...(o.paymentInProgress ? [t("paymentInProgress")] : []), ...(o.refundInProgress ? [t("refundInProgress")] : [])];
 }
 
 export const ordersBadgeText = alertBadgeText;
@@ -202,34 +181,31 @@ export function orderActions(o: Pick<ProductOrderSummary, "status" | "paymentInP
 }
 
 /** Пояснення в діалозі скасування. */
-export function cancelExplanation(o: Pick<ProductOrderSummary, "status" | "total" | "currency">): string {
-  return o.status === "paid"
-    ? `Кошти ${orderTotalLabel(o)} буде повернено клієнту повністю, товар повернеться на склад.`
-    : "Замовлення ще не оплачено: резерв товару буде знято, гроші не списуються.";
+export function cancelExplanation(o: Pick<ProductOrderSummary, "status" | "total" | "currency">, t: OrdersT = UK, locale: Locale = "uk"): string {
+  return o.status === "paid" ? t("cancelPaid", { total: orderTotalLabel(o, locale) }) : t("cancelUnpaid");
 }
-export const cancelButtonLabel = (o: Pick<ProductOrderSummary, "status" | "total" | "currency">) =>
-  o.status === "paid" ? `Скасувати й повернути ${orderTotalLabel(o)}` : "Скасувати замовлення";
+export const cancelButtonLabel = (o: Pick<ProductOrderSummary, "status" | "total" | "currency">, t: OrdersT = UK, locale: Locale = "uk") =>
+  o.status === "paid" ? t("cancelRefundButton", { total: orderTotalLabel(o, locale) }) : t("cancelButton");
 
-export function validateCancelReason(reason: string): string | null {
-  return reason.trim().length > CANCEL_REASON_MAX ? `Причина: до ${CANCEL_REASON_MAX} символів.` : null;
+export function validateCancelReason(reason: string, t: OrdersT = UK): string | null {
+  return reason.trim().length > CANCEL_REASON_MAX ? t("reasonTooLong", { max: CANCEL_REASON_MAX }) : null;
 }
 
 // ---------- помилки ----------
 
-const ORDER_ERRORS: Record<string, string> = {
-  invalid_reason: `Причина: до ${CANCEL_REASON_MAX} символів.`,
-  invalid_status: "Технічна помилка фільтра. Оновіть сторінку.",
-  location_not_found: "Заклад не знайдено.",
-};
 /** Тексти помилок замовлень: коди `product_order_not_found|order_*|payment_in_progress|...` - у `errors.ts`; тут - перекриття спільних кодів. */
-export function humanizeOrderError(e: unknown, fallback?: string): string {
-  if (e instanceof BeautyApiError && ORDER_ERRORS[e.code]) return ORDER_ERRORS[e.code]!;
-  return humanizeInventoryError(e, fallback);
+export function humanizeOrderError(e: unknown, fallback?: string, t: OrdersT = UK, inventory: (e: unknown, fallback?: string) => string = humanizeInventoryError): string {
+  if (e instanceof BeautyApiError) {
+    if (e.code === "invalid_reason") return t("reasonTooLong", { max: CANCEL_REASON_MAX });
+    if (t.has(`apiError.${e.code}`)) return t(`apiError.${e.code}` as Parameters<OrdersT>[0]);
+  }
+  return inventory(e, fallback);
 }
 
 // ---------- журнал руху (§33.14) ----------
 
-export const SALE_MOVEMENT_LABEL = { sale: "Продаж", sale_return: "Повернення продажу" } as const;
 /** «Продаж (замовлення №{n})» або «Продаж»; номера в журналі немає, тому з `productOrderId` - «за замовленням». */
-export const saleMovementLabel = (type: "sale" | "sale_return", productOrderId: string | null | undefined) =>
-  productOrderId ? `${SALE_MOVEMENT_LABEL[type]} (за замовленням клієнта)` : SALE_MOVEMENT_LABEL[type];
+export function saleMovementLabel(type: "sale" | "sale_return", productOrderId: string | null | undefined, t: InventoryT = ukT("inventory")): string {
+  const label = t(`movement.${type}`);
+  return productOrderId ? t("movement.byOrder", { label }) : label;
+}

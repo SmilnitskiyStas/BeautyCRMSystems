@@ -22,8 +22,6 @@ describe("F3: календар від поточної дати, одні дан
   it("тиждень = поточний понеділок..неділя, підписи днів згенеровані", async () => {
     const w = await mockBeautyApi.getCalendarWeek("m");
     expect(w.weekStart).toBe("2026-10-12");
-    expect(w.weekLabel).toBe("Тиждень 12 жовтня – 18 жовтня");
-    expect(w.days).toEqual(["Пн 12", "Вт 13", "Ср 14", "Чт 15", "Пт 16", "Сб 17", "Нд 18"]);
   });
 
   it("відсутність «Оксана сьогодні відсутня» (staff) збігається з календарем: у її день записів немає", async () => {
@@ -67,8 +65,8 @@ describe("F4: огляд і календар - ті самі записи, ім�
       expect(a!.startsAt.slice(11, 16)).toBe(row.time);
       expect(a!.startsAt.slice(0, 10)).toBe("2026-10-14");
     }
-    expect(o.kpis[0].value).toBe(String(o.rows.length));
-    expect(o.kpis.map((k) => k.label)).toContain("Вільних слотів");
+    expect(o.kpis[0]).toMatchObject({ id: "appointments", value: o.rows.length });
+    expect(o.kpis.map((k) => k.id)).toContain("freeSlots");
   });
 
   it("огляд закладу показує лише його записи; різні clientId", async () => {
@@ -83,11 +81,11 @@ describe("F4: огляд і календар - ті самі записи, ім�
 
   it("клієнти мають різні профілі, а візити профілю - реальні записи з майстрами зі штату", async () => {
     const list = await mockBeautyApi.getClients();
-    expect(new Set(list.map((c) => c.meta)).size).toBeGreaterThan(1);
+    expect(new Set(list.map((c) => `${c.visits} ${c.lastVisit}`)).size).toBeGreaterThan(1);
     const staffIds = new Set((await mockBeautyApi.getStaff()).map((m) => m.id));
     const [oc, sm] = await Promise.all([mockBeautyApi.getClient("oc"), mockBeautyApi.getClient("sm")]);
     expect(oc!.contactLine).not.toBe(sm!.contactLine);
-    expect(oc!.kpis[0].value).not.toBe(sm!.kpis[0].value);
+    expect(oc!.kpis[0]).not.toEqual(sm!.kpis[0]);
     for (const v of [...oc!.visits, ...sm!.visits]) expect(staffIds.has(v.specialistId)).toBe(true);
   });
 });
@@ -98,7 +96,7 @@ describe("F1: доступність у mock-календарі", () => {
       const w = await mockBeautyApi.getCalendarWeek(id);
       expect(w.availability).toHaveLength(7);
       for (const a of w.appointments) {
-        const d = w.availability![w.days.findIndex((_, i) => a.startsAt.startsWith(`2026-10-${12 + i}`))];
+        const d = w.availability![Number(a.startsAt.slice(8, 10)) - 12];
         expect(bookableAt(d, toMinutes(a.startsAt.slice(11, 16)), a.durationMinutes), `${id} ${a.startsAt}`).toBe(true);
       }
     }

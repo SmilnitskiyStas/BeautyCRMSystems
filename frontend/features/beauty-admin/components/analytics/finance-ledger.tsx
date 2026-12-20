@@ -1,5 +1,7 @@
-import { PAYMENT_LABEL, paymentRows, pctText, share } from "../../analytics/breakdown";
-import { money, moneyExact, percentValue } from "../../format";
+"use client";
+
+import { paymentRows, pctText, share } from "../../analytics/breakdown";
+import { useAnalyticsText } from "../../use-i18n-helpers";
 import type { NetworkBreakdown, NetworkTotals } from "../../types";
 import { OverviewCard, SHADOW_SM } from "../overview/card";
 
@@ -19,35 +21,36 @@ function Tile({ label, value, note, tone = "ink", id }: { label: string; value: 
  * (право `revenue.costs`); без них плиток немає. Способи оплати - з `payments`.
  */
 export function FinanceLedger({ totals, breakdown }: { totals: NetworkTotals; breakdown: NetworkBreakdown }) {
+  const { t, fmt } = useAnalyticsText();
   const pay = paymentRows(breakdown);
   const hasCosts = totals.netIncome !== undefined;
   return (
     <OverviewCard className="flex flex-col gap-5">
       <div>
-        <h2 className="t-hl-sm text-(--ink)">Фінансовий журнал</h2>
-        <p className="t-body-sm mt-1 text-(--outline)">Завершені записи за період</p>
+        <h2 className="t-hl-sm text-(--ink)">{t("ledger.title")}</h2>
+        <p className="t-body-sm mt-1 text-(--outline)">{t("ledger.subtitle")}</p>
       </div>
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
-        <Tile id="revenue" label="Виручка від послуг" value={moneyExact(totals.revenue)} note={`завершено: ${totals.completed}`} />
+        <Tile id="revenue" label={t("ledger.serviceRevenue")} value={fmt.moneyExact(totals.revenue)} note={t("kpi.completedNote", { count: totals.completed })} />
         <Tile
           id="discounts"
-          label="Знижки"
+          label={t("ledger.discounts")}
           tone="bad"
-          value={breakdown.discountTotal > 0 ? `−${moneyExact(breakdown.discountTotal)}` : moneyExact(0)}
-          note={totals.revenue > 0 ? `${pctText(share(breakdown.discountTotal, totals.revenue))} від виручки` : undefined}
+          value={breakdown.discountTotal > 0 ? `−${fmt.moneyExact(breakdown.discountTotal)}` : fmt.moneyExact(0)}
+          note={totals.revenue > 0 ? t("ledger.ofRevenue", { share: pctText(share(breakdown.discountTotal, totals.revenue)) }) : undefined}
         />
         {hasCosts ? (
           <>
-            <Tile id="payout" label="Виплати майстрам" value={moneyExact(totals.masterPayout ?? 0)} />
-            <Tile id="cost" label="Собівартість" value={moneyExact(totals.cost ?? 0)} />
-            <Tile id="net" label="Чистий дохід" tone={(totals.netIncome ?? 0) < 0 ? "bad" : "good"} value={moneyExact(totals.netIncome ?? 0)} note={`маржа ${percentValue(totals.marginPercent)}`} />
+            <Tile id="payout" label={t("ledger.payouts")} value={fmt.moneyExact(totals.masterPayout ?? 0)} />
+            <Tile id="cost" label={t("ledger.cost")} value={fmt.moneyExact(totals.cost ?? 0)} />
+            <Tile id="net" label={t("kpi.netIncome")} tone={(totals.netIncome ?? 0) < 0 ? "bad" : "good"} value={fmt.moneyExact(totals.netIncome ?? 0)} note={t("kpi.marginNote", { value: fmt.percent(totals.marginPercent) })} />
           </>
         ) : null}
       </div>
       {pay.length > 0 ? (
         <div className={`flex flex-col gap-3 rounded-xl bg-white p-4 ring-1 ring-(--line) ${SHADOW_SM}`} data-testid="payment-split">
-          <span className="t-label-sm tracking-wider text-(--outline) uppercase">Розподіл за способом оплати</span>
-          <div role="img" aria-label={`Способи оплати: ${pay.map((p) => `${PAYMENT_LABEL[p.method]} ${pctText(p.share)}`).join(", ")}`} className="flex h-2 overflow-hidden rounded-full bg-(--surface-container-high)">
+          <span className="t-label-sm tracking-wider text-(--outline) uppercase">{t("ledger.paymentSplit")}</span>
+          <div role="img" aria-label={t("ledger.paymentAria", { list: pay.map((p) => `${t(`payment.${p.method}`)} ${pctText(p.share)}`).join(", ") })} className="flex h-2 overflow-hidden rounded-full bg-(--surface-container-high)">
             {pay.map((p) => (
               <div key={p.method} className={p.method === "card" ? "bg-(--accent)" : "bg-(--secondary)"} style={{ width: `${p.share * 100}%` }} />
             ))}
@@ -57,10 +60,10 @@ export function FinanceLedger({ totals, breakdown }: { totals: NetworkTotals; br
               <li key={p.method} className="flex items-center justify-between gap-3">
                 <span className="t-label-lg flex items-center gap-2 text-(--ink)">
                   <span aria-hidden="true" className={`size-2.5 rounded-full ${p.method === "card" ? "bg-(--accent)" : "bg-(--secondary)"}`} />
-                  {PAYMENT_LABEL[p.method]}
+                  {t(`payment.${p.method}`)}
                 </span>
                 <span className="t-label-lg text-(--ink)">
-                  {money(p.revenue)} <span className="text-(--outline)">· {pctText(p.share)}</span>
+                  {fmt.money(p.revenue)} <span className="text-(--outline)">· {pctText(p.share)}</span>
                 </span>
               </li>
             ))}

@@ -1,0 +1,16 @@
+{
+  "title": "Przypomnienia dla klientów",
+  "readOnly": "Tylko właściciel może zmieniać te ustawienia. Widoczne są bieżące wartości.",
+  "methods": "Sposoby przypominania",
+  "telegram": "Przypomnienia w Telegramie",
+  "calls": "Telefony administratora (sekcja „Połączenia”)",
+  "methodsNote": "Zmiana dotyczy nowych wizyt i sprawdzania ciszy nocnej; istniejące przypomnienia nie są przeliczane.",
+  "quietTitle": "Godziny nocne (wiadomości nie są wysyłane)",
+  "from": "Od",
+  "to": "Do",
+  "quietNote": "Według strefy czasowej salonu. Wiadomości przypadające na te godziny są przenoszone na rano, jeśli do wizyty zostaje jeszcze godzina.",
+  "quietInvalid": "Cisza nocna: początek i koniec muszą się różnić, a cisza nie może trwać dłużej niż 12 godzin.",
+  "saveFailed": "Nie udało się zapisać ustawień. Spróbuj ponownie.",
+  "saved": "Ustawienia zapisane.",
+  "saving": "Zapisywanie…"
+}

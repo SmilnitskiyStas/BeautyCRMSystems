@@ -3050,6 +3050,15 @@ namespace BeautyCrm.Infrastructure.Data.Migrations
                         .HasColumnName("created_at")
                         .HasDefaultValueSql("now()");
 
+                    b.Property<string>("Currency")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(3)
+                        .HasColumnType("character(3)")
+                        .HasDefaultValue("UAH")
+                        .HasColumnName("currency")
+                        .IsFixedLength();
+
                     b.Property<bool>("IsActive")
                         .HasColumnType("boolean")
                         .HasColumnName("is_active");
@@ -3139,6 +3148,8 @@ namespace BeautyCrm.Infrastructure.Data.Migrations
                             t.HasCheckConstraint("ck_beauty_locations_closed_weekdays", "closed_weekdays <@ ARRAY['mon','tue','wed','thu','fri','sat','sun']::text[]");
 
                             t.HasCheckConstraint("ck_beauty_locations_coordinates", "(latitude IS NULL) = (longitude IS NULL) AND latitude BETWEEN -90 AND 90 AND longitude BETWEEN -180 AND 180");
+
+                            t.HasCheckConstraint("ck_beauty_locations_currency", "currency IN ('UAH','PLN')");
 
                             t.HasCheckConstraint("ck_beauty_locations_logo_storage_key", "logo_storage_key IS NULL OR logo_storage_key ~ '^[0-9a-f]{32}$'");
 
@@ -4506,7 +4517,7 @@ namespace BeautyCrm.Infrastructure.Data.Migrations
 
                             t.HasCheckConstraint("ck_beauty_product_orders_closed", "(status IN ('cancelled', 'expired', 'refunded')) = (closed_at IS NOT NULL AND close_reason IS NOT NULL)");
 
-                            t.HasCheckConstraint("ck_beauty_product_orders_currency", "currency = 'UAH'");
+                            t.HasCheckConstraint("ck_beauty_product_orders_currency", "currency IN ('UAH','PLN')");
 
                             t.HasCheckConstraint("ck_beauty_product_orders_expired", "(status = 'expired') = (close_reason IS NOT DISTINCT FROM 'expired')");
 

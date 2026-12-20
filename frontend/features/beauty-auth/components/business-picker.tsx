@@ -1,9 +1,11 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { BeautyApiError, humanizeAuthError } from "../errors";
+import { useT } from "@/lib/i18n";
+import { BeautyApiError } from "../errors";
+import { useErrorText } from "../use-error-text";
 import { selectBusiness } from "../session";
-import { ROLE_LABEL, type Business, type SessionUser } from "../types";
+import { type Business, type SessionUser } from "../types";
 import { AuthCard, FormAlert } from "./auth-card";
 import { PrimaryButton } from "@/features/beauty-admin/components/ui";
 
@@ -46,6 +48,9 @@ export function BusinessPicker({
   onSelected: (user: SessionUser) => void;
   onBack: () => void;
 }) {
+  const t = useT("auth");
+  const errorText = useErrorText();
+  const roleName = (role: string) => (t.has(`roles.${role}`) ? t(`roles.${role}` as Parameters<typeof t>[0]) : role);
   const [last] = useState(() => readLastTenant());
   const ordered = orderBusinesses(businesses, last);
   const [pendingId, setPendingId] = useState<string | null>(null);
@@ -75,19 +80,19 @@ export function BusinessPicker({
     } catch (e) {
       setPendingId(null);
       if (e instanceof BeautyApiError && e.code === "login_ticket_invalid") return setExpired(true);
-      setError(humanizeAuthError(e, "Не вдалося відкрити бізнес. Спробуйте ще раз."));
+      setError(errorText.auth(e, t("picker.openFailed")));
     }
   }
 
   if (expired) {
     return (
-      <AuthCard title="Час вибору минув">
+      <AuthCard title={t("picker.expired")}>
         <div className="flex flex-col gap-4">
           <p role="alert" className="text-sm text-(--muted)">
-            {humanizeAuthError(new BeautyApiError(401, "login_ticket_invalid", ""))}
+            {errorText.auth(new BeautyApiError(401, "login_ticket_invalid", ""))}
           </p>
           <PrimaryButton ref={backRef} onClick={onBack}>
-            Увійти ще раз
+            {t("picker.loginAgain")}
           </PrimaryButton>
         </div>
       </AuthCard>
@@ -95,10 +100,10 @@ export function BusinessPicker({
   }
 
   return (
-    <AuthCard title="Оберіть бізнес" subtitle="Ваш обліковий запис має доступ до кількох бізнесів.">
+    <AuthCard title={t("picker.title")} subtitle={t("picker.subtitle")}>
       <div className="flex flex-col gap-3">
         <div aria-live="assertive">{error ? <FormAlert>{error}</FormAlert> : null}</div>
-        <ul className="m-0 flex list-none flex-col gap-2 p-0" aria-label="Бізнеси">
+        <ul className="m-0 flex list-none flex-col gap-2 p-0" aria-label={t("picker.list")}>
           {ordered.map((b, i) => {
             const isLast = b.tenantId === last;
             return (
@@ -113,10 +118,9 @@ export function BusinessPicker({
                     isLast ? "border-(--accent) bg-(--tint)" : "border-(--line-strong) bg-white"
                   }`}
                 >
-                  <span className="text-[15px] font-semibold">{pendingId === b.tenantId ? `${b.name}: відкриваємо…` : b.name}</span>
+                  <span className="text-[15px] font-semibold">{pendingId === b.tenantId ? t("picker.opening", { name: b.name }) : b.name}</span>
                   <span className="text-[13px] text-(--muted)">
-                    {ROLE_LABEL[b.role] ?? b.role}
-                    {isLast ? ", востаннє обраний" : ""}
+                    {isLast ? t("picker.last", { role: roleName(b.role) }) : roleName(b.role)}
                   </span>
                 </button>
               </li>
@@ -124,7 +128,7 @@ export function BusinessPicker({
           })}
         </ul>
         <button type="button" onClick={onBack} className="min-h-11 cursor-pointer rounded-xl border-0 bg-transparent text-sm font-semibold text-(--accent)">
-          Назад до входу
+          {t("picker.back")}
         </button>
       </div>
     </AuthCard>

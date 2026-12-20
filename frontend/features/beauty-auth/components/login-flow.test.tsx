@@ -120,7 +120,7 @@ describe("вибір бізнесу (§31.3)", () => {
     expect(items[0]).toHaveTextContent("Beta");
     const first = screen.getAllByRole("button").find((b) => b.textContent?.includes("Beta"))!;
     expect(first).toHaveAttribute("aria-current", "true");
-    expect(first).toHaveFocus();
+    await waitFor(() => expect(first).toHaveFocus()); // фокус ставить effect після рендера
   });
 
   it("401 login_ticket_invalid -> «Час вибору минув» і повернення до форми", async () => {

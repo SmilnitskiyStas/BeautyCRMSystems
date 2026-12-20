@@ -9,7 +9,7 @@ import {
   useApproveAiRequest,
   useSendAiChatMessage,
 } from "../hooks/use-beauty-admin";
-import { money } from "../format";
+import { useFormat, useLocale, useT } from "@/lib/i18n";
 import { overallStatusText } from "../ai-settings/messages";
 import type { AiPromoPlan, PromoGoalId } from "../types";
 import { Badge, Card, PrimaryButton, PageHeader, QueryState, SecondaryButton, Table, TD, Tabs, TextLink } from "./ui";
@@ -17,6 +17,7 @@ import { Badge, Card, PrimaryButton, PageHeader, QueryState, SecondaryButton, Ta
 type Tab = "req" | "chat" | "promo";
 
 function RequestsTab() {
+  const t = useT("aiSettings");
   const q = useAiRequests();
   const approve = useApproveAiRequest();
   const [selectedId, setSelectedId] = useState("r1");
@@ -28,7 +29,7 @@ function RequestsTab() {
       {cur ? (
         <div className="flex flex-wrap items-start gap-6">
           <Card className="flex flex-[1_1_320px] flex-col gap-2.5">
-            <h2 className="text-lg font-semibold">Вхідні заявки</h2>
+            <h2 className="text-lg font-semibold">{t("requests.title")}</h2>
             {list.map((r) => (
               <button
                 key={r.id}
@@ -43,7 +44,7 @@ function RequestsTab() {
                 </span>
                 <span className="text-[13px] text-(--muted)">{r.text}</span>
                 <Badge tone={r.replied ? "ok" : "now"} className="self-start !px-2 !py-0.5 !text-xs">
-                  {r.replied ? "Відповідь надіслано" : "Нова"}
+                  {r.replied ? t("requests.replied") : t("requests.new")}
                 </Badge>
               </button>
             ))}
@@ -54,17 +55,17 @@ function RequestsTab() {
               <Badge tone="vip">{cur.intent}</Badge>
             </div>
             <div className="rounded-xl bg-(--page) p-3.5 text-sm">{cur.text}</div>
-            <div className="text-[13px] font-semibold text-(--muted)">Чернетка відповіді від AI</div>
-            <div className="rounded-xl border-2 border-(--line-strong) p-3.5 text-[15px] leading-snug">{cur.reply}</div>
+            <div className="text-[13px] font-semibold text-(--muted)">{t("requests.draft")}</div>
+            <div className="rounded-xl border-2 border-(--line-strong) p-3.5 text-[15px] leading-snug">{cur.status ? t("requests.status", { status: cur.status }) : cur.reply}</div>
             <div className="flex flex-wrap items-center gap-2">
               <PrimaryButton disabled={cur.replied || approve.isPending} onClick={() => approve.mutate(cur.id)}>
-                {cur.replied ? "Надіслано" : approve.isPending ? "Надсилаємо…" : "Надіслати відповідь"}
+                {cur.replied ? t("requests.sent") : approve.isPending ? t("requests.sending") : t("requests.send")}
               </PrimaryButton>
-              <SecondaryButton>Редагувати</SecondaryButton>
-              <TextLink href="/beauty/calendar">Відкрити календар майстра</TextLink>
-              <TextLink href="/beauty/channels">Налаштувати канали</TextLink>
+              <SecondaryButton>{t("requests.edit")}</SecondaryButton>
+              <TextLink href="/beauty/calendar">{t("requests.openCalendar")}</TextLink>
+              <TextLink href="/beauty/channels">{t("requests.channels")}</TextLink>
             </div>
-            {approve.isError ? <p role="alert" className="text-sm text-[#8A1F1F]">Не вдалося надіслати відповідь.</p> : null}
+            {approve.isError ? <p role="alert" className="text-sm text-[#8A1F1F]">{t("requests.sendFailed")}</p> : null}
           </Card>
         </div>
       ) : null}
@@ -73,6 +74,7 @@ function RequestsTab() {
 }
 
 function ChatTab() {
+  const t = useT("aiSettings");
   const q = useAiChat();
   const send = useSendAiChatMessage();
   return (
@@ -81,7 +83,7 @@ function ChatTab() {
         <div className="flex flex-wrap items-start gap-6">
           <Card className="flex flex-[999_1_440px] flex-col gap-3">
             <h2 className="text-lg font-semibold">{q.data.clientName} · {q.data.channel}</h2>
-            <div role="log" aria-label="Розмова" className="flex flex-col gap-2 rounded-xl bg-(--page) p-3.5">
+            <div role="log" aria-label={t("chat.log")} className="flex flex-col gap-2 rounded-xl bg-(--page) p-3.5">
               {q.data.messages.map((m, i) => (
                 <div
                   key={i}
@@ -91,7 +93,7 @@ function ChatTab() {
                 </div>
               ))}
             </div>
-            <div className="text-[13px] font-semibold text-(--muted)">Підказки AI: натисніть, щоб надіслати</div>
+            <div className="text-[13px] font-semibold text-(--muted)">{t("chat.suggestions")}</div>
             <div className="flex flex-col gap-2">
               {q.data.suggestions.map((s) => (
                 <button
@@ -107,7 +109,7 @@ function ChatTab() {
             </div>
           </Card>
           <aside className="flex min-w-0 flex-[1_1_300px] flex-col gap-2.5 rounded-2xl bg-white p-5">
-            <h2 className="text-lg font-semibold">Контекст для відповіді</h2>
+            <h2 className="text-lg font-semibold">{t("chat.context")}</h2>
             {q.data.context.map((c) => (
               <div key={c.label} className="flex justify-between gap-3 text-sm">
                 <span className="text-(--muted)">{c.label}</span>
@@ -115,7 +117,7 @@ function ChatTab() {
               </div>
             ))}
             {q.data.warning ? <div role="note" className="rounded-xl bg-[#FFF1CC] p-3 text-[13px] text-[#5C3900]">{q.data.warning}</div> : null}
-            <TextLink href="/beauty/clients/oc">Відкрити профіль клієнта</TextLink>
+            <TextLink href="/beauty/clients/oc">{t("chat.openProfile")}</TextLink>
           </aside>
         </div>
       ) : null}
@@ -124,6 +126,8 @@ function ChatTab() {
 }
 
 function PromoPlanView({ plan }: { plan: AiPromoPlan }) {
+  const t = useT("aiSettings");
+  const { money } = useFormat();
   const [text, setText] = useState<string | null>(null);
   const [segs, setSegs] = useState<string[] | null>(null);
   const textId = useId();
@@ -135,8 +139,8 @@ function PromoPlanView({ plan }: { plan: AiPromoPlan }) {
     <div className="flex flex-wrap items-start gap-6">
       <section className="flex min-w-0 flex-[999_1_480px] flex-col gap-5">
         <Card as="div" className="flex flex-col gap-2.5">
-          <h2 className="text-lg font-semibold">Рекомендована ціна: −{plan.percent}%</h2>
-          <Table headers={["Послуга", "Зараз", "З акцією"]} minWidth={420}>
+          <h2 className="text-lg font-semibold">{t("promo.price", { percent: plan.percent })}</h2>
+          <Table headers={[t("promo.service"), t("promo.now"), t("promo.withPromo")]} minWidth={420}>
             {plan.rows.map((r) => (
               <tr key={r.name} className="border-t border-(--line)">
                 <td className={`${TD} font-semibold`}>{r.name}</td>
@@ -145,10 +149,10 @@ function PromoPlanView({ plan }: { plan: AiPromoPlan }) {
               </tr>
             ))}
           </Table>
-          <div className="text-[13px] text-(--muted)">Діє: {plan.when}</div>
+          <div className="text-[13px] text-(--muted)">{t("promo.when", { when: plan.when })}</div>
         </Card>
         <Card as="div" className="flex flex-col gap-2.5">
-          <label htmlFor={textId} className="text-lg font-semibold">Текст оголошення</label>
+          <label htmlFor={textId} className="text-lg font-semibold">{t("promo.text")}</label>
           <textarea
             id={textId}
             rows={5}
@@ -161,8 +165,8 @@ function PromoPlanView({ plan }: { plan: AiPromoPlan }) {
 
       <aside className="flex min-w-0 flex-[1_1_340px] flex-col gap-5">
         <Card as="div" className="flex flex-col gap-2.5">
-          <h2 className="text-lg font-semibold">Кому надіслати</h2>
-          <div className="text-[13px] text-(--muted)">AI підібрав групи клієнтів під мету акції. Групи можна змінити.</div>
+          <h2 className="text-lg font-semibold">{t("promo.audience")}</h2>
+          <div className="text-[13px] text-(--muted)">{t("promo.audienceNote")}</div>
           {plan.segments.map((s) => {
             const on = selected.includes(s.id);
             return (
@@ -182,19 +186,19 @@ function PromoPlanView({ plan }: { plan: AiPromoPlan }) {
             );
           })}
           <div className="flex justify-between border-t border-(--line) pt-2.5 text-[15px] font-semibold">
-            <span>Охоплення</span>
-            <span aria-live="polite">{reach} клієнтів</span>
+            <span>{t("promo.reach")}</span>
+            <span aria-live="polite">{t("promo.reachCount", { n: reach })}</span>
           </div>
         </Card>
         <Card as="div" className="flex flex-col gap-2.5">
-          <h2 className="text-lg font-semibold">Запуск розсилки</h2>
-          <PrimaryButton href="/beauty/campaigns/new">Створити розсилку</PrimaryButton>
+          <h2 className="text-lg font-semibold">{t("promo.launch")}</h2>
+          <PrimaryButton href="/beauty/campaigns/new">{t("promo.create")}</PrimaryButton>
           <p className="m-0 text-[13px] text-(--muted)">
-            Розсилку запускаєте ви в майстрі: оберіть акцію, перегляньте аудиторію (лише кількості, без імен) і підтвердьте відправку. Розсилки від ШІ без вашого підтвердження не надсилаються. Автоматичні ШІ-чернетки з&apos;являться пізніше.
+            {t("promo.note")}
           </p>
-          <TextLink href="/beauty/campaigns">Усі розсилки</TextLink>
-          <TextLink href="/beauty/promos">Налаштувати в розділі «Ціни та акції»</TextLink>
-          <div className="text-[13px] text-(--muted)">AI лише пропонує. Ціни, текст і список клієнтів ви підтверджуєте самі.</div>
+          <TextLink href="/beauty/campaigns">{t("promo.all")}</TextLink>
+          <TextLink href="/beauty/promos">{t("promo.configure")}</TextLink>
+          <div className="text-[13px] text-(--muted)">{t("promo.confirmNote")}</div>
         </Card>
       </aside>
     </div>
@@ -202,6 +206,7 @@ function PromoPlanView({ plan }: { plan: AiPromoPlan }) {
 }
 
 function PromoTab() {
+  const t = useT("aiSettings");
   const [goal, setGoal] = useState<PromoGoalId>("fill");
   const q = useAiPromoPlan(goal);
   const goalId = useId();
@@ -210,7 +215,7 @@ function PromoTab() {
       {q.data ? (
         <div className="flex flex-col gap-5">
           <Card as="div" className="flex flex-col gap-2.5">
-            <label htmlFor={goalId} className="text-lg font-semibold">Мета акції</label>
+            <label htmlFor={goalId} className="text-lg font-semibold">{t("promo.goal")}</label>
             <select
               id={goalId}
               value={goal}
@@ -233,32 +238,35 @@ function PromoTab() {
 
 /** Банер, коли ШІ вимкнено (`status.chat.state=unavailable`, §20.9): тихий, якщо налаштувань не вдалося отримати. */
 function AiUnavailableBanner() {
+  const t = useT("aiSettings");
+  const locale = useLocale();
   const q = useAiSettings();
   const status = q.data?.status.chat;
   if (!status || status.state !== "unavailable") return null;
   return (
     <div role="status" className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-xl bg-[#FFF1CC] px-4 py-2.5 text-sm text-[#5C3900]">
-      <span>{overallStatusText(status)}</span>
-      <TextLink href="/beauty/settings#ai">Налаштування ШІ</TextLink>
+      <span>{overallStatusText(status, t, locale)}</span>
+      <TextLink href="/beauty/settings#ai">{t("screen.settingsLink")}</TextLink>
     </div>
   );
 }
 
 export function AiScreen() {
+  const t = useT("aiSettings");
   const [tab, setTab] = useState<Tab>("req");
   return (
     <>
       <PageHeader
-        title="AI-асистент"
-        subtitle="Заявки, спілкування з клієнтами та допомога з акціями"
+        title={t("screen.title")}
+        subtitle={t("screen.subtitle")}
         actions={
           <Tabs
             value={tab}
             onChange={setTab}
             tabs={[
-              { id: "req", label: "Заявки" },
-              { id: "chat", label: "Спілкування з клієнтами" },
-              { id: "promo", label: "Допомога з акцією" },
+              { id: "req", label: t("screen.tabRequests") },
+              { id: "chat", label: t("screen.tabChat") },
+              { id: "promo", label: t("screen.tabPromo") },
             ]}
           />
         }

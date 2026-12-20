@@ -1,22 +1,26 @@
-import { donutSegments, pctText, SOURCE_COLOR, SOURCE_LABEL, sourceRows } from "../../analytics/breakdown";
+"use client";
+
+import { donutSegments, pctText, SOURCE_COLOR, sourceRows } from "../../analytics/breakdown";
+import { useT } from "@/lib/i18n";
 import type { NetworkBreakdown } from "../../types";
 import { OverviewCard } from "../overview/card";
 
 /** «Джерела записів»: SVG-донат (`role="img"` з числами в підписі), список джерел і підсумок нових/постійних клієнтів. */
 export function SourceDonut({ breakdown }: { breakdown: NetworkBreakdown }) {
+  const t = useT("analytics");
   const rows = sourceRows(breakdown);
   const total = rows.reduce((a, r) => a + r.appointments, 0);
   const segs = donutSegments(rows);
   const R = 15.9155; // довжина кола = 100
-  const label = `Джерела записів, усього ${total}: ${rows.map((r) => `${SOURCE_LABEL[r.source]} ${pctText(r.share)} (${r.appointments})`).join(", ")}`;
+  const label = t("sources.aria", { total, list: rows.map((r) => `${t(`source.${r.source}`)} ${pctText(r.share)} (${r.appointments})`).join(", ") });
   return (
     <OverviewCard className="flex h-full flex-col gap-5">
       <div>
-        <h2 className="t-hl-sm text-(--ink)">Джерела записів</h2>
-        <p className="t-body-sm mt-1 text-(--outline)">Усі статуси записів</p>
+        <h2 className="t-hl-sm text-(--ink)">{t("sources.title")}</h2>
+        <p className="t-body-sm mt-1 text-(--outline)">{t("sources.subtitle")}</p>
       </div>
       {total === 0 ? (
-        <p className="t-body-md m-0 text-(--on-surface-variant)">За цей період записів немає.</p>
+        <p className="t-body-md m-0 text-(--on-surface-variant)">{t("sources.empty")}</p>
       ) : (
         <>
           <div className="relative mx-auto size-40">
@@ -38,15 +42,15 @@ export function SourceDonut({ breakdown }: { breakdown: NetworkBreakdown }) {
             </svg>
             <div aria-hidden="true" className="absolute inset-0 flex flex-col items-center justify-center">
               <span className="t-hl-sm text-(--ink)">{total}</span>
-              <span className="t-label-sm text-(--outline)">записів</span>
+              <span className="t-label-sm text-(--outline)">{t("sources.center")}</span>
             </div>
           </div>
-          <ul className="m-0 flex list-none flex-col gap-2.5 p-0" aria-label="Джерела записів">
+          <ul className="m-0 flex list-none flex-col gap-2.5 p-0" aria-label={t("sources.title")}>
             {rows.map((r) => (
               <li key={r.source} className="flex items-center justify-between gap-3">
                 <span className="t-label-lg flex items-center gap-2 text-(--ink)">
                   <span aria-hidden="true" className="size-2.5 rounded-full" style={{ background: SOURCE_COLOR[r.source] }} />
-                  {SOURCE_LABEL[r.source]}
+                  {t(`source.${r.source}`)}
                 </span>
                 <span className="t-label-lg text-(--ink)">
                   {pctText(r.share)} <span className="text-(--outline)">· {r.appointments}</span>
@@ -57,7 +61,11 @@ export function SourceDonut({ breakdown }: { breakdown: NetworkBreakdown }) {
         </>
       )}
       <p className="t-body-md m-0 border-t border-(--line) pt-4 text-(--on-surface-variant)" data-testid="client-split">
-        <span className="font-semibold text-(--ink)">{breakdown.newClients}</span> нових / <span className="font-semibold text-(--ink)">{breakdown.returningClients}</span> постійних клієнтів
+        {t.rich("sources.split", {
+          b: (chunks) => <span className="font-semibold text-(--ink)">{chunks}</span>,
+          fresh: breakdown.newClients,
+          returning: breakdown.returningClients,
+        })}
       </p>
     </OverviewCard>
   );

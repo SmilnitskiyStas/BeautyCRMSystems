@@ -1,0 +1,121 @@
+{
+  "marketingConsent": {
+    "label": "Klient wyraził zgodę na otrzymywanie wiadomości marketingowych",
+    "channelHint": "Zgoda obowiązuje osobno dla każdego kanału: {channels}."
+  },
+  "callConsent": {
+    "at": "Zgoda na kontakt telefoniczny: {date}",
+    "none": "Brak zgody na kontakt telefoniczny"
+  },
+  "consent": {
+    "title": "Zgoda marketingowa",
+    "unset": "Jeszcze nie wybrano",
+    "level": {
+      "full": "Pełne informacje",
+      "selective": "Tylko promocje na moje usługi",
+      "none": "Wysyłki wyłączone"
+    },
+    "levelShort": {
+      "full": "pełne informacje",
+      "selective": "tylko promocje na usługi klienta",
+      "none": "wysyłki wyłączone"
+    },
+    "source": {
+      "chat": "Wybór klienta w bocie",
+      "admin": "Zmiana przez administratora",
+      "stop": "Klient napisał „Stop”"
+    },
+    "basis": {
+      "written": "Pisemna zgoda klienta",
+      "in_person": "Zgoda wyrażona osobiście w salonie",
+      "other": "Inna podstawa"
+    },
+    "basisInline": {
+      "written": "pisemna zgoda klienta",
+      "in_person": "zgoda wyrażona osobiście w salonie",
+      "other": "inna podstawa"
+    },
+    "textVersion": "Wersja treści zgody: {version}",
+    "neverGiven": "Klient nie wyraził ani nie wycofał zgody.",
+    "offeredAt": "Propozycję w bocie pokazano {date}.",
+    "notOffered": "Propozycja w bocie nie była jeszcze pokazana.",
+    "raise": "Rozszerz zgodę…",
+    "raiseSubmit": "Rozszerz zgodę",
+    "raiseForm": "Rozszerzenie zgody",
+    "grantUnavailable": "Nie można rozszerzyć zgody za klienta: może to zrobić tylko sam klient w bocie (komenda /marketing). Można obniżyć poziom lub wyłączyć wysyłki.",
+    "raiseWarning": "Zgodę zwykle wyraża sam klient w bocie. Rozszerzaj ją tylko na podstawie potwierdzenia od klienta: podstawa i notatka zostaną zapisane w dzienniku.",
+    "newLevel": "Nowy poziom",
+    "basisLabel": "Podstawa",
+    "basisPick": "Wybierz podstawę",
+    "basisRequired": "Wybierz podstawę.",
+    "noteLabel": "Notatka do podstawy (do {max} znaków)",
+    "noteRequired": "Dodaj notatkę do podstawy.",
+    "disabledDone": "Wysyłki dla klienta wyłączone.",
+    "loweredDone": "Poziom zgody obniżono do „tylko promocje”.",
+    "raisedDone": "Zgodę rozszerzono. Podstawę zapisano w dzienniku.",
+    "disableTitle": "Wyłączyć wysyłki dla klienta?",
+    "keepPromosTitle": "Zostawić tylko promocje?",
+    "disableText": "Klient nie będzie już otrzymywać promocji ani aktualności. Przypomnienia o wizytach będą działać jak dotąd. Przywrócić wysyłki może tylko sam klient w bocie.",
+    "keepPromosText": "Klient będzie otrzymywać tylko promocje na usługi, z których korzysta, bez aktualności. Pełny poziom może przywrócić tylko sam klient w bocie.",
+    "eventNotChosen": "nie wybrano",
+    "eventAdminNamed": "administrator {name}",
+    "eventAdmin": "administrator",
+    "eventStop": "„Stop” od klienta",
+    "eventClient": "klient w bocie",
+    "eventBasis": ", podstawa: {basis}"
+  },
+  "cancellation": {
+    "free": "Bezpłatne odwołanie wizyty wcześniej niż {h} godz. przed terminem.",
+    "earlier": "Przy wcześniejszym odwołaniu — zwrot {p}%.",
+    "late": "Przy odwołaniu na {h} godz. lub mniej przed wizytą — zwrot {p}%.",
+    "fee": "Potrącana jest prowizja {p}%."
+  },
+  "telegram": {
+    "consent": "Włączasz służbowe powiadomienia magazynowe w Telegramie od bota {bot}. Zapiszemy identyfikator Twojego czatu Telegram w postaci zaszyfrowanej wyłącznie w celu wysyłania tych powiadomień: salon, produkt, ilość, termin ważności. Dane klientów nie są przesyłane w powiadomieniach. Wiadomości są przekazywane przez usługę Telegram. Powiadomienia można w każdej chwili wyłączyć w panelu lub poleceniem /stop w bocie — identyfikator czatu zostanie usunięty.",
+    "yourSalonBot": "Twojego salonu",
+    "namedBot": "„{name}”",
+    "agree": "Akceptuję powyższe warunki"
+  },
+  "telegramError": {
+    "consent_required": "Potwierdź zgodę na przetwarzanie identyfikatora czatu",
+    "consent_version_outdated": "Treść zgody została zaktualizowana — przeczytaj ją ponownie"
+  },
+  "feedback": {
+    "marker": "[PLACEHOLDER Q8]",
+    "dataNotice": "{marker} Zgłoszenie trafia do twórców platformy wraz z Twoim imieniem, adresem e-mail, nazwą salonu i stroną, z której je wysłano. Ostateczny tekst o przetwarzaniu danych zatwierdzi właściciel."
+  },
+  "segment": {
+    "all_consented": {
+      "label": "Wszyscy ze zgodą",
+      "hint": "Wszyscy klienci salonu; wiadomość otrzymają tylko osoby, które wyraziły zgodę."
+    }
+  },
+  "excluded": {
+    "unsubscribed": {
+      "label": "Wypisani",
+      "hint": "Klient wyłączył wiadomości marketingowe lub napisał słowo rezygnacji."
+    },
+    "noConsent": {
+      "label": "Bez zgody",
+      "hint": "Klient nie zdecydował jeszcze, czy chce otrzymywać promocje."
+    },
+    "levelMismatch": {
+      "label": "Inny zakres zgody",
+      "hint": "Klient otrzymuje tylko promocje na swoje usługi, a ta kampania ich nie dotyczy."
+    }
+  },
+  "skip": {
+    "no_consent": "Pominięto: brak zgody",
+    "unsubscribed": "Pominięto: rezygnacja z wiadomości",
+    "level_mismatch": "Pominięto: inny zakres zgody",
+    "consent_withdrawn": "Pominięto: zgoda wycofana"
+  },
+  "campaign": {
+    "disabledText": "Kampanie i kody rabatowe nie są włączone dla tego salonu. Aby je włączyć, skontaktuj się z pomocą techniczną. Zgody marketingowe klientów można sprawdzić w karcie klienta.",
+    "listSubtitle": "Promocje i aktualności dla klientów w Telegramie: tylko za zgodą i dopiero po potwierdzeniu.",
+    "wizardSubtitle": "Kampania trafi tylko do klientów ze zgodą i dopiero po potwierdzeniu.",
+    "newsHint": "Tekst bez rabatu. Otrzymają go tylko klienci z pełną zgodą.",
+    "unsubscribed": "Rezygnacje",
+    "unsubscribedNote": "po kampanii"
+  }
+}

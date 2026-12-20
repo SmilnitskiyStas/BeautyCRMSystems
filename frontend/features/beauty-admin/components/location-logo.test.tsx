@@ -13,7 +13,7 @@ vi.mock("../api", () => ({
 
 import { LocationAvatar, LocationLogoBlock, locationInitials } from "./location-logo";
 
-const base: BeautyLocation = { id: "c", name: "Beauty Центр", logoUrl: null };
+const base: BeautyLocation = { id: "c", name: "Beauty Центр", timezone: "Europe/Kyiv", currency: "UAH", logoUrl: null };
 const withLogo: BeautyLocation = { ...base, logoUrl: "https://cdn.example/p/abc-400.webp" };
 const png = new File(["x"], "a.png", { type: "image/png" });
 

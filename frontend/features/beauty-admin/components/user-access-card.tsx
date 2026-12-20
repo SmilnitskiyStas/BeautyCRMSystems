@@ -17,12 +17,14 @@ import type { AccessSaveResult, PermissionValues, TeamUser } from "../team/types
 import { AccessEditor } from "./access-editor";
 import { ClampNote, ConfirmActionDialog, ConfirmChangesDialog } from "./access-dialogs";
 import { Badge, Card, FIELD_INPUT, FIELD_LABEL, PrimaryButton, QueryState, SecondaryButton } from "./ui";
-import { humanizeError } from "@/features/beauty-auth/errors";
+import { useErrorText } from "@/features/beauty-auth/use-error-text";
+import { useT } from "@/lib/i18n";
 
 type Dialog = { kind: "save" | "reset"; result: AccessSaveResult } | { kind: "toggle" } | null;
 
 /** Картка користувача: роль, блоки прав, збереження через `dryRun` -> підтвердження зі списком змін -> запис. */
 export function UserAccessCard({ user, onClose }: { user: TeamUser; onClose: () => void }) {
+  const t = useT("team");
   const access = useUserAccess(user.id);
   const catalog = useAccessCatalog();
   return (
@@ -34,7 +36,7 @@ export function UserAccessCard({ user, onClose }: { user: TeamUser; onClose: () 
           </h2>
           <p className="m-0 text-sm text-(--muted)">{user.email}</p>
         </div>
-        <SecondaryButton onClick={onClose}>Закрити картку</SecondaryButton>
+        <SecondaryButton onClick={onClose}>{t("card.close")}</SecondaryButton>
       </div>
       <QueryState
         isPending={access.isPending || catalog.isPending}
@@ -61,6 +63,8 @@ function Editor({
   catalog: NonNullable<ReturnType<typeof useAccessCatalog>["data"]>;
   refetch: () => void;
 }) {
+  const t = useT("team");
+  const errorText = useErrorText();
   const [draft, setDraft] = useState<PermissionValues>({});
   const [role, setRole] = useState<Role>(a.role);
   const [dialog, setDialog] = useState<Dialog>(null);
@@ -78,7 +82,7 @@ function Editor({
   const changes = useMemo(() => draftChanges(a, draft), [a, draft]);
   const merged = useMemo(() => ({ ...(a.notEditableReason === "owner" ? a.effective : a.granted), ...draft }), [a, draft]);
   // Після зміни ролі сервер спершу застосує пресет, тому локально перевіряємо лише без неї (решту покаже dryRun).
-  const violations = useMemo(() => (roleChanged ? [] : findViolations(catalog.constraints, merged, a.role)), [roleChanged, catalog.constraints, merged, a.role]);
+  const violations = useMemo(() => (roleChanged ? [] : findViolations(catalog.constraints, merged, a.role, t)), [roleChanged, catalog.constraints, merged, a.role, t]);
   const invalid = useMemo(() => new Map(violations.map((v) => [v.permission, v.text])), [violations]);
   const dirty = changes.length > 0 || roleChanged;
 
@@ -90,13 +94,13 @@ function Editor({
     setDraft({});
     setRole(a.role);
     setNotice(null);
-    setErrors([humanizeError(new BeautyApiError(409, "access_version_conflict", ""))]);
+    setErrors([errorText.error(new BeautyApiError(409, "access_version_conflict", ""))]);
     refetch();
   }
 
   function fail(e: unknown, inDialog: boolean) {
     if (e instanceof BeautyApiError && e.status === 409) return onConflict();
-    const msgs = accessErrorMessages(e);
+    const msgs = accessErrorMessages(e, t, errorText.error);
     if (inDialog) setDialogError(msgs.join(" "));
     else setErrors(msgs);
   }
@@ -143,33 +147,33 @@ function Editor({
   const roleOptions = Array.from(new Set<Role>([a.role, ...a.roleOptions]));
   const canChangeRole = a.editable && roleOptions.length > 1;
   const busy = dryRun.isPending || dryReset.isPending;
-  const presetName = roleTitle(a.role);
+  const presetName = roleTitle(a.role, t);
 
   return (
     <>
       <div className="flex flex-wrap items-center gap-2">
-        <Badge tone={a.isActive ? "ok" : "neutral"}>{a.isActive ? "Активний" : "Доступ вимкнено"}</Badge>
-        <span className="text-sm text-(--muted)">Версія доступу: {a.accessVersion}</span>
+        <Badge tone={a.isActive ? "ok" : "neutral"}>{a.isActive ? t("status.active") : t("status.accessOff")}</Badge>
+        <span className="text-sm text-(--muted)">{t("card.version", { version: a.accessVersion })}</span>
       </div>
 
       {!a.editable ? (
         <p role="note" data-testid="not-editable" className="m-0 rounded-xl bg-(--page) px-3 py-2 text-sm">
           {a.notEditableReason === "owner"
-            ? "Директор: права не змінюються й не обмежуються. Нижче показано їхні максимальні рівні."
+            ? t("card.ownerNote")
             : a.notEditableReason === "self"
-              ? "Це ваш власний рядок: змінювати власні права не можна, це робить керівник вище за рангом."
-              : "Цей користувач має однаковий або вищий ранг: змінювати його права не можна."}
+              ? t("card.selfNote")
+              : t("card.rankNote")}
         </p>
       ) : null}
       {a.ownWithoutSpecialist ? (
         <p role="note" className="m-0 rounded-xl bg-[#FFF1CC] px-3 py-2 text-sm text-[#5C3900]">
-          Для рівня «лише свої» потрібен прив&apos;язаний профіль майстра, а його немає: такий доступ дасть порожній результат.
+          {t("card.ownWithoutSpecialist")}
         </p>
       ) : null}
 
       <div className="flex max-w-sm flex-col gap-1.5">
         <label htmlFor={`role-${user.id}`} className={FIELD_LABEL}>
-          Роль
+          {t("fields.role")}
         </label>
         <select
           id={`role-${user.id}`}
@@ -181,18 +185,18 @@ function Editor({
         >
           {roleOptions.map((r) => (
             <option key={r} value={r}>
-              {roleTitle(r)}
+              {roleTitle(r, t)}
             </option>
           ))}
         </select>
         <p id={`role-hint-${user.id}`} className="m-0 text-[13px] text-(--muted)">
           {!canChangeRole
             ? a.editable
-              ? "Роль змінити не можна: доступна лише пара «Адміністратор» і «Заступник». Майстру розширюють доступ правами."
-              : "Роль не змінюється."
+              ? t("card.roleLocked")
+              : t("card.roleFixed")
             : roleChanged
-              ? "Після збереження застосується пресет нової ролі, потім ваші зміни прав."
-              : "Зміна ролі застосовує пресет нової ролі."}
+              ? t("card.roleAfterSave")
+              : t("card.roleHint")}
         </p>
       </div>
 
@@ -200,7 +204,7 @@ function Editor({
         name={`u-${user.id}`}
         catalog={catalog}
         value={(k) => currentValue(a, k, draft)}
-        state={(k, l) => optionState(a, k, l, draft)}
+        state={(k, l) => optionState(a, k, l, draft, t)}
         onChange={(k, l) => setDraft((d) => ({ ...d, [k]: l }))}
         changed={new Set(changes.map((c) => c.permission))}
         invalid={invalid}
@@ -210,7 +214,7 @@ function Editor({
       <div aria-live="polite" className="flex flex-col gap-2">
         {violations.length > 0 ? (
           <div role="alert" className="rounded-xl bg-[#FBE4E4] px-3 py-2 text-sm text-[#8A1F1F]" data-testid="violations">
-            <p className="m-0 font-semibold">Збереження неможливе, поки права суперечать одне одному:</p>
+            <p className="m-0 font-semibold">{t("card.violations")}</p>
             <ul className="m-0 mt-1 list-disc pl-5">
               {violations.map((v) => (
                 <li key={v.permission}>{v.text}</li>
@@ -220,16 +224,16 @@ function Editor({
         ) : null}
         {errors.length > 0 ? (
           <div role="alert" className="rounded-xl bg-[#FBE4E4] px-3 py-2 text-sm text-[#8A1F1F]" data-testid="save-errors">
-            {errors.map((t, i) => (
+            {errors.map((message, i) => (
               <p key={i} className="m-0">
-                {t}
+                {message}
               </p>
             ))}
           </div>
         ) : null}
         {notice ? (
           <div role="status" className="rounded-xl bg-[#DDF3E6] px-3 py-2 text-sm text-[#145A32]" data-testid="saved">
-            Збережено.
+            {t("card.saved")}
             {notice !== "ok" ? <ClampNote clamped={notice.clamped} /> : null}
           </div>
         ) : null}
@@ -240,7 +244,7 @@ function Editor({
           {a.editable ? (
             <>
               <PrimaryButton onClick={() => start("save")} disabled={!dirty || violations.length > 0 || busy}>
-                {dryRun.isPending ? "Перевіряємо…" : "Зберегти зміни…"}
+                {dryRun.isPending ? t("card.checking") : t("card.save")}
               </PrimaryButton>
               <SecondaryButton
                 onClick={() => {
@@ -250,10 +254,10 @@ function Editor({
                 }}
                 disabled={!dirty}
               >
-                Скасувати зміни
+                {t("card.discard")}
               </SecondaryButton>
               <SecondaryButton onClick={() => start("reset")} disabled={busy}>
-                {`Скинути до пресету «${presetName}»…`}
+                {t("card.reset", { name: presetName })}
               </SecondaryButton>
             </>
           ) : null}
@@ -264,7 +268,7 @@ function Editor({
                 setDialog({ kind: "toggle" });
               }}
             >
-              {a.isActive ? "Вимкнути доступ…" : "Відновити доступ…"}
+              {a.isActive ? t("card.disableEllipsis") : t("card.restoreEllipsis")}
             </SecondaryButton>
           ) : null}
         </div>
@@ -272,12 +276,12 @@ function Editor({
 
       {dialog && dialog.kind !== "toggle" ? (
         <ConfirmChangesDialog
-          title={dialog.kind === "save" ? "Підтвердьте зміни доступу" : "Скинути права до пресету?"}
+          title={dialog.kind === "save" ? t("card.confirmSaveTitle") : t("card.confirmResetTitle")}
           userName={user.fullName}
           changes={dialog.result.changes}
           roleChange={dialog.result.roleChange}
           clamped={dialog.result.clamped}
-          confirmLabel={dialog.kind === "save" ? "Підтвердити і зберегти" : "Скинути права"}
+          confirmLabel={dialog.kind === "save" ? t("card.confirmSave") : t("card.confirmReset")}
           busy={save.isPending || reset.isPending}
           error={dialogError}
           onConfirm={confirm}
@@ -286,8 +290,8 @@ function Editor({
       ) : null}
       {dialog && dialog.kind === "toggle" ? (
         <ConfirmActionDialog
-          title={a.isActive ? "Вимкнути доступ?" : "Відновити доступ?"}
-          confirmLabel={a.isActive ? "Вимкнути доступ" : "Відновити доступ"}
+          title={a.isActive ? t("card.disableTitle") : t("card.restoreTitle")}
+          confirmLabel={a.isActive ? t("card.disable") : t("card.restore")}
           busy={toggle.isPending}
           error={dialogError}
           onConfirm={confirmToggle}
@@ -295,8 +299,8 @@ function Editor({
         >
           <p className="m-0">
             {a.isActive
-              ? `${user.fullName} одразу втратить вхід у систему, активні сесії завершаться, а запрошення, які він видав, буде скасовано.`
-              : `${user.fullName} знову зможе входити. Права лишаються такими, як були.`}
+              ? t("card.disableInfo", { name: user.fullName })
+              : t("card.restoreInfo", { name: user.fullName })}
           </p>
         </ConfirmActionDialog>
       ) : null}

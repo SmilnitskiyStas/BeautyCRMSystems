@@ -1,13 +1,11 @@
-import type { AppointmentSource, BreakdownPayment, BreakdownSource, NetworkBreakdown, NetworkSeries, PaymentMethod, SeriesPoint } from "../types";
-import { money, moneyExact } from "../format";
+import type { AppointmentSource, BreakdownPayment, BreakdownSource, NetworkBreakdown, NetworkSeries, SeriesPoint } from "../types";
 import { thousands } from "./series";
+import { UK_ANALYTICS, type AnalyticsText } from "./text";
 
 /** Похідні величини екрана «Аналітика» з `NetworkBreakdown` і `NetworkSeries`: чисті функції, без запитів. */
 
-export const SOURCE_LABEL: Record<AppointmentSource, string> = { admin: "Адмін", online: "Онлайн-запис", telegram: "Telegram", instagram: "Instagram" };
 /** Кольори сегментів донату: токени Atelier (контраст ≥ 3:1 до білого для графіки). */
 export const SOURCE_COLOR: Record<AppointmentSource, string> = { admin: "var(--accent)", online: "var(--secondary)", telegram: "var(--cat-blue)", instagram: "var(--cat-rose)" };
-export const PAYMENT_LABEL: Record<PaymentMethod, string> = { card: "Картка", cash: "Готівка" };
 
 /** Частка 0..1; при нульовому знаменнику 0. */
 export const share = (v: number, total: number): number => (total > 0 ? v / total : 0);
@@ -22,11 +20,11 @@ export interface CategoryRow {
   share: number;
 }
 
-export function categoryRows(b: NetworkBreakdown): CategoryRow[] {
+export function categoryRows(b: NetworkBreakdown, { t }: AnalyticsText = UK_ANALYTICS): CategoryRow[] {
   const total = b.categories.reduce((a, c) => a + c.revenue, 0);
   return [...b.categories]
     .sort((a, c) => c.revenue - a.revenue)
-    .map((c) => ({ category: c.category, label: c.category?.trim() || "Без категорії", revenue: c.revenue, completed: c.completed, share: share(c.revenue, total) }));
+    .map((c) => ({ category: c.category, label: c.category?.trim() || t("noCategory"), revenue: c.revenue, completed: c.completed, share: share(c.revenue, total) }));
 }
 
 export interface SourceRow extends BreakdownSource {
@@ -65,8 +63,6 @@ export function donutSegments(rows: { share: number }[]): { dash: number; offset
 
 export type ChartMetric = "revenue" | "appointments" | "avg" | "net";
 
-export const METRIC_LABEL: Record<ChartMetric, string> = { revenue: "Виручка", appointments: "Записи", avg: "Середній чек", net: "Чистий дохід" };
-
 /** Чи віддав backend чистий дохід по точках (§24.6.2): інакше метрики «Чистий дохід» немає. */
 export const hasNetIncome = (series: NetworkSeries): boolean => series.points.some((p) => p.netIncome !== undefined);
 
@@ -83,11 +79,13 @@ export function metricValue(p: SeriesPoint, m: ChartMetric): number {
   }
 }
 
-/** Короткий підпис значення на осі й біля точки: гривні в тисячах, записи - цілі. */
-export const metricShort = (v: number, m: ChartMetric): string => `${v < 0 ? "−" : ""}${m === "appointments" ? Math.abs(v) : m === "avg" ? Math.round(Math.abs(v)) : thousands(Math.abs(v))}`;
+/** Короткий підпис значення на осі й біля точки: гроші в тисячах, записи - цілі. */
+export const metricShort = (v: number, m: ChartMetric, tx: AnalyticsText = UK_ANALYTICS): string =>
+  `${v < 0 ? "−" : ""}${m === "appointments" ? Math.abs(v) : m === "avg" ? Math.round(Math.abs(v)) : thousands(Math.abs(v), tx)}`;
 
 /** Повний підпис значення для зчитувачів і підказок. */
-export const metricFull = (v: number, m: ChartMetric): string => (m === "appointments" ? String(v) : m === "avg" ? money(v) : moneyExact(v));
+export const metricFull = (v: number, m: ChartMetric, { fmt }: AnalyticsText = UK_ANALYTICS): string =>
+  m === "appointments" ? String(v) : m === "avg" ? fmt.money(v) : fmt.moneyExact(v);
 
 export interface ChartGeometry {
   /** Верхня й нижня межі осі Y (включно з 0). */

@@ -3,8 +3,10 @@
 import { useEffect, useRef, useState } from "react";
 import { useCreatePromotion, useLocations, usePriceList, usePromoPreview } from "../hooks/use-beauty-admin";
 import { useCreateCoupon } from "../hooks/use-marketing";
-import { addDaysIso, money, todayIso } from "../format";
-import { couponFormErrors, humanizeMarketingError, humanizePromoError, promoPeriodError, ymdToDmy } from "../marketing/logic";
+import { useFormat, useT } from "@/lib/i18n";
+import { addDaysIso, todayIso } from "../format";
+import { useMarketingErrorText } from "../use-i18n-helpers";
+import { couponFormErrors, promoPeriodError, ymdToDmy } from "../marketing/logic";
 import { dateToIso } from "../marketing/wizard";
 import type { CouponInput, PromoDraft } from "../types";
 import { AccessFields, type AccessValue } from "./promo-access";
@@ -29,6 +31,10 @@ export interface CreatedPromo {
 
 /** Форма «Нова акція» (відкривається кнопкою «Додати акцію»): назва, знижка, заклади, послуги, доступ/код, період. */
 export function PromoForm({ marketingOn, onClose, onCreated }: { marketingOn: boolean; onClose: () => void; onCreated: (c: CreatedPromo) => void }) {
+  const t = useT("promos");
+  const common = useT("common");
+  const fmt = useFormat();
+  const errorText = useMarketingErrorText();
   const [today] = useState(() => todayIso());
   const [name, setName] = useState("");
   const [percent, setPercent] = useState(20);
@@ -56,10 +62,10 @@ export function PromoForm({ marketingOn, onClose, onCreated }: { marketingOn: bo
   const codeOnly = marketingOn && access.access === "code_only";
   // Строк коду за замовчуванням збігається з періодом акції.
   const couponPeriod = { from: access.from || from, to: access.to || to };
-  const couponErrors = codeOnly ? couponFormErrors({ code: access.code, maxUses: access.maxUses, ...couponPeriod }) : {};
-  const periodError = promoPeriodError(from, to, today);
+  const couponErrors = codeOnly ? couponFormErrors({ code: access.code, maxUses: access.maxUses, ...couponPeriod }, t) : {};
+  const periodError = promoPeriodError(from, to, today, t);
   const canLaunch = name.trim().length > 0 && locationIds.length > 0 && serviceIds.length > 0 && !periodError && Object.keys(couponErrors).length === 0;
-  const hint = !name.trim() ? "Вкажіть назву акції." : locationIds.length === 0 ? "Оберіть хоча б один заклад." : serviceIds.length === 0 ? "Оберіть хоча б одну послугу." : null;
+  const hint = !name.trim() ? t("form.nameHint") : locationIds.length === 0 ? t("form.locationHint") : serviceIds.length === 0 ? t("form.serviceHint") : null;
   const draft: PromoDraft = { name: name.trim(), percent, locationIds, serviceIds, from, to, access: codeOnly ? "code_only" : "public" };
 
   async function launch() {
@@ -82,7 +88,7 @@ export function PromoForm({ marketingOn, onClose, onCreated }: { marketingOn: bo
       await createCoupon.mutateAsync(input);
       onCreated(base);
     } catch (e) {
-      onCreated({ ...base, couponError: humanizeMarketingError(e, "Не вдалося створити код."), couponInput: input });
+      onCreated({ ...base, couponError: errorText.marketing(e, t("couponError")), couponInput: input });
     }
   }
 
@@ -91,21 +97,21 @@ export function PromoForm({ marketingOn, onClose, onCreated }: { marketingOn: bo
   return (
     <div className="grid items-start gap-5 rounded-2xl border border-(--line-strong) bg-white p-5 lg:grid-cols-[minmax(0,1fr)_320px]">
       <form
-        aria-label="Нова акція"
+        aria-label={t("form.title")}
         className="flex min-w-0 flex-col gap-[18px]"
         onSubmit={(e) => {
           e.preventDefault();
           if (canLaunch && !busy) void launch();
         }}
       >
-        <h2 className="text-lg font-semibold">Нова акція</h2>
+        <h2 className="text-lg font-semibold">{t("form.title")}</h2>
         <div className="flex flex-col gap-1.5">
-          <label htmlFor="promo-name" className={FIELD_LABEL}>Назва</label>
-          <input ref={nameRef} id="promo-name" type="text" maxLength={200} placeholder="Наприклад, «Осінній манікюр»" value={name} onChange={(e) => setName(e.target.value)} className={FIELD_INPUT} />
+          <label htmlFor="promo-name" className={FIELD_LABEL}>{t("form.name")}</label>
+          <input ref={nameRef} id="promo-name" type="text" maxLength={200} placeholder={t("form.namePlaceholder")} value={name} onChange={(e) => setName(e.target.value)} className={FIELD_INPUT} />
         </div>
 
         <fieldset className="m-0 flex min-w-0 flex-col gap-2 border-0 p-0">
-          <legend className={`${FIELD_LABEL} mb-2 p-0`}>Знижка</legend>
+          <legend className={`${FIELD_LABEL} mb-2 p-0`}>{t("form.discount")}</legend>
           <div className="flex flex-wrap gap-2">
             {PERCENTS.map((p) => (
               <Chip key={p} variant="square" pressed={percent === p} onClick={() => setPercent(p)}>
@@ -116,7 +122,7 @@ export function PromoForm({ marketingOn, onClose, onCreated }: { marketingOn: bo
         </fieldset>
 
         <fieldset className="m-0 flex min-w-0 flex-col gap-2 border-0 p-0">
-          <legend className={`${FIELD_LABEL} mb-2 p-0`}>Де діє</legend>
+          <legend className={`${FIELD_LABEL} mb-2 p-0`}>{t("form.where")}</legend>
           <div className="flex flex-wrap gap-2">
             {locations.data?.map((l) => (
               <Chip key={l.id} pressed={locationIds.includes(l.id)} onClick={() => setPickedLocations(toggle(locationIds, l.id))}>
@@ -127,7 +133,7 @@ export function PromoForm({ marketingOn, onClose, onCreated }: { marketingOn: bo
         </fieldset>
 
         <fieldset className="m-0 flex min-w-0 flex-col gap-2 border-0 p-0">
-          <legend className={`${FIELD_LABEL} mb-2 p-0`}>Для яких послуг</legend>
+          <legend className={`${FIELD_LABEL} mb-2 p-0`}>{t("form.services")}</legend>
           <div className="flex flex-wrap gap-2">
             {priceList.data?.map((s) => (
               <Chip key={s.serviceId} variant="soft" pressed={serviceIds.includes(s.serviceId)} onClick={() => setServiceIds(toggle(serviceIds, s.serviceId))}>
@@ -141,11 +147,11 @@ export function PromoForm({ marketingOn, onClose, onCreated }: { marketingOn: bo
 
         <div className="flex flex-wrap gap-3">
           <div className="flex min-w-[140px] flex-1 flex-col gap-1.5">
-            <label htmlFor="d-from" className={FIELD_LABEL}>Діє з</label>
+            <label htmlFor="d-from" className={FIELD_LABEL}>{t("form.from")}</label>
             <input id="d-from" type="date" min={today} value={from} onChange={(e) => setFrom(e.target.value)} aria-invalid={periodError ? true : undefined} className={FIELD_INPUT} />
           </div>
           <div className="flex min-w-[140px] flex-1 flex-col gap-1.5">
-            <label htmlFor="d-to" className={FIELD_LABEL}>Діє по</label>
+            <label htmlFor="d-to" className={FIELD_LABEL}>{t("form.to")}</label>
             <input id="d-to" type="date" min={from || today} value={to} onChange={(e) => setTo(e.target.value)} aria-invalid={periodError ? true : undefined} className={FIELD_INPUT} />
           </div>
         </div>
@@ -153,31 +159,31 @@ export function PromoForm({ marketingOn, onClose, onCreated }: { marketingOn: bo
 
         <div className="flex flex-wrap gap-3">
           <PrimaryButton type="submit" disabled={!canLaunch || busy} className="min-w-[200px] flex-1">
-            {busy ? "Запускаємо…" : "Запустити акцію"}
+            {busy ? t("form.launching") : t("form.launch")}
           </PrimaryButton>
           <SecondaryButton disabled={busy} onClick={onClose}>
-            Скасувати
+            {common("actions.cancel")}
           </SecondaryButton>
         </div>
         {hint ? <p className="text-[13px] text-(--muted)">{hint}</p> : null}
         {create.isError ? (
           <p role="alert" className="text-sm text-[#8A1F1F]">
-            {humanizePromoError(create.error)}
+            {errorText.promo(create.error)}
           </p>
         ) : null}
       </form>
 
       <Card as="div" className="flex flex-col gap-3">
-        <div className="text-[13px] font-semibold text-(--muted)">Так акцію побачить клієнт</div>
+        <div className="text-[13px] font-semibold text-(--muted)">{t("form.preview")}</div>
         <div className="flex flex-col gap-2 rounded-2xl border-2 border-(--promo) bg-[#FFF8F3] p-4">
           <span className="self-start rounded-lg bg-[#FDE9DC] px-2 py-1 text-[13px] font-semibold text-(--promo)">
-            −{percent}% до {ymdToDmy(to) || "…"}
+            {t("form.previewBadge", { percent, date: ymdToDmy(to) || "…" })}
           </span>
-          <span className="text-base font-semibold">Манікюр + гель-лак</span>
-          <span className="text-[13px] text-(--muted)">{preview.data?.locationSummary ?? "…"}</span>
+          <span className="text-base font-semibold">{t("form.sample")}</span>
+          <span className="text-[13px] text-(--muted)">{!preview.data ? "…" : preview.data.locationNames === null ? t("allLocations") : preview.data.locationNames.join(", ") || t("form.noLocations")}</span>
           <span className="flex items-baseline gap-2.5">
-            <span className="text-xl font-semibold">{preview.data ? money(preview.data.samplePrice) : "…"}</span>
-            <span className="text-sm text-(--muted) line-through">{preview.data ? money(preview.data.sampleOriginal) : ""}</span>
+            <span className="text-xl font-semibold">{preview.data ? fmt.money(preview.data.samplePrice) : "…"}</span>
+            <span className="text-sm text-(--muted) line-through">{preview.data ? fmt.money(preview.data.sampleOriginal) : ""}</span>
           </span>
         </div>
       </Card>
