@@ -1,9 +1,11 @@
 import { isClosedDate, type ClosedRules, type DateOption } from "@beauty/booking-core";
-import { uk } from "@/i18n/uk";
+import { list, tr } from "@/i18n";
+import { clockLabel } from "@/lib/clock";
 
 /**
  * Дати БЕЗ локалізованого Intl (ризик Hermes Intl: uk-UA може мовчки віддати en-US).
- * `dateOptions`/`longDate` з core використовують `toLocaleDateString("uk-UA")` - тут їх заміна з текстами з uk.ts.
+ * `dateOptions`/`longDate` з core використовують `toLocaleDateString("uk-UA")` - тут їх заміна з текстами словника поточної мови
+ * (порядок «день місяць»/«місяць день» - шаблони `dates.*`).
  * Єдине використання Intl - часова зона закладу через `formatToParts` (незалежно від locale) із перевіркою результату
  * та fallback на дату пристрою.
  */
@@ -27,41 +29,41 @@ export function dateOptions(timezone: string, days = 7, now: Date = new Date(), 
   return Array.from({ length: days }, (_, i) => {
     const day = new Date(Date.UTC(y, m - 1, d + i));
     const iso = day.toISOString().slice(0, 10);
-    const num = `${day.getUTCDate()} ${uk.months[day.getUTCMonth()].slice(0, 3)}`;
+    const num = tr("dates.dayMonth", { day: day.getUTCDate(), month: list("monthsShort")[day.getUTCMonth()] });
     return {
       iso,
-      weekday: uk.weekdaysShort[day.getUTCDay()],
+      weekday: list("weekdaysShort")[day.getUTCDay()],
       closed: isClosedDate(iso, rules),
-      label: i === 0 ? uk.today : i === 1 ? uk.tomorrow : num,
+      label: i === 0 ? tr("today") : i === 1 ? tr("tomorrow") : num,
     };
   });
 }
 
-/** «понеділок, 12 жовтня». */
+/** «понеділок, 12 жовтня» / «Monday, October 12». */
 export function longDate(iso: string): string {
   const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso);
   if (!m) return iso;
   const day = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
-  return `${uk.weekdaysLong[day.getUTCDay()]}, ${day.getUTCDate()} ${uk.months[day.getUTCMonth()]}`;
+  return tr("dates.weekdayDayMonth", { weekday: list("weekdaysLong")[day.getUTCDay()], day: day.getUTCDate(), month: list("months")[day.getUTCMonth()] });
 }
 
-/** «ср, 13 листопада» із ISO зі зсувом закладу (дата береться з рядка, без Intl); не-ISO -> null. */
+/** «ср, 13 листопада» / «Wed, November 13» із ISO зі зсувом закладу (дата береться з рядка, без Intl); не-ISO -> null. */
 export function shortDateLabel(iso: string): string | null {
   const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso);
   if (!m) return null;
   const day = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
-  return `${uk.weekdaysShort[day.getUTCDay()]}, ${day.getUTCDate()} ${uk.months[day.getUTCMonth()]}`;
+  return tr("dates.weekdayDayMonth", { weekday: list("weekdaysShort")[day.getUTCDay()], day: day.getUTCDate(), month: list("months")[day.getUTCMonth()] });
 }
 
 /** «10:00» із ISO; не-ISO -> null. */
 export function timeLabel(iso: string): string | null {
   const m = /T(\d{2}):(\d{2})/.exec(iso);
-  return m ? `${m[1]}:${m[2]}` : null;
+  return m ? clockLabel(Number(m[1]), Number(m[2])) : null;
 }
 
-/** «ср, 13 листопада · 10:00». */
+/** «ср, 13 листопада · 10:00» / «Wed, November 13 · 10:00». */
 export function slotLabel(iso: string): string {
   const d = shortDateLabel(iso);
   const t = timeLabel(iso);
-  return d && t ? `${d} · ${t}` : iso;
+  return d && t ? tr("dates.slot", { date: d, time: t }) : iso;
 }

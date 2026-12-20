@@ -35,16 +35,16 @@ public sealed partial class ConversationTurnProcessor
         log.LogInformation("chat_flow conversation={Conversation} flow={Flow} step={Step} version={Version} via={Via} result={Result}",
             t.Conv.Id, s?.Id.ToString() ?? "-", s?.Step ?? "-", s?.Version ?? -1, via == "button" && t.ViaText ? "text" : via, result);
 
-    private Reply FlowReply(FlowResult r, DateTimeOffset now, string suffix = "", string? prefix = null) =>
-        new((prefix ?? "") + FlowTemplates.StepText(r.View!), MessageSenderType.System,
-            Keyboard: KeyboardBuilder.FlowStep(r.View!, r.Next!.Id, r.Next.Version, r.Next.ExpiresAt, now), KeySuffix: suffix);
+    private Reply FlowReply(string lang, FlowResult r, DateTimeOffset now, string suffix = "", string? prefix = null) =>
+        new((prefix ?? "") + FlowTemplates.StepText(lang, r.View!), MessageSenderType.System,
+            Keyboard: KeyboardBuilder.FlowStep(lang, r.View!, r.Next!.Id, r.Next.Version, r.Next.ExpiresAt, now), KeySuffix: suffix);
 
     /// <summary>Спека ходу потоку: у транзакції СПОЧАТКУ CAS клавіатури (якщо це натискання), далі CAS/створення потоку, далі відповіді з новою клавіатурою.</summary>
     private CommitSpec FlowSpec(Turn t, CallbackResolution? res, FlowState? before, FlowResult? r, IReadOnlyList<Reply> replies, bool consume = true, bool geoOffer = true)
     {
         // TASK-837 (§28.9): крок закладу з координатами -> окреме повідомлення T-flow-geo-offer із reply-клавіатурою (Telegram не дозволяє inline+reply разом)
         var offer = geoOffer && GeoOfferApplicable(t, r);
-        if (offer) replies = [.. replies, GeoOfferReply()];
+        if (offer) replies = [.. replies, GeoOfferReply(t.Lang)];
         var spec = res is null ? new CommitSpec(replies) : CbSpec(t, res, replies.ToArray());
         return spec with
         {
@@ -74,8 +74,8 @@ public sealed partial class ConversationTurnProcessor
     {
         var r = await Flows.StartAsync(FlowCtx(t.Conv), origin, null, ct);
         var reply = r.Next!.Status != FlowStatuses.Active
-            ? new Reply(FlowTemplates.NoServices, MessageSenderType.System, Keyboard: KeyboardBuilder.HumanOnly())
-            : FlowReply(r, t.Now);
+            ? new Reply(FlowTemplates.NoServices(t.Lang), MessageSenderType.System, Keyboard: KeyboardBuilder.HumanOnly(t.Lang))
+            : FlowReply(t.Lang, r, t.Now);
         FlowLog(t, r.Next, origin, r.Next.Status == FlowStatuses.Active ? "ok" : "no_services");
         await CommitManyAsync(t, FlowSpec(t, res, null, r, [reply], consume: false), ct);
     }
@@ -104,12 +104,12 @@ public sealed partial class ConversationTurnProcessor
             return;
         }
         // §28.9: «Усі заклади» з пересортованого кроку - звичайний список із початку з приміткою «Сортування за відстанню скинуто.»
-        var geoReset = flow.Step == FlowSteps.Location && opt is { Verb: ButtonVerbs.FlowNav, Nav: FlowNav.More } && opt.Label == FlowTemplates.AllLocationsLabel;
+        var geoReset = flow.Step == FlowSteps.Location && opt is { Verb: ButtonVerbs.FlowNav, Nav: FlowNav.More } && FlowTemplates.IsAllLocationsLabel(opt.Label);
         var r = await Flows.ApplyAsync(geoReset ? flow with { ListCursor = null } : flow, FlowCtx(conv),
             new FlowEvent(res.Verb, opt.ServiceId, opt.SpecialistId, opt.LocationId, opt.Date, opt.StartsAt, opt.Nav), ct);
         if (geoReset && r is { IsStep: true, View: { } resetView }) r = r with { View = resetView with { Notice = FlowNotices.GeoReset } };
         FlowLog(t, flow, "button", r.Code);
-        await CommitFlowResultAsync(t, res, flow, r, ct, GeoChosenPrefix(conv, res.Verb, r));
+        await CommitFlowResultAsync(t, res, flow, r, ct, GeoChosenPrefix(t.Lang, conv, res.Verb, r));
     }
 
     private async Task CommitFlowResultAsync(Turn t, CallbackResolution res, FlowState flow, FlowResult r, CancellationToken ct, Reply? prefix = null)
@@ -120,13 +120,13 @@ public sealed partial class ConversationTurnProcessor
                 await CommitManyAsync(t, CbSpec(t, res, await StaleReplyAsync(t, res.Keyboard?.Kind, ct)), ct);
                 return;
             case FlowResultCodes.Cancelled:
-                await CommitManyAsync(t, FlowSpec(t, res, flow, r, [new Reply(FlowTemplates.Cancelled, MessageSenderType.System)]), ct);
+                await CommitManyAsync(t, FlowSpec(t, res, flow, r, [new Reply(FlowTemplates.Cancelled(t.Lang), MessageSenderType.System)]), ct);
                 return;
             case FlowResultCodes.NoServices:
-                await CommitManyAsync(t, FlowSpec(t, res, flow, r, [new Reply(FlowTemplates.NoServices, MessageSenderType.System, Keyboard: KeyboardBuilder.HumanOnly())]), ct);
+                await CommitManyAsync(t, FlowSpec(t, res, flow, r, [new Reply(FlowTemplates.NoServices(t.Lang), MessageSenderType.System, Keyboard: KeyboardBuilder.HumanOnly(t.Lang))]), ct);
                 return;
             default:
-                await CommitManyAsync(t, FlowSpec(t, res, flow, r, prefix is null ? [FlowReply(r, t.Now)] : [prefix, FlowReply(r, t.Now)]), ct);
+                await CommitManyAsync(t, FlowSpec(t, res, flow, r, prefix is null ? [FlowReply(t.Lang, r, t.Now)] : [prefix, FlowReply(t.Lang, r, t.Now)]), ct);
                 return;
         }
     }
@@ -145,8 +145,8 @@ public sealed partial class ConversationTurnProcessor
             var dto = new ChatBookingSummaryDto(s.ServiceName, s.SpecialistName, s.LocationName, s.Address, s.LocalDate, s.LocalTime, s.Timezone,
                 s.DurationMinutes, s.PriceOriginal, s.PriceFinal, s.PromotionName, s.CouponOutcome);
             var ttl = Math.Max(1, (int)Math.Round((p.ExpiresAt - t.Now).TotalMinutes));
-            var summary = new Reply(ChatSummaryText.Format(dto, ttl, promptOpts.CurrencyLabel, buttons: true), MessageSenderType.System,
-                ShowProposalId: p.ProposalId, Keyboard: KeyboardBuilder.BookingConfirm(p.ProposalId), KeySuffix: ":s");
+            var summary = new Reply(ChatSummaryText.Format(t.Lang, dto, ttl, promptOpts.CurrencyLabel, buttons: true), MessageSenderType.System,
+                ShowProposalId: p.ProposalId, Keyboard: KeyboardBuilder.BookingConfirm(t.Lang, p.ProposalId), KeySuffix: ":s");
             var confirm = Flows.ToConfirm(flow, p.ProposalId);
             FlowLog(t, flow, "button", "ok");
             var journal1 = new AiActionRecord(Guid.NewGuid(), conv.TenantId, ClientChatToolNames.PrepareBooking, $"proposal:{p.ProposalId}", t.Now,
@@ -164,7 +164,7 @@ public sealed partial class ConversationTurnProcessor
         var again = await Flows.ReshowAsync(flow, ctx, null, ct);
         FlowLog(t, flow, "button", "prepare_failed");
         await CommitManyAsync(t, FlowSpec(t, res, flow, again,
-            [new Reply(ChatTemplates.Fallback, MessageSenderType.System, Keyboard: KeyboardBuilder.HumanOnly()), FlowReply(again, t.Now, ":f")]), ct);
+            [new Reply(ChatTemplates.Fallback(t.Lang), MessageSenderType.System, Keyboard: KeyboardBuilder.HumanOnly(t.Lang)), FlowReply(t.Lang, again, t.Now, ":f")]), ct);
     }
 
     // ------------------------------------------------------------ пропозиція з потоку (by / bn / bo)
@@ -203,15 +203,15 @@ public sealed partial class ConversationTurnProcessor
             {
                 var back = await Flows.ReturnToTimeAsync(flow, ctx, p.StartsAt, resetDay: false, FlowNotices.OtherTime, ct);
                 FlowLog(t, flow, "button", "other_time");
-                await CommitManyAsync(t, FlowSpec(t, res, flow, back, [FlowReply(back, t.Now)], consume: false), ct);
+                await CommitManyAsync(t, FlowSpec(t, res, flow, back, [FlowReply(t.Lang, back, t.Now)], consume: false), ct);
                 return true;
             }
             case ButtonResultCodes.SlotTaken or ButtonResultCodes.Expired:
             {
                 var back = await Flows.ReturnToTimeAsync(flow, ctx, null, resetDay: true, null, ct);
-                var text = r.Code == ButtonResultCodes.SlotTaken ? ChatTemplates.SlotTaken : ChatTemplates.Expired;
+                var text = r.Code == ButtonResultCodes.SlotTaken ? ChatTemplates.SlotTaken(t.Lang) : ChatTemplates.Expired(t.Lang);
                 FlowLog(t, flow, "button", r.Code);
-                await CommitManyAsync(t, FlowSpec(t, res, flow, back, [new Reply(text, MessageSenderType.System), FlowReply(back, t.Now, ":f")], consume: false), ct);
+                await CommitManyAsync(t, FlowSpec(t, res, flow, back, [new Reply(text, MessageSenderType.System), FlowReply(t.Lang, back, t.Now, ":f")], consume: false), ct);
                 return true;
             }
             case ButtonResultCodes.PriceChanged:
@@ -229,14 +229,14 @@ public sealed partial class ConversationTurnProcessor
                     FlowLog(t, flow, "button", "price_changed");
                     await CommitManyAsync(t, FlowSpec(t, res, flow, again,
                     [
-                        new Reply(ChatTemplates.PriceChanged, MessageSenderType.System),
-                        new Reply(ChatSummaryText.Format(dto, ttl, promptOpts.CurrencyLabel, buttons: true), MessageSenderType.System,
-                            ShowProposalId: np.ProposalId, Keyboard: KeyboardBuilder.BookingConfirm(np.ProposalId), KeySuffix: ":s"),
+                        new Reply(ChatTemplates.PriceChanged(t.Lang), MessageSenderType.System),
+                        new Reply(ChatSummaryText.Format(t.Lang, dto, ttl, promptOpts.CurrencyLabel, buttons: true), MessageSenderType.System,
+                            ShowProposalId: np.ProposalId, Keyboard: KeyboardBuilder.BookingConfirm(t.Lang, np.ProposalId), KeySuffix: ":s"),
                     ], consume: false), ct);
                     return true;
                 }
                 var back = await Flows.ReturnToTimeAsync(flow, ctx, null, resetDay: true, null, ct);
-                await CommitManyAsync(t, FlowSpec(t, res, flow, back, [new Reply(ChatTemplates.PriceChanged, MessageSenderType.System), FlowReply(back, t.Now, ":f")], consume: false), ct);
+                await CommitManyAsync(t, FlowSpec(t, res, flow, back, [new Reply(ChatTemplates.PriceChanged(t.Lang), MessageSenderType.System), FlowReply(t.Lang, back, t.Now, ":f")], consume: false), ct);
                 return true;
             }
             default:
@@ -268,9 +268,9 @@ public sealed partial class ConversationTurnProcessor
     private async Task HandleFlowExpiredAsync(Turn t, CallbackResolution res, CancellationToken ct)
     {
         FlowLog(t, null, "button", "flow_expired");
-        Reply? reply = t.AutoReplies && !await RecentTemplateAsync(t.Conv.Id, FlowTemplates.Expired, StaleThrottle, t.Now, ct)
-            ? new Reply(FlowTemplates.Expired, MessageSenderType.System,
-                Keyboard: new KeyboardPlan(null, [], [[new PlannedButton(FlowTemplates.StartAgain, ButtonVerbs.Book)]]))
+        Reply? reply = t.AutoReplies && !await RecentTemplateAsync(t.Conv.Id, FlowTemplates.Expired(t.Lang), StaleThrottle, t.Now, ct)
+            ? new Reply(FlowTemplates.Expired(t.Lang), MessageSenderType.System,
+                Keyboard: new KeyboardPlan(null, [], [[new PlannedButton(FlowTemplates.StartAgain(t.Lang), ButtonVerbs.Book)]]))
             : null;
         await CommitManyAsync(t, CbSpec(t, res, reply), ct);
     }
@@ -347,8 +347,8 @@ public sealed partial class ConversationTurnProcessor
         {
             var mapped = typed switch
             {
-                "так" => kb.Options.ToList().FindIndex(o => o.Verb == ButtonVerbs.FlowLocation),
-                "інший" or "інший заклад" or "ні" => kb.Options.ToList().FindIndex(o => o.Verb == ButtonVerbs.FlowNav && o.Nav == FlowNav.OtherLocation),
+                "так" or "yes" => kb.Options.ToList().FindIndex(o => o.Verb == ButtonVerbs.FlowLocation),
+                "інший" or "інший заклад" or "ні" or "other" or "another" or "another venue" or "no" => kb.Options.ToList().FindIndex(o => o.Verb == ButtonVerbs.FlowNav && o.Nav == FlowNav.OtherLocation),
                 _ => -1,
             };
             if (mapped >= 0) matches = [mapped];
@@ -358,8 +358,8 @@ public sealed partial class ConversationTurnProcessor
         // §28.6: текстовий вибір рахується в ліміті натискань; понад ліміт - T-rate-limited раз на хвилину, решта тиша
         if (!CallbackLimiter.TryAcquire(t.Conv.Id))
         {
-            Reply? limited = !await RecentTemplateAsync(t.Conv.Id, ChatTemplates.RateLimited, TimeSpan.FromMinutes(1), t.Now, ct)
-                ? new Reply(ChatTemplates.RateLimited, MessageSenderType.System) : null;
+            Reply? limited = !await RecentTemplateAsync(t.Conv.Id, ChatTemplates.RateLimited(t.Lang), TimeSpan.FromMinutes(1), t.Now, ct)
+                ? new Reply(ChatTemplates.RateLimited(t.Lang), MessageSenderType.System) : null;
             await CommitManyAsync(t, new CommitSpec(limited is null ? [] : [limited]) { InboundStatus = Skipped }, ct);
             return true;
         }

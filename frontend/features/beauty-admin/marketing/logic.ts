@@ -1,19 +1,17 @@
 import { BeautyApiError, humanizeError } from "@/features/beauty-auth/errors";
+import type { Translator } from "@/lib/i18n";
+import { money as formatMoney, type FormatContext } from "@/lib/i18n/format";
+import { ukT } from "@/lib/i18n/uk";
 import { int, money, serializeCsv, text, type CsvCell, type CsvFile } from "../analytics/csv";
 import type {
   CampaignDto,
   CampaignStats,
   CampaignStatus,
   CampaignType,
-  ConsentBasis,
   ConsentEvent,
-  ConsentLevel,
-  ConsentSource,
   CouponMode,
   CouponSummary,
-  DiscountType,
   ExcludedCounts,
-  PreviewWarning,
   Segment,
   SegmentKind,
 } from "./types";
@@ -28,13 +26,6 @@ export const BASIS_NOTE_MAX = 200;
 
 // ---------- підписи ----------
 
-export const STATUS_LABEL: Record<CampaignStatus, string> = {
-  draft: "Чернетка",
-  scheduled: "Заплановано",
-  sending: "Надсилається",
-  done: "Завершено",
-  cancelled: "Скасовано",
-};
 export const STATUS_TONE: Record<CampaignStatus, "neutral" | "wait" | "now" | "ok"> = {
   draft: "neutral",
   scheduled: "wait",
@@ -43,52 +34,13 @@ export const STATUS_TONE: Record<CampaignStatus, "neutral" | "wait" | "now" | "o
   cancelled: "neutral",
 };
 export const CAMPAIGN_STATUSES: CampaignStatus[] = ["draft", "scheduled", "sending", "done", "cancelled"];
-export const TYPE_LABEL: Record<CampaignType, string> = { promo: "Акція", news: "Новина" };
-
-export const SEGMENTS: { kind: SegmentKind; label: string; hint: string }[] = [
-  { kind: "lapsed", label: "Давно не були", hint: "Клієнти, чий останній завершений візит був N днів тому або раніше, без майбутнього запису." },
-  { kind: "frequent", label: "Часті клієнти", hint: "Клієнти, які були не менше N разів за останні M днів." },
-  { kind: "new", label: "Нові клієнти", hint: "Клієнти, у яких рівно один завершений візит." },
-  { kind: "all_consented", label: "Усі зі згодою", hint: "Усі клієнти закладу; повідомлення отримають лише ті, хто дав згоду." },
-];
-
-export const LEVEL_LABEL: Record<ConsentLevel, string> = {
-  full: "Повна інформація",
-  selective: "Лише акції на мої послуги",
-  none: "Розсилки вимкнено",
-};
-export const LEVEL_SHORT: Record<ConsentLevel, string> = { full: "повна інформація", selective: "лише акції на послуги клієнта", none: "розсилки вимкнено" };
-export const SOURCE_LABEL: Record<ConsentSource, string> = {
-  chat: "Клієнт обрав у боті",
-  admin: "Змінив адміністратор",
-  stop: "Клієнт написав «Стоп»",
-};
-export const BASIS_LABEL: Record<ConsentBasis, string> = {
-  written: "Письмова згода клієнта",
-  in_person: "Згода особисто в закладі",
-  other: "Інша підстава",
-};
-
-export const EXCLUDED_REASONS: { key: keyof ExcludedCounts; label: string; hint: string }[] = [
-  { key: "noTelegram", label: "Немає Telegram", hint: "Клієнт не писав у підключений Telegram-бот, тому повідомлення йому не дійде." },
-  { key: "unsubscribed", label: "Відписались", hint: "Клієнт вимкнув розсилки або написав «Стоп»." },
-  { key: "noConsent", label: "Без згоди", hint: "Клієнт ще не обирав, чи отримувати акції." },
-  { key: "levelMismatch", label: "Інший рівень згоди", hint: "Клієнт отримує лише акції на свої послуги, а ця розсилка йому не підходить." },
-  { key: "frequency", label: "Недавно отримували повідомлення", hint: "Не більше одного маркетингового повідомлення на клієнта за обмежений період." },
-];
-
-export const WARNING_TEXT: Record<PreviewWarning, string> = {
-  promotion_ends_soon: "Акція скоро закінчується: частина клієнтів може не встигнути скористатися.",
-  coupon_expires_before_send: "Строк дії купона закінчиться раніше, ніж повідомлення дійдуть до всіх клієнтів.",
-  exceeds_daily_limit: "Одержувачів більше за добовий ліміт: розсилка триватиме кілька днів.",
-  no_buttons_channel: "У каналі вимкнено кнопки: клієнт побачить текстову підказку замість кнопок.",
-};
+export const SEGMENT_KINDS: SegmentKind[] = ["lapsed", "frequent", "new", "all_consented"];
+export const EXCLUDED_KEYS: (keyof ExcludedCounts)[] = ["noTelegram", "unsubscribed", "noConsent", "levelMismatch", "frequency"];
 
 // ---------- шаблон ----------
 
 export interface PlaceholderDef {
-  token: string;
-  label: string;
+  token: "name" | "discount" | "service" | "valid_from" | "valid_to" | "code";
   /** Лише для кампаній `promo`. */
   promoOnly: boolean;
   /** Потребує купона. */
@@ -96,15 +48,14 @@ export interface PlaceholderDef {
 }
 
 export const PLACEHOLDERS: PlaceholderDef[] = [
-  { token: "name", label: "Ім'я", promoOnly: false, needsCoupon: false },
-  { token: "discount", label: "Знижка", promoOnly: true, needsCoupon: false },
-  { token: "service", label: "Послуга", promoOnly: true, needsCoupon: false },
-  { token: "valid_from", label: "Діє з", promoOnly: true, needsCoupon: false },
-  { token: "valid_to", label: "Діє до", promoOnly: true, needsCoupon: false },
-  { token: "code", label: "Код", promoOnly: false, needsCoupon: true },
+  { token: "name", promoOnly: false, needsCoupon: false },
+  { token: "discount", promoOnly: true, needsCoupon: false },
+  { token: "service", promoOnly: true, needsCoupon: false },
+  { token: "valid_from", promoOnly: true, needsCoupon: false },
+  { token: "valid_to", promoOnly: true, needsCoupon: false },
+  { token: "code", promoOnly: false, needsCoupon: true },
 ];
 
-const KNOWN = new Set(PLACEHOLDERS.map((p) => p.token));
 const CONTROL = /[\x00-\x09\x0b-\x1f\x7f]/;
 
 /** Підстановка доступна: `{code}` - лише з купоном, `{discount|service|valid_*}` - лише в акції. */
@@ -119,32 +70,33 @@ export function usedPlaceholders(template: string): string[] {
 }
 
 /** Дзеркало серверної валідації `invalid_template` (§26.7): повертає текст помилки або `null`. */
-export function validateTemplate(template: string, o: { type: CampaignType; couponMode: CouponMode }): string | null {
-  if (template.trim().length === 0) return "Введіть текст повідомлення.";
-  if ([...template].length > TEMPLATE_MAX) return `Текст задовгий: максимум ${TEMPLATE_MAX} символів.`;
-  if (CONTROL.test(template)) return "У тексті є службові символи. Приберіть їх (дозволено лише перенесення рядка).";
+export function validateTemplate(template: string, o: { type: CampaignType; couponMode: CouponMode }, t: Translator<"campaigns"> = ukT("campaigns")): string | null {
+  if (template.trim().length === 0) return t("validation.templateEmpty");
+  if ([...template].length > TEMPLATE_MAX) return t("validation.templateLong", { max: TEMPLATE_MAX });
+  if (CONTROL.test(template)) return t("validation.templateControl");
   for (const name of usedPlaceholders(template)) {
     const def = PLACEHOLDERS.find((p) => p.token === name);
-    if (!KNOWN.has(name) || !def) return `Невідома підстановка {${name}}. Доступні: ${PLACEHOLDERS.map((p) => `{${p.token}}`).join(", ")}.`;
-    if (def.promoOnly && o.type !== "promo") return `Підстановка {${name}} доступна лише в розсилці про акцію.`;
-    if (def.needsCoupon && o.couponMode === "none") return "Підстановка {code} потребує купона. Оберіть тип купона або приберіть її з тексту.";
+    const token = `{${name}}`;
+    if (!def) return t("validation.placeholderUnknown", { token, available: PLACEHOLDERS.map((p) => `{${p.token}}`).join(", ") });
+    if (def.promoOnly && o.type !== "promo") return t("validation.placeholderPromoOnly", { token });
+    if (def.needsCoupon && o.couponMode === "none") return t("validation.placeholderNeedsCoupon", { token });
   }
   return null;
 }
 
-export function validateName(name: string): string | null {
+export function validateName(name: string, t: Translator<"campaigns"> = ukT("campaigns")): string | null {
   const n = name.trim();
-  if (n.length === 0) return "Вкажіть назву розсилки.";
-  if ([...n].length > NAME_MAX) return `Назва задовга: максимум ${NAME_MAX} символів.`;
+  if (n.length === 0) return t("validation.nameRequired");
+  if ([...n].length > NAME_MAX) return t("validation.nameLong", { max: NAME_MAX });
   return null;
 }
 
-export function validateSegment(s: Segment): string | null {
+export function validateSegment(s: Segment, t: Translator<"campaigns"> = ukT("campaigns")): string | null {
   const range = (v: number | undefined, lo: number, hi: number) => typeof v === "number" && Number.isInteger(v) && v >= lo && v <= hi;
-  if (s.kind === "lapsed" && !range(s.days, 1, 730)) return "Вкажіть, скільки днів клієнт не був: від 1 до 730.";
+  if (s.kind === "lapsed" && !range(s.days, 1, 730)) return t("validation.lapsedDays");
   if (s.kind === "frequent") {
-    if (!range(s.minVisits, 1, 100)) return "Вкажіть кількість візитів: від 1 до 100.";
-    if (!range(s.periodDays, 1, 730)) return "Вкажіть період у днях: від 1 до 730.";
+    if (!range(s.minVisits, 1, 100)) return t("validation.minVisits");
+    if (!range(s.periodDays, 1, 730)) return t("validation.periodDays");
   }
   return null;
 }
@@ -161,75 +113,15 @@ export function normalizeSegment(s: Segment): Segment {
   }
 }
 
-// ---------- приклад повідомлення (§26.10) ----------
-
-export interface SampleContext {
-  discount?: string;
-  services?: string[];
-  validFrom?: string;
-  validTo?: string;
-  /** Код для прикладу: `ABCDE-FGHJK` або загальний код. */
-  code?: string;
-  name?: string;
-}
-
-export const SAMPLE_PERSONAL_CODE = "ABCDE-FGHJK";
-export const UNSUBSCRIBE_LINE = "Щоб не отримувати акції, напишіть «Стоп» або натисніть кнопку «Не надсилати акції».";
-
-export function formatDiscount(type: DiscountType, value: number): string {
-  return type === "percent" ? `${value}%` : `${value} грн`;
-}
-
-export function serviceList(names: string[]): string {
-  if (names.length === 0) return "усі послуги";
-  if (names.length <= 3) return names.join(", ");
-  return `${names.slice(0, 3).join(", ")} та ще ${names.length - 3}`;
-}
-
-const sanitize = (v: string) => [...v.replace(/[\x00-\x1f\x7f]+/g, " ").trim()].slice(0, 80).join("");
-
-/** Підставляє значення в шаблон; невідомі підстановки лишає як є (валідація їх відсікає окремо). */
-export function renderTemplate(template: string, c: SampleContext): string {
-  const map: Record<string, string> = {
-    name: c.name ?? "Вітаємо",
-    discount: c.discount ?? "",
-    service: serviceList(c.services ?? []),
-    valid_from: c.validFrom ?? "",
-    valid_to: c.validTo ?? "без обмеження строку",
-    code: c.code ?? "",
-  };
-  return template.replace(/\{([^{}]*)\}/g, (m, k: string) => (k in map ? sanitize(map[k]) : m));
-}
-
-/** Рядки, які додає код і які менеджер не може прибрати (показуються сірим у редакторі). */
-export function fixedLines(o: { type: CampaignType; couponMode: CouponMode; template: string }, c: SampleContext): string[] {
-  const lines: string[] = [];
-  if (o.type === "promo") {
-    lines.push(
-      `Умови: знижка ${c.discount ?? "{discount}"} на ${serviceList(c.services ?? [])}, діє з ${c.validFrom ?? "{valid_from}"} по ${c.validTo ?? "без обмеження строку"}. Одна знижка на запис, не сумується з іншими акціями.`,
-    );
-  }
-  if (o.couponMode !== "none" && !o.template.includes("{code}")) lines.push(`Ваш код: ${c.code ?? SAMPLE_PERSONAL_CODE}`);
-  lines.push(UNSUBSCRIBE_LINE);
-  return lines;
-}
-
-export function sampleMessage(o: { type: CampaignType; couponMode: CouponMode; template: string }, c: SampleContext): string {
-  const defined = Object.fromEntries(Object.entries(c).filter(([, v]) => v !== undefined)) as SampleContext;
-  const ctx = { name: "Олена", code: SAMPLE_PERSONAL_CODE, ...defined };
-  return [renderTemplate(o.template, ctx), ...fixedLines(o, ctx)].join("\n\n");
-}
-
-export function sampleButtons(couponMode: CouponMode): string[] {
-  return [couponMode === "none" ? "📅 Записатися" : "🎟 Записатися зі знижкою", "🔕 Не надсилати акції"];
-}
+// Тексти повідомлення клієнту - у `client-texts.ts` (не локалізуються мовою адмінки).
+export * from "./client-texts";
 
 /** `dd.MM.yyyy` у зоні; кінець діапазону виключний, тож для `valid_to` передайте `exclusiveEnd`. */
 export function dmy(iso: string, timeZone?: string, exclusiveEnd = false): string {
   const t = Date.parse(iso);
   if (Number.isNaN(t)) return "";
   const d = new Date(exclusiveEnd ? t - 1000 : t);
-  const parts = new Intl.DateTimeFormat("uk-UA", { day: "2-digit", month: "2-digit", year: "numeric", ...(timeZone ? { timeZone } : {}) }).formatToParts(d);
+  const parts = new Intl.DateTimeFormat("en-GB", { day: "2-digit", month: "2-digit", year: "numeric", ...(timeZone ? { timeZone } : {}) }).formatToParts(d);
   const get = (type: string) => parts.find((p) => p.type === type)?.value ?? "";
   return `${get("day")}.${get("month")}.${get("year")}`;
 }
@@ -238,8 +130,8 @@ export function dmy(iso: string, timeZone?: string, exclusiveEnd = false): strin
 
 export const SHARED_CODE_RE = /^[A-Za-z0-9]{4,20}$/;
 
-export function sharedCodeError(code: string): string | null {
-  return SHARED_CODE_RE.test(code.trim()) ? null : "Код: від 4 до 20 символів, лише латинські літери й цифри.";
+export function sharedCodeError(code: string, t: Translator<"promos"> = ukT("promos")): string | null {
+  return SHARED_CODE_RE.test(code.trim()) ? null : t("validation.code");
 }
 
 /** Нормалізація §26.6 для порівняння на клієнті (не для відправки): регістр, пробіли, дефіси, O→0, I/L→1. */
@@ -250,21 +142,21 @@ export function normalizeCode(code: string): string {
 /** `•••••-••K7M`: повного коду немає, лише останні 3 символи. */
 export const hintLabel = (hint: string) => `•••••-••${hint}`;
 
-export function maxUsesError(v: string): string | null {
+export function maxUsesError(v: string, t: Translator<"promos"> = ukT("promos")): string | null {
   if (v.trim() === "") return null;
   const n = Number(v);
-  return Number.isInteger(n) && n >= 1 && n <= 100000 ? null : "Ліміт використань: ціле число від 1 до 100 000 або порожньо.";
+  return Number.isInteger(n) && n >= 1 && n <= 100000 ? null : t("validation.maxUses");
 }
 
 // ---------- розклад ----------
 
 /** Повертає текст помилки або `null`; `iso` порожній = «зараз». */
-export function scheduleError(iso: string | undefined, nowMs: number): string | null {
+export function scheduleError(iso: string | undefined, nowMs: number, t: Translator<"campaigns"> = ukT("campaigns")): string | null {
   if (!iso) return null;
-  const t = Date.parse(iso);
-  if (Number.isNaN(t)) return "Вкажіть дату й час відправки.";
-  if (t < nowMs - 5 * 60_000) return "Час відправки вже минув. Оберіть пізніший або запустіть зараз.";
-  if (t > nowMs + MAX_SCHEDULE_DAYS * 86_400_000) return `Запланувати можна не далі ніж на ${MAX_SCHEDULE_DAYS} днів уперед.`;
+  const at = Date.parse(iso);
+  if (Number.isNaN(at)) return t("validation.scheduleRequired");
+  if (at < nowMs - 5 * 60_000) return t("validation.schedulePast");
+  if (at > nowMs + MAX_SCHEDULE_DAYS * 86_400_000) return t("validation.scheduleFar", { days: MAX_SCHEDULE_DAYS });
   return null;
 }
 
@@ -274,89 +166,95 @@ export const isMarketingDisabled = (e: unknown): boolean =>
   e instanceof BeautyApiError && (e.code === "marketing_disabled" || e.code === "module_disabled");
 
 /** Коди, що збігаються із загальними (inbox тощо), але в маркетингу мають інший зміст. */
-const BY_CODE: Record<string, string> = {
-  idempotency_key_required: "Не вдалося підтвердити розсилку. Оновіть сторінку й спробуйте ще раз.",
-  idempotency_conflict: "Це підтвердження вже надсилалося з іншими параметрами. Оновіть сторінку й перевірте розсилку.",
-  channel_unsupported: "Цей канал згоди ще не підтримується. Зараз доступний лише Telegram.",
-};
+const OWN_CODES = ["idempotency_key_required", "idempotency_conflict", "channel_unsupported"] as const;
 
-/** Тексти маркетингових помилок; серверне `message` не показуємо. Решта - загальний `humanizeError`. */
-export function humanizeMarketingError(e: unknown, fallback = "Щось пішло не так. Спробуйте ще раз."): string {
+/** Решта помилок - загальний переклад (`useErrorText().error`; без React - `humanizeError`). */
+type CommonError = (e: unknown, fallback: string) => string;
+
+/** Тексти маркетингових помилок; серверне `message` не показуємо. */
+export function humanizeMarketingError(e: unknown, fallback?: string, t: Translator<"promos"> = ukT("promos"), common: CommonError = humanizeError): string {
   if (e instanceof BeautyApiError) {
     if (e.status === 429 || e.code === "rate_limited") {
       const s = e.retryAfterSeconds;
-      return s && s <= 90 ? `Забагато запитів. Спробуйте ще раз приблизно через ${s} с.` : "Забагато запитів. Зачекайте хвилину й спробуйте ще раз.";
+      return s && s <= 90 ? t("errors.rateLimitedSeconds", { seconds: s }) : t("errors.rateLimited");
     }
-    if (e.code === "forbidden_role") return "У вас немає прав на цю дію: розсилки доступні власнику й адміністратору.";
-    if (BY_CODE[e.code]) return BY_CODE[e.code];
+    if (e.code === "forbidden_role") return t("errors.forbidden");
+    const own = OWN_CODES.find((c) => c === e.code);
+    if (own) return t(`errors.${own}`);
   }
-  return humanizeError(e, fallback);
+  return common(e, fallback ?? t("errors.generic"));
 }
 
 // ---------- журнал згоди ----------
 
-export function consentEventLine(ev: ConsentEvent): string {
-  const to = LEVEL_SHORT[ev.levelTo];
-  const from = ev.levelFrom ? LEVEL_SHORT[ev.levelFrom] : "не обирав";
-  const who = ev.source === "admin" ? (ev.actor?.name ? `адміністратор ${ev.actor.name}` : "адміністратор") : ev.source === "stop" ? "«Стоп» від клієнта" : "клієнт у боті";
-  const basis = ev.basis ? `, підстава: ${BASIS_LABEL[ev.basis].toLowerCase()}` : "";
+export function consentEventLine(ev: ConsentEvent, t: Translator<"legal"> = ukT("legal")): string {
+  const to = t(`consent.levelShort.${ev.levelTo}`);
+  const from = ev.levelFrom ? t(`consent.levelShort.${ev.levelFrom}`) : t("consent.eventNotChosen");
+  const admin = ev.actor?.name ? t("consent.eventAdminNamed", { name: ev.actor.name }) : t("consent.eventAdmin");
+  const who = ev.source === "admin" ? admin : ev.source === "stop" ? t("consent.eventStop") : t("consent.eventClient");
+  const basis = ev.basis ? t("consent.eventBasis", { basis: t(`consent.basisInline.${ev.basis}`) }) : "";
   return `${from} → ${to} (${who}${basis})`;
 }
 
 // ---------- CSV статистики ----------
 
-const SKIP_LABEL: Record<string, string> = {
-  campaign_cancelled: "Пропущено: кампанію скасовано",
-  client_deleted: "Пропущено: клієнта видалено",
-  no_channel: "Пропущено: немає каналу",
-  no_consent: "Пропущено: немає згоди",
-  unsubscribed: "Пропущено: відписався",
-  level_mismatch: "Пропущено: інший рівень згоди",
-  offer_expired: "Пропущено: пропозиція втратила чинність",
-  frequency: "Пропущено: недавно отримував повідомлення",
-  consent_withdrawn: "Пропущено: згоду відкликано",
-  bot_blocked: "Пропущено: клієнт заблокував бота",
-  chat_not_found: "Пропущено: чат не знайдено",
-  channel_inactive: "Пропущено: канал вимкнено",
-  token_missing: "Пропущено: немає токена",
-  send_failed: "Пропущено: помилка відправки",
-};
-export const skipLabel = (code: string) => SKIP_LABEL[code] ?? "Пропущено: інша причина";
+/** Знак валюти для заголовка колонки. */
+export const currencySign = (ctx: FormatContext) => formatMoney(ctx, 0).replace("0", "").trim();
+
+/** Коди пропуску з сервера; тексти про згоду живуть у `legal`. */
+const SKIP_CODES = ["campaign_cancelled", "client_deleted", "no_channel", "offer_expired", "frequency", "bot_blocked", "chat_not_found", "channel_inactive", "token_missing", "send_failed"] as const;
+const CONSENT_SKIP_CODES = ["no_consent", "unsubscribed", "level_mismatch", "consent_withdrawn"] as const;
+
+export function skipLabel(code: string, t: Translator<"campaigns"> = ukT("campaigns"), legal: Translator<"legal"> = ukT("legal")): string {
+  const consent = CONSENT_SKIP_CODES.find((c) => c === code);
+  if (consent) return legal(`skip.${consent}`);
+  return t(`skip.${SKIP_CODES.find((c) => c === code) ?? "other"}`);
+}
 
 /**
  * CSV статистики кампанії: лише агрегати й назва (захист від CSV-injection через `text`). Імен, id, кодів купонів,
  * хешів і GUID у файлі немає.
  */
-export function campaignStatsCsv(c: Pick<CampaignDto, "name" | "status">, s: CampaignStats, coupons?: CouponSummary | null): CsvFile {
+export function campaignStatsCsv(
+  c: Pick<CampaignDto, "name" | "status">,
+  s: CampaignStats,
+  coupons?: CouponSummary | null,
+  i18n: { t: Translator<"campaigns">; legal: Translator<"legal">; currency: string } = {
+    t: ukT("campaigns"),
+    legal: ukT("legal"),
+    currency: currencySign({ locale: "uk", currency: "UAH" }),
+  },
+): CsvFile {
+  const { t, legal, currency } = i18n;
   const rows: CsvCell[][] = [
-    [text("Кампанія"), text(c.name)],
-    [text("Статус"), text(STATUS_LABEL[c.status])],
-    [text("Одержувачів"), int(s.recipients)],
-    [text("Відправлено"), int(s.byStatus.sent)],
-    [text("Очікують"), int(s.byStatus.pending + s.byStatus.queued)],
-    [text("Помилки доставки"), int(s.byStatus.failed)],
-    [text("Помилка: бот заблоковано"), int(s.failed.botBlocked)],
-    [text("Помилка: чат не знайдено"), int(s.failed.chatNotFound)],
-    [text("Помилка: інша"), int(s.failed.other)],
-    [text("Пропущено"), int(s.byStatus.skipped)],
-    ...Object.entries(s.skipped).map(([k, v]): CsvCell[] => [text(skipLabel(k)), int(v)]),
-    [text("Натиснули «Записатися»"), int(s.clicks)],
-    [text("Записів"), int(s.bookings)],
-    [text("Записів за купоном"), int(s.bookingsWithCoupon)],
-    [text("Активних використань купонів"), int(s.couponRedemptionsActive)],
-    [text("Виручка від записів з розсилки, ₴"), money(s.revenue)],
-    [text("Відписались після розсилки"), int(s.unsubscribedAfter)],
-    [text("Переглянуто"), text("недоступно в Telegram")],
+    [text(t("csv.campaign")), text(c.name)],
+    [text(t("csv.status")), text(t(`status.${c.status}`))],
+    [text(t("csv.recipients")), int(s.recipients)],
+    [text(t("csv.sent")), int(s.byStatus.sent)],
+    [text(t("csv.pending")), int(s.byStatus.pending + s.byStatus.queued)],
+    [text(t("csv.failed")), int(s.byStatus.failed)],
+    [text(t("csv.failedBlocked")), int(s.failed.botBlocked)],
+    [text(t("csv.failedChat")), int(s.failed.chatNotFound)],
+    [text(t("csv.failedOther")), int(s.failed.other)],
+    [text(t("csv.skipped")), int(s.byStatus.skipped)],
+    ...Object.entries(s.skipped).map(([k, v]): CsvCell[] => [text(skipLabel(k, t, legal)), int(v)]),
+    [text(t("csv.clicks")), int(s.clicks)],
+    [text(t("csv.bookings")), int(s.bookings)],
+    [text(t("csv.bookingsWithCoupon")), int(s.bookingsWithCoupon)],
+    [text(t("csv.redemptions")), int(s.couponRedemptionsActive)],
+    [text(t("csv.revenue", { currency })), money(s.revenue)],
+    [text(t("csv.unsubscribed")), int(s.unsubscribedAfter)],
+    [text(t("csv.viewed")), text(t("csv.viewedNa"))],
     ...(coupons
       ? [
-          [text("Купонів видано"), int(coupons.issued)],
-          [text("Купонів використано"), int(coupons.redeemedActive)],
-          [text("Купонів повернено"), int(coupons.released)],
-          [text("Купонів відкликано"), int(coupons.revoked)],
+          [text(t("csv.issued")), int(coupons.issued)],
+          [text(t("csv.redeemed")), int(coupons.redeemedActive)],
+          [text(t("csv.released")), int(coupons.released)],
+          [text(t("csv.revoked")), int(coupons.revoked)],
         ]
       : []),
   ];
-  return { fileName: "beauty-campaign-stats.csv", content: serializeCsv(["Показник", "Значення"], rows) };
+  return { fileName: "beauty-campaign-stats.csv", content: serializeCsv([t("csv.metric"), t("csv.value")], rows) };
 }
 
 // ---------- ПД/коди в UI (inbox) ----------
@@ -397,14 +295,14 @@ export function parseDmy(s: string): string {
 }
 
 /** Помилки полів загального коду акції «Лише за кодом»; порожній об'єкт - можна зберігати. */
-export function couponFormErrors(v: { code: string; maxUses: string; from: string; to: string }): { code?: string; maxUses?: string; period?: string } {
+export function couponFormErrors(v: { code: string; maxUses: string; from: string; to: string }, t: Translator<"promos"> = ukT("promos")): { code?: string; maxUses?: string; period?: string } {
   const out: { code?: string; maxUses?: string; period?: string } = {};
-  const code = sharedCodeError(v.code);
+  const code = sharedCodeError(v.code, t);
   if (code) out.code = code;
-  const mu = maxUsesError(v.maxUses);
+  const mu = maxUsesError(v.maxUses, t);
   if (mu) out.maxUses = mu;
-  if (!v.from || !v.to) out.period = "Вкажіть строк дії коду.";
-  else if (v.to < v.from) out.period = "Кінець дії коду має бути не раніше початку.";
+  if (!v.from || !v.to) out.period = t("validation.codePeriodRequired");
+  else if (v.to < v.from) out.period = t("validation.codePeriodOrder");
   return out;
 }
 
@@ -417,24 +315,17 @@ export function ymdToDmy(ymd: string): string {
 }
 
 /** Помилка періоду нової акції; `today` - `YYYY-MM-DD` у зоні браузера. */
-export function promoPeriodError(from: string, to: string, today: string): string | null {
-  if (!from || !to) return "Вкажіть дати початку й завершення акції.";
-  if (to < from) return "Завершення має бути не раніше початку.";
-  if (from < today) return `Початок не може бути в минулому: найраніше ${ymdToDmy(today)}.`;
+export function promoPeriodError(from: string, to: string, today: string, t: Translator<"promos"> = ukT("promos")): string | null {
+  if (!from || !to) return t("validation.periodRequired");
+  if (to < from) return t("validation.periodOrder");
+  if (from < today) return t("validation.periodPast", { date: ymdToDmy(today) });
   return null;
 }
 
 /** Тексти 422/409 створення акції за кодом; серверне `message` не показуємо. */
-const PROMO_ERRORS: Record<string, string> = {
-  invalid_name: "Назва акції: від 1 до 200 символів.",
-  invalid_discount: "Знижка має бути від 1% до 100%.",
-  invalid_access: "Некоректний доступ до акції. Оберіть «Для всіх» або «Лише за кодом».",
-  invalid_period: "Некоректний період: завершення має бути пізніше за початок.",
-  unknown_reference: "Заклад або послугу не знайдено. Оновіть сторінку й оберіть їх знову.",
-  promotion_in_campaign: "Акція бере участь у розсилці, змінити її не можна.",
-};
+const PROMO_CODES = ["invalid_name", "invalid_discount", "invalid_access", "invalid_period", "unknown_reference", "promotion_in_campaign"] as const;
 
-export function humanizePromoError(e: unknown): string {
-  if (e instanceof BeautyApiError && PROMO_ERRORS[e.code]) return PROMO_ERRORS[e.code];
-  return humanizeMarketingError(e, "Не вдалося запустити акцію. Спробуйте ще раз.");
+export function humanizePromoError(e: unknown, t: Translator<"promos"> = ukT("promos"), common?: CommonError): string {
+  const own = e instanceof BeautyApiError ? PROMO_CODES.find((c) => c === e.code) : undefined;
+  return own ? t(`promoError.${own}`) : humanizeMarketingError(e, t("errors.launch"), t, common);
 }

@@ -1,0 +1,44 @@
+{
+  "mainMenu": "Головне меню",
+  "menu": "Меню",
+  "close": "Закрити",
+  "newBooking": "Запис клієнта",
+  "feedback": "Звернення до розробників",
+  "needsReply": ", потрібна відповідь: {count}",
+  "inventoryAlerts": ", нових сповіщень складу: {count}",
+  "over99": "понад 99",
+  "groups": {
+    "daily": "Щоденна робота",
+    "catalog": "Каталог і продажі",
+    "insights": "Аналітика та AI",
+    "system": "Система"
+  },
+  "items": {
+    "overview": "Огляд",
+    "calendar": "Записи",
+    "inbox": "Розмови",
+    "calls": "Дзвінки",
+    "clients": "Клієнти",
+    "locations": "Заклади",
+    "staff": "Спеціалісти",
+    "services": "Послуги",
+    "promos": "Ціни та акції",
+    "campaigns": "Розсилки",
+    "inventory": "Склад",
+    "analytics": "Аналітика",
+    "ai": "AI-асистент",
+    "channels": "Канали",
+    "settings": "Налаштування",
+    "team": "Команда й доступи",
+    "myProfile": "Мій профіль"
+  },
+  "ai": {
+    "title": "AI-асистент",
+    "analyzing": "Аналізує: {title}",
+    "questionLabel": "Запитання до AI",
+    "placeholder": "Запитайте AI",
+    "send": "Надіслати",
+    "closeAssistant": "Закрити AI-асистента",
+    "openAssistant": "Відкрити AI-асистента"
+  }
+}

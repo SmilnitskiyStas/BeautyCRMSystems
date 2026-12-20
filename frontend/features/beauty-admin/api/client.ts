@@ -12,8 +12,11 @@ import type {
   Page,
   Product,
   ProductDetail,
+  ProductImage,
   ProductQuery,
   ProductRequest,
+  Category,
+  CategoryRequest,
   ReceiptRequest,
   StockPage,
   StockQuery,
@@ -29,7 +32,14 @@ import type {
   SupplierRequest,
   TransferRequest,
   WriteOffRequest,
+  AlertQuery,
+  MaterialSet,
+  MaterialSetRequest,
+  ServiceMaterials,
+  StaffAlert,
 } from "../inventory/types";
+import type { TelegramLinkCreateRequest, TelegramLinkIssued, TelegramLinkStatus } from "../inventory/telegram-link";
+import type { CancelProductOrderResult, ProductOrder, ProductOrderCounts, ProductOrderQuery, ProductOrderSummary } from "../inventory/orders";
 import type {
   AccessSaveInput,
   AccessSaveResult,
@@ -91,6 +101,7 @@ import type {
   ServiceCostRow,
   LocationBreakdown,
   LocationStat,
+  NetworkBreakdown,
   NetworkSeries,
   LocationInput,
   LocationId,
@@ -106,6 +117,8 @@ import type {
   AbsenceResult,
   InviteResult,
   PendingInvite,
+  ServiceCategoryColor,
+  ServiceCategoryStyle,
   ServiceCreateInput,
   FeedbackInput,
   ServiceItem,
@@ -147,6 +160,10 @@ export interface BeautyAdminApi {
   createLocation(input: LocationInput): Promise<BeautyLocation>;
   /** PUT /locations/{id} (owner, admin) - 409 has_future_appointments | timezone_locked | location_name_taken */
   updateLocation(id: LocationId, input: LocationInput): Promise<BeautyLocation>;
+  /** PUT /locations/{id}/logo (owner/admin, multipart `file`) -> заклад з `logoUrl`: 404 not_found|media_disabled, 413, 415, 422 image_*, 429, 503 media_busy. */
+  uploadLocationLogo(id: LocationId, file: File): Promise<BeautyLocation>;
+  /** DELETE /locations/{id}/logo - ідемпотентно, `logoUrl = null`. */
+  deleteLocationLogo(id: LocationId): Promise<BeautyLocation>;
   /**
    * PUT /locations/{id}/closed-weekdays (owner, admin; §17) - повна заміна переліку. Без `confirm` і з активними записами
    * на нові вихідні: 409 `has_appointments_on_closed_days` (`BeautyApiError.conflicts`), змін немає.
@@ -175,7 +192,7 @@ export interface BeautyAdminApi {
    * `locationId` - заклад, обраний у календарі (майстер може працювати в кількох); порожній = перший активний заклад майстра.
    * Час записів - локальний час закладу; тиждень і «сьогодні» - за зоною закладу (аудит TASK-705).
    */
-  getCalendarWeek(specialistId: string, includeCancelled?: boolean, locationId?: LocationId): Promise<CalendarWeek>;
+  getCalendarWeek(specialistId: string, includeCancelled?: boolean, locationId?: LocationId, weekOffset?: number): Promise<CalendarWeek>;
   /** GET /appointments?specialistId (найближчі 60 днів): кількість майбутніх pending/confirmed записів майстра */
   getUpcomingAppointmentsCount(specialistId: string): Promise<number>;
   /** PATCH /appointments/{id} { startsAt } — перенос. `startsAt` = локальний час закладу `YYYY-MM-DDTHH:mm` */
@@ -226,6 +243,10 @@ export interface BeautyAdminApi {
   getStaffProfile(id: string): Promise<StaffMember | null>;
   /** GET /services — каталог для призначення послуг */
   getServices(): Promise<ServiceItem[]>;
+  /** GET /service-categories: лише категорії із заданим кольором. */
+  getServiceCategories(): Promise<ServiceCategoryStyle[]>;
+  /** PUT /service-categories (services.catalog): `color=null` скидає колір (повертається авто). */
+  setServiceCategoryColor(name: string, color: ServiceCategoryColor | null): Promise<{ name: string; color: ServiceCategoryColor | null }>;
   /** POST /services (owner, admin): створює послугу (без ціни). 422/409 - див. `humanizeError`. */
   createService(input: ServiceCreateInput): Promise<ServiceItem>;
   /**
@@ -271,6 +292,8 @@ export interface BeautyAdminApi {
   getNetworkAnalytics(q: AnalyticsQuery): Promise<NetworkAnalytics>;
   /** GET /analytics/network/series?from&to (§19.2): динаміка одним запитом, гранулярність обирає сервер. */
   getNetworkSeries(q: Pick<AnalyticsQuery, "from" | "to">): Promise<NetworkSeries>;
+  /** GET /analytics/network/breakdown?from&to&compare=0|1: категорії, спеціалісти, джерела, способи оплати, нові/повторні клієнти. */
+  getNetworkBreakdown(q: AnalyticsQuery): Promise<NetworkBreakdown>;
   /**
    * GET /analytics/network/details?date | from&to[&locationId][&cursor][&take] (§24.6.3, owner/admin; `no-store`): підсумок, заклади
    * й сторінка записів `completed` БЕЗ даних клієнта. 422 invalid_range|invalid_date|invalid_cursor, 404 location_not_found, 429 rate_limited.
@@ -428,12 +451,29 @@ export interface BeautyAdminApi {
   getInventoryProducts(q?: ProductQuery): Promise<Page<Product>>;
   /** GET /inventory/products/{id}: з `locationSettings` закладів scope. 404 product_not_found. */
   getInventoryProduct(id: string): Promise<ProductDetail>;
-  /** GET /inventory/categories: різні непорожні категорії. */
-  getInventoryCategories(): Promise<string[]>;
+  /** GET /inventory/categories?includeArchived: плоский список вузлів дерева категорій (до 3 рівнів). */
+  getInventoryCategories(includeArchived?: boolean): Promise<Category[]>;
+  /** POST /inventory/categories (`inventory.manage`): 409 category_name_taken, 422 category_depth|category_limit|category_not_found|category_archived|invalid_name. */
+  createInventoryCategory(r: CategoryRequest): Promise<Category>;
+  /** PUT /inventory/categories/{id}: перейменування / порядок. 404/422 category_not_found, 409 category_name_taken. */
+  updateInventoryCategory(id: string, r: { name: string; sortOrder?: number }): Promise<Category>;
+  /** PUT /inventory/categories/{id}/move: 422 category_cycle|category_depth|category_archived, 409 category_name_taken. */
+  moveInventoryCategory(id: string, r: { parentId?: string | null; sortOrder?: number }): Promise<Category>;
+  /** POST /inventory/categories/{id}/archive | /unarchive. */
+  archiveInventoryCategory(id: string): Promise<Category>;
+  unarchiveInventoryCategory(id: string): Promise<Category>;
+  /** DELETE /inventory/categories/{id}: 409 category_not_empty (є підкатегорії або товари). */
+  deleteInventoryCategory(id: string): Promise<void>;
   /** POST /inventory/products (`inventory.manage = all`): 409 barcode_taken, 422 invalid_*, 403 forbidden_role (`purchasePrice` без `costs = edit`). */
   createInventoryProduct(r: ProductRequest): Promise<Product>;
   /** PUT /inventory/products/{id}: + 422 unit_locked. */
   updateInventoryProduct(id: string, r: ProductRequest): Promise<Product>;
+  /** POST /inventory/products/{id}/images (multipart `file`, `inventory.manage = all`): 404 product_images_disabled, 413, 415, 422 too_many_images|image_*, 503 media_busy. */
+  addProductImage(productId: string, file: File): Promise<ProductImage>;
+  /** DELETE /inventory/products/{id}/images/{imageId}: 404 product_image_not_found. */
+  deleteProductImage(productId: string, imageId: string): Promise<void>;
+  /** PATCH /inventory/products/{id}/images/order: точна перестановка набору, 422 invalid_image_order. */
+  reorderProductImages(productId: string, imageIds: string[]): Promise<ProductImage[]>;
   /** PUT /inventory/products/{id}/locations/{locationId}: `minStock: null` = успадкувати мережевий. */
   setProductLocationSetting(productId: string, locationId: string, input: { minStock: number | null; isEnabled: boolean }): Promise<LocationSetting>;
   /** DELETE /inventory/products/{id}/locations/{locationId}: 404 setting_not_found. */
@@ -477,4 +517,52 @@ export interface BeautyAdminApi {
   postStocktake(id: string, expectedVersion: number): Promise<StocktakePostResult>;
   /** POST /inventory/stocktakes/{id}/cancel. */
   cancelStocktake(id: string, expectedVersion: number): Promise<Stocktake>;
+
+  // ---------- етап 2a (ADR-025 §11, §32.15–§32.25): норми матеріалів і сповіщення ----------
+  /** GET /inventory/service-materials?includeInactive: лише послуги, що мають хоч один набір (`inventory.view >= own`). */
+  getServiceMaterialsList(includeInactive?: boolean): Promise<ServiceMaterials[]>;
+  /** GET /inventory/services/{serviceId}/materials: наборів немає -> `network: null, locations: []`; 404 service_not_found. */
+  getServiceMaterials(serviceId: string): Promise<ServiceMaterials>;
+  /**
+   * PUT /inventory/services/{serviceId}/materials (`inventory.manage = all`, owner/admin; deputy -> 403 forbidden_role): повна заміна набору.
+   * 422 product_not_for_salon_use|product_inactive|product_disabled_for_location|invalid_quantity|too_many_lines|duplicate_line|invalid_lines (з `line`),
+   * 404 service_not_found|location_not_found|product_not_found. Порожній `lines` - лише для override закладу.
+   */
+  setServiceMaterials(serviceId: string, r: MaterialSetRequest): Promise<MaterialSet>;
+  /** DELETE /inventory/services/{serviceId}/materials?locationId=: без `locationId` - мережевий набір; 404 materials_not_found. */
+  deleteServiceMaterials(serviceId: string, locationId: string | null): Promise<void>;
+  /** GET /inventory/alerts: `status` за замовчуванням `active` (open|read); сортування за `createdAt DESC`. */
+  getInventoryAlerts(q?: AlertQuery): Promise<Page<StaffAlert>>;
+  /** GET /inventory/alerts/unread-count: `{count}` (open у scope, ≤ 1000); `module_disabled` -> бейдж ховається. */
+  getInventoryAlertsUnreadCount(): Promise<number>;
+  /** POST /inventory/alerts/{id}/read: ідемпотентно; 404 alert_not_found. */
+  markInventoryAlertRead(id: string): Promise<StaffAlert>;
+  /** POST /inventory/alerts/read-all?locationId: `{updated}`. */
+  markAllInventoryAlertsRead(locationId?: string): Promise<number>;
+
+  // ---------- ADR-026 / §33.13: замовлення товарів клієнтами (адмін-API CRM) ----------
+  /** GET /inventory/product-orders: `status` за замовчуванням `open`; 404 location_not_found; 422 invalid_status|invalid_range|invalid_cursor. */
+  getProductOrders(q?: ProductOrderQuery): Promise<Page<ProductOrderSummary>>;
+  /** GET /inventory/product-orders/counts: `{paid}` - оплачені до видачі (бейдж, опитування). */
+  getProductOrderCounts(): Promise<ProductOrderCounts>;
+  /** GET /inventory/product-orders/{id}: 404 product_order_not_found. */
+  getProductOrder(id: string): Promise<ProductOrder>;
+  /** POST /inventory/product-orders/{id}/fulfill (`inventory.manage`): `paid` -> `fulfilled`; 409 order_not_paid|refund_in_progress. */
+  fulfillProductOrder(id: string): Promise<ProductOrder>;
+  /** POST /inventory/product-orders/{id}/cancel `{reason?}`: 409 order_fulfilled|order_closed|payment_in_progress|refund_in_progress; 402 refund_failed; 422 invalid_reason. */
+  cancelProductOrder(id: string, reason?: string): Promise<CancelProductOrderResult>;
+  /** POST /inventory/product-orders/{id}/reconcile-payment: 409 nothing_to_reconcile|payment_in_progress. */
+  reconcileProductOrderPayment(id: string): Promise<ProductOrder>;
+
+  // ---------- етап 2b (ADR-025 §12, §32.24): Telegram-сповіщення власнику (лише owner; все `no-store`) ----------
+  /** GET /inventory/telegram/link: стан прив'язки (без chat id і токена). */
+  getTelegramLink(): Promise<TelegramLinkStatus>;
+  /**
+   * POST /inventory/telegram/link (5/год): 201 `{linkId, deepLink, expiresAt}`; `deepLink` показується один раз.
+   * 403 telegram_alerts_disabled|forbidden_role, 409 telegram_already_linked, 422 consent_required|consent_version_outdated|
+   * telegram_channel_unavailable|telegram_channel_required (`channels`), 404 channel_not_found, 503 telegram_bot_unavailable, 429 rate_limited.
+   */
+  createTelegramLink(r: TelegramLinkCreateRequest): Promise<TelegramLinkIssued>;
+  /** DELETE /inventory/telegram/link: 204, ідемпотентно; працює і при вимкненому прапорі. */
+  deleteTelegramLink(): Promise<void>;
 }

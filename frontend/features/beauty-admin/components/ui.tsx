@@ -1,31 +1,30 @@
+import { useT } from "@/lib/i18n";
 import Link from "next/link";
 import type { ComponentProps, ReactNode } from "react";
-import type { AppointmentStatus, ClientTag, OverviewKpi } from "../types";
+import type { AppointmentStatus, ClientTag } from "../types";
+import type { KpiItem } from "./kpi-items";
 
 export const TONES = {
-  ok: "bg-[#DDF3E6] text-[#145A32]",
-  wait: "bg-[#FFF1CC] text-[#7A4B00]",
-  now: "bg-[#E3E9FB] text-[#223A8C]",
-  vip: "bg-[#EADCF2] text-[#4A2260]",
-  neutral: "bg-[#E9E6EF] text-[#4A4560]",
-  promo: "bg-[#FDE9DC] text-[#7A2308]",
+  ok: "bg-[#dcebe2] text-[#244233]",
+  wait: "bg-[#f6e8c8] text-[#6b4700]",
+  now: "bg-[#f1ddd5] text-[#6e3b2b]",
+  vip: "bg-[#e6e0f0] text-[#40305c]",
+  neutral: "bg-(--surface-container) text-(--muted)",
+  promo: "bg-[#f1ddd5] text-[#6e3b2b]",
 } as const;
 export type Tone = keyof typeof TONES;
 
-export const STATUS_VIEW: Record<AppointmentStatus, { label: string; tone: Tone }> = {
-  completed: { label: "Завершено", tone: "ok" },
-  in_progress: { label: "У процесі", tone: "now" },
-  confirmed: { label: "Підтверджено", tone: "ok" },
-  pending: { label: "Очікує підтвердження", tone: "wait" },
-  cancelled: { label: "Скасовано", tone: "neutral" },
-  no_show: { label: "Не прийшов", tone: "neutral" },
+/** Колір бейджа; підписи - `calendar.status.*` / `clients.tag.*`. */
+export const STATUS_TONE: Record<AppointmentStatus, Tone> = {
+  completed: "ok",
+  in_progress: "now",
+  confirmed: "ok",
+  pending: "wait",
+  cancelled: "neutral",
+  no_show: "neutral",
 };
 
-export const CLIENT_TAG_VIEW: Record<ClientTag, { label: string; tone: Tone }> = {
-  vip: { label: "VIP", tone: "vip" },
-  new: { label: "Новий", tone: "ok" },
-  sleep: { label: "Давно не був", tone: "wait" },
-};
+export const CLIENT_TAG_TONE: Record<ClientTag, Tone> = { vip: "vip", new: "ok", sleep: "wait" };
 
 export function Badge({ tone, children, className = "" }: { tone: Tone; children: ReactNode; className?: string }) {
   return (
@@ -36,7 +35,7 @@ export function Badge({ tone, children, className = "" }: { tone: Tone; children
 }
 
 export function Card({ children, className = "", as: Tag = "section" }: { children: ReactNode; className?: string; as?: "section" | "div" | "aside" }) {
-  return <Tag className={`min-w-0 rounded-2xl bg-white p-5 ${className}`}>{children}</Tag>;
+  return <Tag className={`min-w-0 rounded-2xl bg-white p-5 shadow-(--shadow-card) ${className}`}>{children}</Tag>;
 }
 
 export function PageHeader({ title, subtitle, actions }: { title: string; subtitle?: ReactNode; actions?: ReactNode }) {
@@ -51,13 +50,13 @@ export function PageHeader({ title, subtitle, actions }: { title: string; subtit
   );
 }
 
-export function KpiGrid({ items, min = 210 }: { items: OverviewKpi[]; min?: number }) {
+export function KpiGrid({ items, min = 210 }: { items: KpiItem[]; min?: number }) {
   return (
     <div className="grid gap-4" style={{ gridTemplateColumns: `repeat(auto-fit, minmax(${min}px, 1fr))` }}>
       {items.map((k) => (
-        <div key={k.label} className="flex flex-col gap-1.5 rounded-2xl bg-white p-[18px]">
+        <div key={k.label} className="flex flex-col gap-1.5 rounded-2xl bg-white p-[18px] shadow-(--shadow-card)">
           <div className="text-[13px] text-(--muted)">{k.label}</div>
-          <div className="beauty-display text-2xl font-medium">{k.value}</div>
+          <div className="beauty-display text-3xl font-semibold">{k.value}</div>
           <div className="text-[13px] text-(--muted)">{k.note}</div>
         </div>
       ))}
@@ -92,8 +91,9 @@ export function Chip({
 }
 
 export function Tabs<T extends string>({ tabs, value, onChange }: { tabs: { id: T; label: string }[]; value: T; onChange: (id: T) => void }) {
+  const tc = useT("common");
   return (
-    <div className="flex flex-wrap gap-2" role="group" aria-label="Розділи">
+    <div className="flex flex-wrap gap-2" role="group" aria-label={tc("states.tabsLabel")}>
       {tabs.map((t) => (
         <Chip key={t.id} pressed={value === t.id} onClick={() => onChange(t.id)}>
           {t.label}
@@ -121,36 +121,32 @@ export function Switch({ label, checked, onChange, disabled }: { label: string; 
   );
 }
 
-export function PrimaryButton({ children, ...rest }: ComponentProps<"button">) {
-  return (
-    <button
-      type="button"
-      {...rest}
-      className={`min-h-11 cursor-pointer rounded-[22px] border-0 bg-(--accent) px-5 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-60 ${rest.className ?? ""}`}
-    >
-      {children}
-    </button>
-  );
+const BTN_BASE =
+  "inline-flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-[22px] px-5 text-sm font-semibold no-underline transition-colors disabled:cursor-not-allowed disabled:opacity-60 aria-disabled:cursor-not-allowed aria-disabled:opacity-60";
+const BTN_PRIMARY = "border-0 bg-(--accent) text-white not-disabled:not-aria-disabled:hover:bg-(--accent-dark)";
+const BTN_SECONDARY = "border border-(--line-strong) bg-white text-(--ink) not-disabled:not-aria-disabled:hover:bg-(--surface-container)";
+
+type ButtonProps = ComponentProps<"button"> & { href?: undefined };
+type AnchorProps = Omit<ComponentProps<typeof Link>, "href"> & { href: string };
+export type ActionButtonProps = ButtonProps | AnchorProps;
+
+/** Спільна база Primary/Secondary: `href` -> next/link, інакше <button type="button">. className лише для layout. */
+function ActionButton({ look, ...props }: ActionButtonProps & { look: string }) {
+  const { className = "", ...rest } = props;
+  const cls = `${BTN_BASE} ${look} ${className}`;
+  if (typeof rest.href === "string") {
+    const { href, ...anchor } = rest as AnchorProps;
+    return <Link href={href} {...anchor} className={cls} />;
+  }
+  return <button type="button" {...(rest as ButtonProps)} className={cls} />;
 }
 
-export function SecondaryButton({ children, ...rest }: ComponentProps<"button">) {
-  return (
-    <button
-      type="button"
-      {...rest}
-      className={`min-h-11 cursor-pointer rounded-[22px] border border-(--line-strong) bg-white px-5 text-sm font-semibold text-(--ink) disabled:cursor-not-allowed disabled:opacity-60 ${rest.className ?? ""}`}
-    >
-      {children}
-    </button>
-  );
+export function PrimaryButton(props: ActionButtonProps) {
+  return <ActionButton {...props} look={BTN_PRIMARY} />;
 }
 
-export function LinkButton({ href, children, ariaLabel }: { href: string; children: ReactNode; ariaLabel?: string }) {
-  return (
-    <Link href={href} aria-label={ariaLabel} className="inline-flex min-h-11 items-center rounded-[22px] bg-(--accent) px-5 text-sm font-semibold text-white no-underline">
-      {children}
-    </Link>
-  );
+export function SecondaryButton(props: ActionButtonProps) {
+  return <ActionButton {...props} look={BTN_SECONDARY} />;
 }
 
 /** Текстове посилання з мінімальною зоною натискання 44px. */
@@ -204,7 +200,7 @@ export function Avatar({ text, size = 40 }: { text: string; size?: number }) {
   return (
     <span
       aria-hidden="true"
-      className="flex flex-none items-center justify-center rounded-full bg-[#EADCF2] text-sm font-semibold text-[#4A2260]"
+      className="flex flex-none items-center justify-center rounded-full bg-(--tint) text-sm font-semibold text-(--accent)"
       style={{ width: size, height: size }}
     >
       {text}
@@ -214,8 +210,9 @@ export function Avatar({ text, size = 40 }: { text: string; size?: number }) {
 
 /** `caption` - підпис таблиці для скрінрідерів (sr-only) і назва прокручуваної області (клавіатурний скрол). */
 export function Table({ headers, children, minWidth = 560, caption }: { headers: string[]; children: ReactNode; minWidth?: number; caption?: string }) {
+  const tc = useT("common");
   return (
-    <div className="overflow-x-auto" role="region" aria-label={caption ?? "Таблиця"} tabIndex={0}>
+    <div className="overflow-x-auto" role="region" aria-label={caption ?? tc("states.tableLabel")} tabIndex={0}>
       <table className="w-full border-collapse text-sm" style={{ minWidth }}>
         {caption ? <caption className="sr-only">{caption}</caption> : null}
         <thead>
@@ -247,18 +244,19 @@ export function QueryState({
   onRetry?: () => void;
   children: ReactNode;
 }) {
+  const tc = useT("common");
   if (isPending) {
     return (
       <div role="status" aria-live="polite" className="rounded-2xl bg-white p-6 text-sm text-(--muted)">
-        Завантаження…
+        {tc("states.loading")}
       </div>
     );
   }
   if (isError) {
     return (
       <div role="alert" className="flex flex-wrap items-center gap-3 rounded-2xl bg-white p-6 text-sm">
-        <span>Не вдалося завантажити дані.</span>
-        {onRetry ? <SecondaryButton onClick={onRetry}>Спробувати ще раз</SecondaryButton> : null}
+        <span>{tc("states.loadError")}</span>
+        {onRetry ? <SecondaryButton onClick={onRetry}>{tc("actions.retry")}</SecondaryButton> : null}
       </div>
     );
   }

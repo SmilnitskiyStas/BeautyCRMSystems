@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
 using BeautyCrm.Application.Features.BeautyCoupons;
+using BeautyCrm.Infrastructure.AI.Beauty.Conversations;
 
 namespace BeautyCrm.Infrastructure.AI.Beauty;
 
@@ -306,40 +307,39 @@ public static partial class ChatOutputGuard
 /// </summary>
 public static class ChatSummaryText
 {
-    private static readonly string[] Weekdays = ["нд", "пн", "вт", "ср", "чт", "пт", "сб"];
-
+    /// <param name="lang">Мова чату (<c>en</c>/<c>uk</c>): тексти зі словників <see cref="ChatStrings"/>, дата/час/ціна - за <see cref="ChatFormat"/>.</param>
     /// <param name="buttons">
     /// true - підсумок із кнопками (TASK-753, §23.8): останній рядок про кнопку «Так, записатися». false - текстовий варіант
     /// («Відповідайте «Так»…»), для каналів без кнопок і для вимкнених кнопок.
     /// </param>
-    public static string Format(ChatBookingSummaryDto s, int ttlMinutes, string currencyLabel, bool buttons = false)
+    public static string Format(string? lang, ChatBookingSummaryDto s, int ttlMinutes, string currencyLabel, bool buttons = false)
     {
         string C(string? v) => AiTextNormalizer.NeutralizeTags(AiTextNormalizer.Clean(v)).Trim();
-        var inv = CultureInfo.InvariantCulture;
+        var l = ChatLanguages.Normalize(lang);
+        string M(decimal v) => ChatFormat.Money(l, v, currencyLabel);
         // Без markdown: Telegram без parse_mode показує «~~стара~~» буквально (TASK-753): стара ціна словами.
         // §26.9.3: купон застосовано -> «купон «назва»»; not_better / not_applicable -> окремий рядок після ціни (купон не споживається).
         var applied = s.CouponOutcome == "applied";
         var price = s.PromotionName is not null || s.PriceFinal < s.PriceOriginal
-            ? $"{Money(s.PriceFinal)} {currencyLabel} (замість {Money(s.PriceOriginal)} {currencyLabel}" +
-              (s.PromotionName is null ? "" : applied ? $", купон «{C(s.PromotionName)}»" : $", акція «{C(s.PromotionName)}»") + ")"
-            : $"{Money(s.PriceFinal)} {currencyLabel}";
+            ? ChatStrings.Format(l, "summary.price_instead", M(s.PriceFinal), M(s.PriceOriginal),
+                s.PromotionName is null ? "" : ChatStrings.Format(l, applied ? "summary.coupon_part" : "summary.promo_part", C(s.PromotionName)))
+            : M(s.PriceFinal);
         var place = string.IsNullOrWhiteSpace(s.Address) ? C(s.LocationName) : $"{C(s.LocationName)}, {C(s.Address)}";
+        var date = s.LocalDate.ToDateTime(TimeOnly.MinValue);
+        var time = new DateTime(1, 1, 1, s.LocalTime.Hour, s.LocalTime.Minute, 0);
         var sb = new StringBuilder();
-        sb.AppendLine("Підсумок запису:");
-        sb.AppendLine($"Послуга: {C(s.ServiceName)}");
-        sb.AppendLine($"Майстер: {C(s.SpecialistName)}");
-        sb.AppendLine($"Заклад: {place}");
-        sb.AppendLine($"Дата й час: {Weekdays[(int)s.LocalDate.DayOfWeek]}, {s.LocalDate.ToString("dd.MM", inv)}, {s.LocalTime.ToString("HH:mm", inv)}, {C(s.Timezone)}");
-        sb.AppendLine($"Тривалість: {s.DurationMinutes} хв");
-        sb.AppendLine($"Ціна: {price}");
-        if (s.CouponOutcome == "not_better") sb.AppendLine("Купон не застосовано: діє вигідніша акція.");
-        else if (s.CouponOutcome == "not_applicable") sb.AppendLine("Купон не діє на цю послугу.");
-        sb.AppendLine("Оплата в закладі.");
-        sb.Append(buttons
-            ? $"Натисніть «Так, записатися» або напишіть «Так». Пропозиція дійсна {ttlMinutes} хв."
-            : $"Відповідайте «Так», щоб записатися, або «Ні». Пропозиція дійсна {ttlMinutes} хв.");
+        sb.AppendLine(ChatStrings.Get(l, "summary.title"));
+        sb.AppendLine(ChatStrings.Format(l, "record.service", C(s.ServiceName)));
+        sb.AppendLine(ChatStrings.Format(l, "record.specialist", C(s.SpecialistName)));
+        sb.AppendLine(ChatStrings.Format(l, "record.location", place));
+        sb.AppendLine(ChatStrings.Format(l, "record.datetime_tz", ChatFormat.Weekday(l, s.LocalDate.DayOfWeek), ChatFormat.ShortDate(l, date),
+            ChatFormat.Time(l, time), C(s.Timezone)));
+        sb.AppendLine(ChatStrings.Format(l, "record.duration", ChatFormat.Minutes(l, s.DurationMinutes)));
+        sb.AppendLine(ChatStrings.Format(l, "record.price", price));
+        if (s.CouponOutcome == "not_better") sb.AppendLine(ChatStrings.Get(l, "coupon.not_better"));
+        else if (s.CouponOutcome == "not_applicable") sb.AppendLine(ChatStrings.Get(l, "coupon.not_applicable"));
+        sb.AppendLine(ChatStrings.Get(l, "record.payment"));
+        sb.Append(ChatStrings.Format(l, buttons ? "summary.footer_buttons" : "summary.footer_text", ttlMinutes));
         return sb.ToString();
     }
-
-    private static string Money(decimal v) => v.ToString("0.##", CultureInfo.InvariantCulture);
 }

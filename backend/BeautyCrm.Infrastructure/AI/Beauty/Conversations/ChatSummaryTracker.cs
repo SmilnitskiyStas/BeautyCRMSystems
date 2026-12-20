@@ -50,7 +50,7 @@ public sealed class ChatSummaryTracker(BeautyDbContext db, TimeProvider clock)
         var follow = new Message
         {
             Id = Guid.NewGuid(), ConversationId = summary.ConversationId, Direction = MessageDirection.Outbound,
-            SenderType = MessageSenderType.System, Body = ChatTemplates.SummaryNotDelivered, Kind = InboundKinds.Text, SentAt = now,
+            SenderType = MessageSenderType.System, Body = ChatTemplates.SummaryNotDelivered(await db.Conversations.AsNoTracking().Where(c => c.Id == summary.ConversationId).Select(c => c.Language).FirstOrDefaultAsync(ct)), Kind = InboundKinds.Text, SentAt = now,
             Status = "sending", IdempotencyKey = FollowUpKeyPrefix + summaryMessageId,
         };
         db.Messages.Add(follow);

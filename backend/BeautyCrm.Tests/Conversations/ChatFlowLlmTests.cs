@@ -107,7 +107,8 @@ public sealed class ChatFlowLlmTests : IClassFixture<PostgresRlsFixture>
     private static string Ref(FakeBotApi.Sent m) => m.MessageId.ToString();
     private static string Data(FakeBotApi.Sent m, string part) => Kb(m).First(b => b.Text.Contains(part)).Data;
     private static Task<Guid> Press(ChatHarness h, ChatSeed s, FakeBotApi.Sent m, string part) => h.PressAsync(s, Data(m, part), Ref(m));
-    private static string Tomorrow() => DateOnly.FromDateTime(DateTime.UtcNow.AddDays(1)).ToString("yyyy-MM-dd");
+    // "Завтра" за часовим поясом закладу (Europe/Kyiv): після 22:00 UTC в Києві вже наступна доба, і за UTC слот "завтра" став би "сьогодні" (мітка без дати)
+    private static string Tomorrow() => DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, TimeZoneInfo.FindSystemTimeZoneById("Europe/Kyiv")).AddDays(1)).ToString("yyyy-MM-dd");
 
     private async Task<List<ChatBookingFlow>> FlowsAsync(ChatSeed s)
     {
@@ -332,7 +333,7 @@ public sealed class ChatFlowLlmTests : IClassFixture<PostgresRlsFixture>
         var texts = h.Bot.Messages.Select(m => m.Text).ToList();
         var reply = texts.Last(x => x.Contains("близько години"));
         var resend = h.Bot.Messages.Last();
-        Assert.StartsWith(ConversationTurnProcessor.FlowContinue + "Вільний час, Марина, Салон Центр:", resend.Text);
+        Assert.StartsWith(ConversationTurnProcessor.FlowContinue("uk") + "Вільний час, Марина, Салон Центр:", resend.Text);
         Assert.NotNull(resend.Markup);
         Assert.Null(h.Bot.Messages.Single(m => m.Text == reply).Markup);                       // кнопки під текстом моделі не ставляться
         var flow = Assert.Single(await FlowsAsync(s));
@@ -356,7 +357,7 @@ public sealed class ChatFlowLlmTests : IClassFixture<PostgresRlsFixture>
         await Press(h, s, Last(h), "Стрижка");
         h.Ai.Enqueue(ChatHarness.Text("Так, звісно."));
         await h.SayAsync(s, "Ви працюєте у вихідні?");
-        Assert.DoesNotContain(h.Bot.Messages, m => m.Text.StartsWith(ConversationTurnProcessor.FlowContinue));
+        Assert.DoesNotContain(h.Bot.Messages, m => m.Text.StartsWith(ConversationTurnProcessor.FlowContinue("uk")));
     }
 
     [SkippableFact]
@@ -374,7 +375,7 @@ public sealed class ChatFlowLlmTests : IClassFixture<PostgresRlsFixture>
 
         Assert.Equal("superseded", Assert.Single(await h.ProposalsAsync(s)).Status);
         var resend = h.Bot.Messages.Last();
-        Assert.StartsWith(ConversationTurnProcessor.FlowContinue + "Вільний час, Марина, Салон Центр:", resend.Text);
+        Assert.StartsWith(ConversationTurnProcessor.FlowContinue("uk") + "Вільний час, Марина, Салон Центр:", resend.Text);
         Assert.Contains(Kb(resend), b => b.Data.StartsWith("ft:", StringComparison.Ordinal));
         var flow = Assert.Single(await FlowsAsync(s));
         Assert.Equal("active", flow.Status);
@@ -441,7 +442,7 @@ public sealed class ChatFlowLlmTests : IClassFixture<PostgresRlsFixture>
         var h = H(); var s = await h.SeedAsync();
         await h.SayAsync(s, "/book", kind: InboundKinds.Command);
         await h.SayAsync(s, "Скасувати");                           // збіг із підписом, а не прохання скасувати запис (немає handoff)
-        Assert.Equal(FlowTemplates.Cancelled, h.Bot.Messages.Last().Text);
+        Assert.Equal(FlowTemplates.Cancelled("uk"), h.Bot.Messages.Last().Text);
         Assert.Equal("client", Assert.Single(await FlowsAsync(s)).CancelReason);
         Assert.Empty(h.Ai.Calls);
         Assert.NotEqual("handoff", (await h.ConversationAsync(s)).AiState);
@@ -538,12 +539,12 @@ public sealed class ChatFlowLlmTests : IClassFixture<PostgresRlsFixture>
 
         await Press(h, s, none, "Інший день");
         // дні скануються вікнами по MaxScanDays: поки вікно порожнє, а горизонт не вичерпано, є «Ще дні»; наприкінці - T-flow-no-days
-        for (var i = 0; i < 12 && Last(h).Text != FlowTemplates.NoDays; i++)
+        for (var i = 0; i < 12 && Last(h).Text != FlowTemplates.NoDays("uk"); i++)
         {
             Assert.DoesNotContain(Kb(Last(h)), b => b.Data.StartsWith("fd:", StringComparison.Ordinal));
             await Press(h, s, Last(h), "Ще");
         }
-        Assert.Equal(FlowTemplates.NoDays, Last(h).Text);
+        Assert.Equal(FlowTemplates.NoDays("uk"), Last(h).Text);
         Assert.Contains(Kb(Last(h)), b => b.Text.Contains("Назад"));
         Assert.Contains(Kb(Last(h)), b => b.Text.Contains("Скасувати"));
         Assert.Empty(h.Ai.Calls);
@@ -567,7 +568,7 @@ public sealed class ChatFlowLlmTests : IClassFixture<PostgresRlsFixture>
 
         Assert.Empty(await h.AppointmentsAsync(s));                  // запис за старою ціною не створено
         var texts = h.Bot.Messages.Select(m => m.Text).ToList();
-        Assert.Contains(ChatTemplates.PriceChanged, texts);
+        Assert.Contains(ChatTemplates.PriceChanged("uk"), texts);
         var fresh = Last(h);
         Assert.StartsWith("Підсумок запису:", fresh.Text);
         Assert.Contains("650", fresh.Text);

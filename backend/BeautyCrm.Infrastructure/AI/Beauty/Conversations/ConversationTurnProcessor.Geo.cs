@@ -24,16 +24,16 @@ public sealed partial class ConversationTurnProcessor
         && t.Conv.ReplyKeyboardOpenAt is null && t.Conv.PendingPrompt != ReminderChoiceMenu.PhonePromptKind;
 
     /// <summary>T-flow-geo-offer: reply-клавіатура [📍 Поділитись локацією] / [Обрати зі списку] окремим повідомленням (ключ <c>…:g</c>).</summary>
-    private static Reply GeoOfferReply() =>
-        new(FlowTemplates.GeoOffer, MessageSenderType.System, ActionsJson: ChatReplyKeyboard.LocationRequest().ToActionsJson(), KeySuffix: ":g");
+    private static Reply GeoOfferReply(string lang) =>
+        new(FlowTemplates.GeoOffer(lang), MessageSenderType.System, ActionsJson: ChatReplyKeyboard.LocationRequest(lang).ToActionsJson(), KeySuffix: ":g");
 
     /// <summary>
     /// Вибір закладу за відкритої гео-клавіатури: окреме коротке «Обрано: заклад …» з remove_keyboard перед наступним кроком (ключ <c>…:r</c>).
     /// null - клавіатура не відкрита, інша дія або крок не перейшов далі.
     /// </summary>
-    private static Reply? GeoChosenPrefix(Conversation conv, string verb, FlowResult r) =>
+    private static Reply? GeoChosenPrefix(string lang, Conversation conv, string verb, FlowResult r) =>
         verb == FlowVerbs.Location && GeoKeyboardOpen(conv) && r is { Code: FlowResultCodes.Ok, View.Names: { Location: { } place } names }
-            ? new Reply(FlowTemplates.ChosenLines([new FlowChosen("location", place, names.Address)]), MessageSenderType.System,
+            ? new Reply(FlowTemplates.ChosenLines(lang, [new FlowChosen("location", place, names.Address)]), MessageSenderType.System,
                 ActionsJson: ChatActionLayout.RemoveReplyJson, KeySuffix: ":r")
             : null;
 
@@ -74,8 +74,8 @@ public sealed partial class ConversationTurnProcessor
         // M1 (§28.6): геолокація рахується в ліміті натискань; понад ліміт - T-rate-limited не частіше разу на хвилину, решта тиша
         if (!CallbackLimiter.TryAcquire(conv.Id))
         {
-            Reply? limited = !await RecentTemplateAsync(conv.Id, ChatTemplates.RateLimited, TimeSpan.FromMinutes(1), t.Now, ct)
-                ? new Reply(ChatTemplates.RateLimited, MessageSenderType.System) : null;
+            Reply? limited = !await RecentTemplateAsync(conv.Id, ChatTemplates.RateLimited(t.Lang), TimeSpan.FromMinutes(1), t.Now, ct)
+                ? new Reply(ChatTemplates.RateLimited(t.Lang), MessageSenderType.System) : null;
             await CommitManyAsync(t, new CommitSpec(limited is null ? [] : [limited]) { InboundStatus = Skipped }, ct);
             return true;
         }
@@ -83,10 +83,10 @@ public sealed partial class ConversationTurnProcessor
         if (flow is null || flow.Step != FlowSteps.Location || t.Now >= flow.ExpiresAt)
         {
             FlowLog(t, flow, "location", "geo_unused");
-            if (await RecentTemplateAsync(conv.Id, FlowTemplates.LocationUnused, StaleThrottle, t.Now, ct))
+            if (await RecentTemplateAsync(conv.Id, FlowTemplates.LocationUnused(t.Lang), StaleThrottle, t.Now, ct))
                 await SetStatusAsync(t.Batch, Processed, ct);
             else
-                await CommitAsync(t, new Reply(FlowTemplates.LocationUnused, MessageSenderType.System), null, null, ct);
+                await CommitAsync(t, new Reply(FlowTemplates.LocationUnused(t.Lang), MessageSenderType.System), null, null, ct);
             return true;
         }
 
@@ -99,11 +99,11 @@ public sealed partial class ConversationTurnProcessor
         {
             var next = r.Next!;
             // Збережена версія (body, actions, options) - порядок назви, без відстаней; відстані лише в override для inline-відправки.
-            var plan = KeyboardBuilder.FlowLocationNear(r.View!, next.Id, next.Version, next.ExpiresAt, p.Latitude, p.Longitude);
+            var plan = KeyboardBuilder.FlowLocationNear(t.Lang, r.View!, next.Id, next.Version, next.ExpiresAt, p.Latitude, p.Longitude);
             replies =
             [
-                new Reply(FlowTemplates.LocationThanks, MessageSenderType.System, ActionsJson: ChatActionLayout.RemoveReplyJson, KeySuffix: ":r"),
-                new Reply(FlowTemplates.LocationNear, MessageSenderType.System, Keyboard: plan),
+                new Reply(FlowTemplates.LocationThanks(t.Lang), MessageSenderType.System, ActionsJson: ChatActionLayout.RemoveReplyJson, KeySuffix: ":r"),
+                new Reply(FlowTemplates.LocationNear(t.Lang), MessageSenderType.System, Keyboard: plan),
             ];
             result = "geo_sorted";
         }
@@ -111,8 +111,8 @@ public sealed partial class ConversationTurnProcessor
         {
             replies =
             [
-                new Reply(FlowTemplates.LocationRetry, MessageSenderType.System, ActionsJson: ChatActionLayout.RemoveReplyJson, KeySuffix: ":r"),
-                FlowReply(r, t.Now),
+                new Reply(FlowTemplates.LocationRetry(t.Lang), MessageSenderType.System, ActionsJson: ChatActionLayout.RemoveReplyJson, KeySuffix: ":r"),
+                FlowReply(t.Lang, r, t.Now),
             ];
             result = "geo_missing";
         }
@@ -126,7 +126,7 @@ public sealed partial class ConversationTurnProcessor
     {
         var conv = t.Conv;
         if (t.Batch.Count != 1 || texts.Count != 1 || !GeoKeyboardOpen(conv) || FlowOpts is not { GeoEnabled: true } || !FlowAvailable(conv)) return false;
-        if (NormalizeChoice(texts[0].Body) != NormalizeChoice(ChatReplyKeyboard.DeclineLocationLabel)) return false;
+        if (!ChatReplyKeyboard.DeclineLocationLabels().Any(l => NormalizeChoice(texts[0].Body) == NormalizeChoice(l))) return false;
         var flow = await Flows.GetActiveAsync(conv.Id, ct);
         if (flow is null || flow.Step != FlowSteps.Location) return false;
         if (!t.AutoReplies)
@@ -135,7 +135,7 @@ public sealed partial class ConversationTurnProcessor
             return true;
         }
         FlowLog(t, flow, "text", "geo_declined");
-        await CommitManyAsync(t, new CommitSpec([new Reply(FlowTemplates.GeoDeclined, MessageSenderType.System, ActionsJson: ChatActionLayout.RemoveReplyJson)]), ct);
+        await CommitManyAsync(t, new CommitSpec([new Reply(FlowTemplates.GeoDeclined(t.Lang), MessageSenderType.System, ActionsJson: ChatActionLayout.RemoveReplyJson)]), ct);
         return true;
     }
 }

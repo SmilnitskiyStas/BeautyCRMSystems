@@ -44,9 +44,7 @@ const base: Appointment = {
 
 let current: Appointment[] = [];
 const week = (weekStart: string): CalendarWeek => ({
-  weekLabel: "Тиждень",
   weekStart,
-  days: ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Нд"],
   masters: [{ id: "m", name: "Марина", locationName: "Центр", isActive: true, toMoveCount: 0 }],
   specialistId: "m",
   appointments: current,

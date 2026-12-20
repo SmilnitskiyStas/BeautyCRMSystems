@@ -1,0 +1,34 @@
+{
+  "channel": {
+    "type": "instagram",
+    "isActive": true,
+    "token": "IGAA-TEST-TOKEN"
+  },
+  "message": {
+    "to": "17000000000000001",
+    "text": "Привіт",
+    "lastInboundMinutesAgo": 60
+  },
+  "request": {
+    "method": "POST",
+    "url": "https://graph.instagram.com/v21.0/me/messages",
+    "headers": {
+      "authorization": "Bearer IGAA-TEST-TOKEN"
+    },
+    "json": {
+      "recipient": {
+        "id": "17000000000000001"
+      },
+      "message": {
+        "text": "Привіт"
+      }
+    }
+  },
+  "response": {
+    "status": 500,
+    "json": {}
+  },
+  "expect": {
+    "outcome": "transient"
+  }
+}

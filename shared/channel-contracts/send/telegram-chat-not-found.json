@@ -1,0 +1,32 @@
+{
+  "channel": {
+    "type": "telegram",
+    "isActive": true,
+    "token": "123456:TEST-TOKEN"
+  },
+  "message": {
+    "to": "555",
+    "text": "Привіт",
+    "lastInboundMinutesAgo": null
+  },
+  "request": {
+    "method": "POST",
+    "url": "https://api.telegram.org/bot123456:TEST-TOKEN/sendMessage",
+    "headers": {},
+    "json": {
+      "chat_id": "555",
+      "text": "Привіт"
+    }
+  },
+  "response": {
+    "status": 400,
+    "json": {
+      "ok": false,
+      "description": "Bad Request: chat not found"
+    }
+  },
+  "expect": {
+    "outcome": "permanent",
+    "code": "chat_not_found"
+  }
+}

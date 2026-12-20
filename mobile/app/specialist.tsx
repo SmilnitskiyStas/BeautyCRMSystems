@@ -3,7 +3,8 @@ import { Pressable, StyleSheet, Text, View } from "react-native";
 import { useRouter } from "expo-router";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { ANY_SPECIALIST_ID, humanizeBookingError, type Specialist } from "@beauty/booking-core";
+import { ANY_SPECIALIST_ID, type Specialist } from "@beauty/booking-core";
+import { bookingErrorText } from "@/lib/bookingErrors";
 import { bookingApi } from "@/services";
 import { useDraft } from "@/state/draft";
 import { Avatar } from "@/features/booking/Avatar";
@@ -58,7 +59,7 @@ export default function SpecialistScreen() {
       {q.isLoading ? <Spinner /> : null}
       {q.error ? (
         <>
-          <ErrorText>{humanizeBookingError(q.error)}</ErrorText>
+          <ErrorText>{bookingErrorText(q.error)}</ErrorText>
           <Button title={t("common.retry")} onPress={() => void q.refetch()} />
         </>
       ) : null}

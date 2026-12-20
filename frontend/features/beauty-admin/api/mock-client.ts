@@ -1,9 +1,10 @@
+import { CURRENCIES } from "@/lib/i18n/config";
 import { mockAccessCatalog } from "@/features/beauty-auth/access";
 import { canSeeFinance } from "@/features/beauty-auth/permissions";
 import type { Role } from "@/features/beauty-auth/types";
 import { BeautyApiError } from "@/features/beauty-auth/errors";
 import { CLIENT_TG_REASON } from "../cancellation";
-import { money, dayIndex, weekDayLabels, weekRangeLabel } from "../format";
+import { dayIndex } from "../format";
 import { mastersForCalendar } from "../calendar-masters";
 import { closedDayInfo, localDateIn, validateClosure, weekdayOf } from "../closed-days";
 import { pageUrlFrom, validateFeedbackMessage } from "../feedback";
@@ -13,13 +14,16 @@ import { activeLinks } from "../staff-links";
 import { normalizeHours, validateHours } from "../working-hours";
 import { DEMO_TZ, blocksOn, costSnapshotFor, demoToday, historySeed } from "../../beauty-shared/demo-seed";
 import { buildWeekAvailability, countFreeSlots, dayAvailability, slotStarts, toMinutes, type PlaceRules } from "../../beauty-shared/availability";
-import { instantToLocal, mondayOfYmd } from "../../beauty-shared/zone-time";
+import { addDaysYmd, instantToLocal, mondayOfYmd } from "../../beauty-shared/zone-time";
 import type { BeautyAdminApi } from "./client";
 import { createMockAi } from "./mock-ai";
 import { createMockAnalytics } from "./mock-analytics";
 import { createMockCosts } from "./mock-costs";
 import { createMockInbox } from "./mock-inbox";
 import { createMockInventory } from "./mock-inventory";
+import { createMockInventoryV2 } from "./mock-inventory-v2";
+import { createMockInventoryV3 } from "./mock-inventory-v3";
+import { createMockProductOrders } from "./mock-product-orders";
 import { createMockMarketing } from "./mock-marketing";
 import { createMockTeam } from "./mock-team";
 import { createMockPhones } from "./mock-phone";
@@ -30,6 +34,7 @@ import {
   CLOSURES_SEED,
   DEFAULT_GREETING,
   INITIAL_CHANNELS,
+  MOCK_CAPABILITIES,
   LOCATIONS,
   PRICE_LIST,
   ABSENCES_SEED,
@@ -59,8 +64,12 @@ import type {
   Overview,
   PromoDraft,
   PromoGoalId,
+  ServiceCategoryStyle,
   StaffMember,
 } from "../types";
+
+/** Збережені кольори категорій (ключ - назва в нижньому регістрі). */
+const CATEGORY_COLORS = new Map<string, ServiceCategoryStyle>();
 
 /** Мітки часу заявок у mock: ліміт 5 на годину (§27.9). */
 let feedbackLog: number[] = [];
@@ -94,7 +103,7 @@ const DETAILS_PER_MINUTE = 60;
 const detailsCalls: number[] = [];
 
 /** Змінний стан «сервера» в межах сесії браузера. */
-const channels: ChannelConfig[] = INITIAL_CHANNELS.map((c) => ({ ...c, greeting: DEFAULT_GREETING }));
+const channels: ChannelConfig[] = INITIAL_CHANNELS.map((c) => ({ ...c, greeting: DEFAULT_GREETING, capabilities: MOCK_CAPABILITIES[c.id] }));
 const requests = AI_REQUESTS.map((r) => ({ ...r }));
 const chatMessages: AiChatMessage[] = [
   { from: "client", text: "Привіт! Нагадайте, о котрій мій запис?" },
@@ -144,6 +153,16 @@ const isUpcoming = (a: Appointment) =>
   !cancelled.has(a.id) && (a.status === "pending" || a.status === "confirmed") && a.startsAt > nowLocal();
 const upcomingAt = (locationId: string) => allMockAppointments().filter((a) => a.locationId === locationId && isUpcoming(a));
 const hasFutureAt = (locationId: string) => upcomingAt(locationId).length > 0;
+
+function assertCurrency(v: string) {
+  if (!(CURRENCIES as readonly string[]).includes(v)) throw new BeautyApiError(422, "invalid_currency", "invalid currency");
+}
+/** §37.4: одна валюта на tenant (активні й неактивні заклади). */
+function assertNetworkCurrency(currency: string, exceptId?: string) {
+  const other = locations.find((l) => l.id !== exceptId && l.currency !== currency);
+  if (!other) return;
+  throw new BeautyApiError(409, "currency_mismatch", "mismatch", undefined, undefined, undefined, undefined, undefined, { networkCurrency: other.currency });
+}
 
 const locationRules = (locationId: string) => ({
   closedWeekdays: locations.find((l) => l.id === locationId)?.closedWeekdays ?? [],
@@ -318,6 +337,43 @@ const mockInventory = createMockInventory({
   specialistLocationIds: () => staff.find((m) => m.id === "m")?.locations.map((l) => l.locationId) ?? [],
 });
 
+/** §32.16, §32.19 (етап 2a): норми матеріалів і сповіщення складу. */
+const mockInventoryV2 = createMockInventoryV2({
+  role: mockRole,
+  services: () => SERVICES,
+  locations: () => locations,
+  specialistLocationIds: () => staff.find((m) => m.id === "m")?.locations.map((l) => l.locationId) ?? [],
+  inventory: mockInventory,
+});
+
+/**
+ * §32.24 (етап 2b): Telegram-сповіщення власнику. Прапорці mock: `NEXT_PUBLIC_MOCK_TG_ALERTS=off` (feature вимкнено),
+ * `NEXT_PUBLIC_MOCK_TG_BOTS=0|2` (немає бота / кілька ботів). У браузері стани рухаються самі (кожні 6 с).
+ */
+const mockInventoryV3 = createMockInventoryV3({
+  role: mockRole,
+  featureEnabled: () => process.env.NEXT_PUBLIC_MOCK_TG_ALERTS !== "off",
+  channels: () => {
+    const n = process.env.NEXT_PUBLIC_MOCK_TG_BOTS;
+    if (n === "0") return [];
+    if (n === "2") return [{ id: "mock-tg-1", name: "Telegram-бот салону" }, { id: "mock-tg-2", name: "Telegram-бот барбершопу" }];
+    return [{ id: "mock-tg-1", name: "Telegram-бот салону" }];
+  },
+  autoAdvanceMs: typeof window !== "undefined" && process.env.NODE_ENV !== "test" ? 6_000 : 0,
+});
+
+/** ADR-026 / §33.13: замовлення товарів клієнтами (адмін-API CRM). */
+const mockProductOrders = createMockProductOrders({
+  role: mockRole,
+  locations: () => locations,
+  specialistLocationIds: () => staff.find((m) => m.id === "m")?.locations.map((l) => l.locationId) ?? [],
+  wait: typeof window !== "undefined" && process.env.NODE_ENV !== "test",
+});
+
+// `hasOrdersAt` - внутрішнє правило mock, не метод API.
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
+const { hasOrdersAt: _hasOrdersAt, ...productOrdersApi } = mockProductOrders;
+
 const mockAi = createMockAi({ role: mockRole });
 /** §25: телефони клієнтів; один екземпляр для картки клієнта, «Дзвінків» і inbox. */
 const mockPhones = createMockPhones({ role: mockRole });
@@ -357,6 +413,11 @@ export const mockBeautyApi: BeautyAdminApi = {
   getAiUsage: mockAi.getAiUsage,
 
   ...mockInventory,
+  ...mockInventoryV2,
+  ...productOrdersApi,
+  getTelegramLink: mockInventoryV3.getTelegramLink,
+  createTelegramLink: mockInventoryV3.createTelegramLink,
+  deleteTelegramLink: mockInventoryV3.deleteTelegramLink,
   getServiceCosts: mockCosts.getServiceCosts,
   getServiceCostDetail: mockCosts.getServiceCostDetail,
   setServiceCost: mockCosts.setServiceCost,
@@ -407,16 +468,21 @@ export const mockBeautyApi: BeautyAdminApi = {
     if (!isManager()) throw forbid();
     const name = input.name.trim();
     if (!isValidTimeZone(input.timezone)) throw new BeautyApiError(422, "invalid_timezone", "invalid timezone");
+    const currency = input.currency ?? "UAH";
+    assertCurrency(currency);
     if (locations.some((l) => l.name.toLowerCase() === name.toLowerCase())) throw new BeautyApiError(409, "location_name_taken", "name taken");
+    assertNetworkCurrency(currency);
     const created: BeautyLocation = {
       id: `loc${Date.now()}`,
       name,
       address: input.address.trim() || null,
       phone: input.phone.trim() || null,
       timezone: input.timezone.trim(),
+      currency,
       isActive: true,
       closedWeekdays: [],
       workingHours: null,
+      isDiscoverable: input.isDiscoverable === true,
       ...mockCoordinates(input, null),
     };
     locations.push(created);
@@ -429,11 +495,35 @@ export const mockBeautyApi: BeautyAdminApi = {
     if (!loc) throw notFound();
     const name = input.name.trim();
     if (!isValidTimeZone(input.timezone)) throw new BeautyApiError(422, "invalid_timezone", "invalid timezone");
+    const currency = input.currency ?? loc.currency;
+    assertCurrency(currency);
     if (locations.some((l) => l.id !== id && l.name.toLowerCase() === name.toLowerCase())) throw new BeautyApiError(409, "location_name_taken", "name taken");
     if (loc.isActive !== false && !input.isActive && hasFutureAt(id)) throw new BeautyApiError(409, "has_future_appointments", "future");
     if (input.timezone.trim() !== loc.timezone && hasFutureAt(id)) throw new BeautyApiError(409, "timezone_locked", "locked");
+    if (currency !== loc.currency) {
+      if (allMockAppointments().some((a) => a.locationId === id) || mockProductOrders.hasOrdersAt(id)) throw new BeautyApiError(409, "currency_locked", "locked");
+      assertNetworkCurrency(currency, id);
+    }
     const coords = mockCoordinates(input, loc);
-    Object.assign(loc, { name, address: input.address.trim() || null, phone: input.phone.trim() || null, timezone: input.timezone.trim(), isActive: input.isActive, ...coords });
+    Object.assign(loc, { currency, name, address: input.address.trim() || null, phone: input.phone.trim() || null, timezone: input.timezone.trim(), isActive: input.isActive, isDiscoverable: input.isDiscoverable ?? loc.isDiscoverable ?? false, ...coords });
+    return wait(loc);
+  },
+
+  uploadLocationLogo: async (id, file) => {
+    if (!isManager()) throw forbid();
+    const loc = locations.find((l) => l.id === id);
+    if (!loc) throw notFound();
+    if (file.size > 10 * 1024 * 1024) throw new BeautyApiError(413, "file_too_large", "too large");
+    if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) throw new BeautyApiError(415, "unsupported_image_type", "type");
+    loc.logoUrl = typeof URL.createObjectURL === "function" ? URL.createObjectURL(file) : "data:image/gif;base64,R0lGODlhAQABAAAAACw=";
+    return wait(loc);
+  },
+
+  deleteLocationLogo: async (id) => {
+    if (!isManager()) throw forbid();
+    const loc = locations.find((l) => l.id === id);
+    if (!loc) throw notFound();
+    loc.logoUrl = null;
     return wait(loc);
   },
 
@@ -533,17 +623,17 @@ export const mockBeautyApi: BeautyAdminApi = {
       .filter((a) => a.startsAt.slice(0, 10) === today && a.status !== "cancelled" && (!locationId || a.locationId === locationId))
       .sort((a, b) => a.startsAt.localeCompare(b.startsAt));
     const revenue = todays.filter((a) => a.status === "completed").reduce((sum, a) => sum + (a.priceFinal ?? 0), 0);
-    const dateLabel = new Date(`${today}T00:00:00Z`).toLocaleDateString("uk-UA", { day: "numeric", month: "long", timeZone: "UTC" });
+    const seesFinance = canSeeFinance((process.env.NEXT_PUBLIC_MOCK_ROLE as Role | undefined) ?? "owner");
     const overview: Overview = {
-      dateLabel: locationId ? `${locationName(locationId)} · ${dateLabel}` : `Мережа закладів · ${dateLabel}`,
+      date: today,
       kpis: [
-        { label: "Записів сьогодні", value: String(todays.length), note: `завершено: ${todays.filter((a) => a.status === "completed").length}` },
+        { id: "appointments", value: todays.length, completed: todays.filter((a) => a.status === "completed").length },
         // Як у реальному API (§30.5): без `revenue.view = all` плитки виручки немає (роль демо - `NEXT_PUBLIC_MOCK_ROLE`).
-        ...(canSeeFinance((process.env.NEXT_PUBLIC_MOCK_ROLE as Role | undefined) ?? "owner")
-          ? [{ label: "Виручка за день", value: money(revenue), note: "завершені візити" }]
+        ...(seesFinance
+          ? [{ id: "revenue" as const, value: revenue }]
           : []),
-        { label: "Нові клієнти", value: String(new Set(todays.filter((a) => a.kind === "new").map((a) => a.clientId)).size), note: "за добу" },
-        { label: "Вільних слотів", value: String(freeSlotsToday(locationId)), note: "до кінця дня" },
+        { id: "newClients", value: new Set(todays.filter((a) => a.kind === "new").map((a) => a.clientId)).size },
+        { id: "freeSlots", value: freeSlotsToday(locationId) },
       ],
       rows: todays.map((a) => ({
         id: a.id,
@@ -551,19 +641,23 @@ export const mockBeautyApi: BeautyAdminApi = {
         clientId: a.clientId,
         clientName: a.clientName,
         serviceName: a.serviceName,
+        serviceId: a.serviceId,
+        ...(SERVICES.find((s) => s.id === a.serviceId)?.category ? { serviceCategory: SERVICES.find((s) => s.id === a.serviceId)!.category! } : {}),
         specialistId: a.specialistId,
         specialistName: staff.find((m) => m.id === a.specialistId)?.name ?? "",
         locationId: a.locationId,
         locationName: locationName(a.locationId),
         status: a.status,
+        durationMinutes: a.durationMinutes,
+        ...(seesFinance && typeof a.priceFinal === "number" ? { priceFinal: a.priceFinal } : {}),
       })),
       clients: clientSummaries(allMockAppointments()),
     };
     return wait(overview);
   },
 
-  getCalendarWeek: (requestedId, includeCancelled = false, requestedLocationId) => {
-    const weekStart = mondayOfYmd(demoToday());
+  getCalendarWeek: (requestedId, includeCancelled = false, requestedLocationId, weekOffset = 0) => {
+    const weekStart = addDaysYmd(mondayOfYmd(demoToday()), 7 * weekOffset);
     const inWeek = (a: Appointment) => {
       const d = dayIndex(a.startsAt, weekStart);
       return d >= 0 && d <= 6;
@@ -586,11 +680,9 @@ export const mockBeautyApi: BeautyAdminApi = {
     const mine = weekAppts.filter((a) => a.specialistId === specialistId && (includeCancelled || a.status !== "cancelled"));
     const appointments = mine.filter((a) => !chosen || a.locationId === chosen.locationId);
     return wait({
-      weekLabel: weekRangeLabel(weekStart),
       weekStart,
       // `reason` лише керівникам: specialist отримує закритий день без причини.
       closedDays: wa?.closedDays.map((info) => (info && !isManager() ? { date: info.date, source: info.source } : info)),
-      days: weekDayLabels(weekStart),
       masters,
       specialistId,
       appointments,
@@ -664,7 +756,7 @@ export const mockBeautyApi: BeautyAdminApi = {
   },
 
   addClientNote: async (id, text) => {
-    addedNotes[id] = [{ id: `n${Date.now()}`, text, meta: "Адміністратор · щойно" }, ...(addedNotes[id] ?? [])];
+    addedNotes[id] = [{ id: `n${Date.now()}`, text }, ...(addedNotes[id] ?? [])];
     await wait(null);
   },
 
@@ -674,6 +766,18 @@ export const mockBeautyApi: BeautyAdminApi = {
     return wait(m ? staffView(m) : null);
   },
   getServices: () => wait(SERVICES),
+
+  getServiceCategories: () => wait([...CATEGORY_COLORS.values()].map((c) => ({ ...c }))),
+
+  setServiceCategoryColor: async (name, color) => {
+    if (!isManager()) throw forbid();
+    const trimmed = name.trim();
+    if (trimmed.length < 1 || trimmed.length > 100) throw new BeautyApiError(422, "invalid_name", "invalid name");
+    const key = trimmed.toLowerCase();
+    if (color === null) CATEGORY_COLORS.delete(key);
+    else CATEGORY_COLORS.set(key, { name: trimmed, color });
+    return wait({ name: trimmed, color });
+  },
 
   createService: async (input) => {
     if (!isManager()) throw forbid();
@@ -839,10 +943,7 @@ export const mockBeautyApi: BeautyAdminApi = {
   previewPromotion: (draft: PromoDraft) => {
     const factor = (100 - draft.percent) / 100;
     const active = draft.locationIds.length > 0;
-    const where =
-      draft.locationIds.length === activeLocations().length
-        ? "Усі заклади"
-        : draft.locationIds.map(locationName).join(", ") || "Не вибрано";
+    const where = draft.locationIds.length === activeLocations().length ? null : draft.locationIds.map(locationName);
     const base = PRICE_LIST[0].price;
     return wait({
       rows: PRICE_LIST.map((s) => {
@@ -850,10 +951,10 @@ export const mockBeautyApi: BeautyAdminApi = {
         return {
           ...s,
           promoPrice: on ? Math.round(s.price * factor) : null,
-          where: on ? where : "Усі заклади",
+          where: on ? where : null,
         };
       }),
-      locationSummary: where,
+      locationNames: where,
       samplePrice: Math.round(base * factor),
       sampleOriginal: base,
     });
@@ -863,6 +964,7 @@ export const mockBeautyApi: BeautyAdminApi = {
 
   getNetworkAnalytics: async (q) => wait(analytics().network(q)),
   getNetworkSeries: async (q) => wait(analytics().series(q)),
+  getNetworkBreakdown: async (q) => wait(analytics().networkBreakdown(q)),
   getNetworkDetails: async (q) => {
     if (!isManager()) throw forbid();
     const t = Date.now();
@@ -885,10 +987,16 @@ export const mockBeautyApi: BeautyAdminApi = {
   },
 
   connectChannel: async ({ id, secret }) => {
-    if (!secret.trim()) throw new Error("Вкажіть дані для підключення");
     const c = findChannel(id);
+    if (!c.capabilities?.connectable) throw new BeautyApiError(409, "channel_unsupported", "unsupported");
+    if (!secret.trim()) throw new BeautyApiError(422, "token_invalid", "token_invalid");
     c.connected = true;
     c.maskedSecret = "••••••••••••";
+    c.externalAccountId = `demo-${c.id}`;
+    c.externalAccountLabel = c.id === "tg" ? "@beauty_lab_demo_bot" : "@beauty.lab.demo";
+    c.externalAccountVerifiedAt = new Date().toISOString();
+    c.lastError = undefined;
+    c.lastErrorAt = undefined;
     return wait(c);
   },
 
@@ -896,6 +1004,9 @@ export const mockBeautyApi: BeautyAdminApi = {
     const c = findChannel(id);
     c.connected = false;
     c.maskedSecret = null;
+    c.externalAccountId = undefined;
+    c.externalAccountLabel = undefined;
+    c.externalAccountVerifiedAt = undefined;
     return wait(c);
   },
 

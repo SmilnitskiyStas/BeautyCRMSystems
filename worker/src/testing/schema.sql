@@ -6121,6 +6121,823 @@ START TRANSACTION;
 
 DO $EF$
 BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261117140201_auth_global_identities') THEN
+    DO $do$
+    DECLARE
+        r text;
+    BEGIN
+        FOREACH r IN ARRAY ARRAY['beautycrm_identity', 'beautycrm_identity_release'] LOOP
+            IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r) THEN
+                BEGIN
+                    EXECUTE format('CREATE ROLE %I NOLOGIN NOSUPERUSER NOBYPASSRLS NOINHERIT', r);
+                EXCEPTION
+                    WHEN duplicate_object THEN NULL;
+                    WHEN insufficient_privilege THEN
+                        RAISE EXCEPTION 'Role % does not exist and % cannot create it (needs CREATEROLE). Create it as ops (deploy/staging/db/init-catalog-role.sql): CREATE ROLE % NOLOGIN NOSUPERUSER NOBYPASSRLS NOINHERIT; GRANT % TO % WITH INHERIT FALSE, SET TRUE;', r, current_user, r, r, current_user;
+                END;
+            END IF;
+            IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r AND (rolcanlogin OR rolsuper OR rolbypassrls OR rolinherit)) THEN
+                RAISE EXCEPTION 'Role % must be NOLOGIN NOSUPERUSER NOBYPASSRLS NOINHERIT (ADR-024)', r;
+            END IF;
+            IF NOT EXISTS (SELECT 1 FROM pg_auth_members m
+                           JOIN pg_roles ro ON ro.oid = m.roleid AND ro.rolname = r
+                           JOIN pg_roles u ON u.oid = m.member AND u.rolname = current_user
+                           WHERE m.set_option AND NOT m.inherit_option) THEN
+                BEGIN
+                    EXECUTE format('GRANT %I TO %I WITH INHERIT FALSE, SET TRUE', r, current_user);
+                EXCEPTION WHEN insufficient_privilege THEN
+                    RAISE EXCEPTION 'The migrator % must be a member of % WITH INHERIT FALSE, SET TRUE. Ops: GRANT % TO % WITH INHERIT FALSE, SET TRUE;', current_user, r, r, current_user;
+                END;
+            END IF;
+        END LOOP;
+    END
+    $do$;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261117140201_auth_global_identities') THEN
+    ALTER TABLE users ADD COLUMN identity_id uuid NULL;                       -- стане NOT NULL після backfill
+    ALTER TABLE users ADD COLUMN sessions_valid_after timestamp with time zone NULL;
+
+    CREATE TABLE identities (
+        id uuid NOT NULL DEFAULT gen_random_uuid(),
+        email character varying(320) NOT NULL,
+        password_hash character varying(255) NULL,
+        state character varying(16) NOT NULL,
+        last_login_at timestamp with time zone NULL,
+        password_changed_at timestamp with time zone NULL,
+        created_at timestamp with time zone NOT NULL DEFAULT now(),
+        updated_at timestamp with time zone NOT NULL DEFAULT now(),
+        CONSTRAINT pk_identities PRIMARY KEY (id),
+        CONSTRAINT ck_identities_email_normalized CHECK (email = lower(btrim(email)) AND email <> ''),
+        CONSTRAINT ck_identities_state CHECK (state IN ('pending', 'active')),
+        CONSTRAINT ck_identities_password_or_pending CHECK ((state = 'active') = (password_hash IS NOT NULL))
+    );
+    CREATE UNIQUE INDEX ux_identities_email ON identities (email);
+
+    CREATE TABLE auth_login_tickets (
+        id uuid NOT NULL DEFAULT gen_random_uuid(),
+        identity_id uuid NOT NULL,
+        token_hash bytea NOT NULL,
+        expires_at timestamp with time zone NOT NULL,
+        consumed_at timestamp with time zone NULL,
+        created_at timestamp with time zone NOT NULL DEFAULT now(),
+        CONSTRAINT pk_auth_login_tickets PRIMARY KEY (id),
+        CONSTRAINT ck_auth_login_tickets_token_hash CHECK (octet_length(token_hash) = 32),
+        CONSTRAINT fk_auth_login_tickets_identities_identity_id FOREIGN KEY (identity_id) REFERENCES identities (id) ON DELETE CASCADE
+    );
+    CREATE UNIQUE INDEX ix_auth_login_tickets_token_hash ON auth_login_tickets (token_hash);
+    CREATE INDEX ix_auth_login_tickets_identity_id ON auth_login_tickets (identity_id);
+    CREATE INDEX ix_auth_login_tickets_expires_at ON auth_login_tickets (expires_at);
+
+    -- Запит скидання й черга доставки листів (ADR-003, патерн черги-таблиці). Сирого токена немає ніколи (F-9): лише sha256.
+    CREATE TABLE auth_password_resets (
+        id uuid NOT NULL DEFAULT gen_random_uuid(),
+        identity_id uuid NOT NULL,
+        login_key bytea NOT NULL,
+        token_hash bytea NULL,
+        expires_at timestamp with time zone NOT NULL,
+        consumed_at timestamp with time zone NULL,
+        superseded_at timestamp with time zone NULL,
+        delivery_status character varying(16) NOT NULL DEFAULT 'pending',
+        attempts integer NOT NULL DEFAULT 0,
+        next_attempt_at timestamp with time zone NOT NULL DEFAULT now(),
+        last_error character varying(64) NULL,
+        notice_status character varying(16) NOT NULL DEFAULT 'none',
+        notice_attempts integer NOT NULL DEFAULT 0,
+        notice_next_attempt_at timestamp with time zone NULL,
+        created_at timestamp with time zone NOT NULL DEFAULT now(),
+        CONSTRAINT pk_auth_password_resets PRIMARY KEY (id),
+        CONSTRAINT ck_auth_password_resets_login_key CHECK (octet_length(login_key) = 32),
+        CONSTRAINT ck_auth_password_resets_token_hash CHECK (token_hash IS NULL OR octet_length(token_hash) = 32),
+        CONSTRAINT ck_auth_password_resets_delivery_status CHECK (delivery_status IN ('pending', 'sent', 'failed')),
+        CONSTRAINT ck_auth_password_resets_notice_status CHECK (notice_status IN ('none', 'pending', 'sent', 'failed')),
+        CONSTRAINT ck_auth_password_resets_attempts CHECK (attempts >= 0 AND notice_attempts >= 0),
+        CONSTRAINT ck_auth_password_resets_consumed_or_superseded CHECK (consumed_at IS NULL OR superseded_at IS NULL),
+        CONSTRAINT fk_auth_password_resets_identities_identity_id FOREIGN KEY (identity_id) REFERENCES identities (id) ON DELETE CASCADE
+    );
+    CREATE UNIQUE INDEX ux_auth_password_resets_token_hash ON auth_password_resets (token_hash) WHERE token_hash IS NOT NULL;
+    CREATE UNIQUE INDEX ux_auth_password_resets_active_identity ON auth_password_resets (identity_id)
+        WHERE consumed_at IS NULL AND superseded_at IS NULL;
+    CREATE INDEX ix_auth_password_resets_identity_id ON auth_password_resets (identity_id);
+    CREATE INDEX ix_auth_password_resets_delivery_queue ON auth_password_resets (next_attempt_at)
+        WHERE delivery_status = 'pending' AND consumed_at IS NULL AND superseded_at IS NULL;
+    CREATE INDEX ix_auth_password_resets_notice_queue ON auth_password_resets (notice_next_attempt_at) WHERE notice_status = 'pending';
+    CREATE INDEX ix_auth_password_resets_expires_at ON auth_password_resets (expires_at);
+
+    -- Єдиний глобальний лічильник невдалих входів (F-2): без пошти й identity_id, ключ = HMAC-SHA256(pepper, email_norm)
+    CREATE TABLE auth_login_attempts (
+        login_key bytea NOT NULL,
+        failed_count integer NOT NULL,
+        window_started_at timestamp with time zone NOT NULL,
+        locked_until timestamp with time zone NULL,
+        updated_at timestamp with time zone NOT NULL DEFAULT now(),
+        CONSTRAINT pk_auth_login_attempts PRIMARY KEY (login_key),
+        CONSTRAINT ck_auth_login_attempts_login_key CHECK (octet_length(login_key) = 32),
+        CONSTRAINT ck_auth_login_attempts_failed_count CHECK (failed_count >= 0)
+    );
+    CREATE INDEX ix_auth_login_attempts_updated_at ON auth_login_attempts (updated_at);
+
+    -- журнал platform-дій: дії рівня ідентичності (§31.12); журнал append-only, наявні рядки задовольняють розширений CHECK
+    ALTER TABLE platform_audit_log DROP CONSTRAINT ck_platform_audit_log_action;
+    ALTER TABLE platform_audit_log DROP CONSTRAINT ck_platform_audit_log_actor_type;
+    ALTER TABLE platform_audit_log ADD CONSTRAINT ck_platform_audit_log_action CHECK (action IN ('tenant.created', 'tenant.create_replayed', 'tenant.suspended', 'tenant.resumed', 'tenant.modules_changed', 'owner_invite.issued', 'owner_invite.revoked', 'owner_invite.accepted', 'control_auth.failed', 'identity.password_reset_completed', 'identity.locked', 'identity.created', 'identity.released'));
+    ALTER TABLE platform_audit_log ADD CONSTRAINT ck_platform_audit_log_actor_type CHECK (actor_type IN ('shelfguard_admin', 'platform_key', 'owner', 'system', 'identity'));
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261117140201_auth_global_identities') THEN
+    DO $do$
+    DECLARE
+        v_raw text;
+        v_alias text;
+        v_allow text[];
+        v_bad text;
+        v_n bigint;
+        v_users bigint;
+        v_new bigint;
+        v_groups bigint;
+        v_members bigint;
+        v_revoked bigint;
+    BEGIN
+        ALTER TABLE users NO FORCE ROW LEVEL SECURITY;
+        ALTER TABLE refresh_tokens NO FORCE ROW LEVEL SECURITY;
+
+        -- allowlist email_key: 8 hex (left(md5(lower(btrim(email))), 8), як у звіті preflight-identity-duplicates.sql)
+        v_raw := NULLIF(btrim(current_setting('beautycrm.identity_merge_allowlist', true)), '');
+        v_alias := NULLIF(btrim(current_setting('beautycrm.identity_merge_allow', true)), '');
+        IF v_raw IS NOT NULL AND v_alias IS NOT NULL AND v_raw <> v_alias THEN
+            RAISE EXCEPTION 'beautycrm.identity_merge_allowlist and beautycrm.identity_merge_allow are both set and differ; set only one';
+        END IF;
+        v_raw := COALESCE(v_raw, v_alias);
+        IF v_raw IS NULL THEN
+            v_allow := ARRAY[]::text[];
+        ELSE
+            SELECT COALESCE(array_agg(DISTINCT lower(btrim(k))), ARRAY[]::text[]) INTO v_allow FROM unnest(string_to_array(v_raw, ',')) AS k;
+            SELECT string_agg(k, ', ') INTO v_bad FROM unnest(v_allow) AS k WHERE k !~ '^[0-9a-f]{8}$';
+            IF v_bad IS NOT NULL THEN
+                RAISE EXCEPTION 'beautycrm.identity_merge_allowlist must be a comma-separated list of 8-hex email_key values from the preflight report (invalid entries: %)', v_bad;
+            END IF;
+        END IF;
+
+        -- кандидати: членства без ідентичності (повторний запуск нічого не знаходить)
+        CREATE TEMP TABLE _identity_backfill ON COMMIT DROP AS
+        SELECT u.id AS user_id, u.tenant_id, lower(btrim(u.email)) AS en, left(md5(lower(btrim(u.email))), 8) AS email_key,
+               u.role, u.state, u.is_active, u.password_hash, u.last_login_at, u.updated_at, u.created_at,
+               count(*) OVER (PARTITION BY lower(btrim(u.email))) AS n,
+               row_number() OVER (PARTITION BY lower(btrim(u.email))
+                                  ORDER BY (u.is_active AND u.state = 'active' AND u.password_hash IS NOT NULL) DESC,
+                                           u.last_login_at DESC NULLS LAST, u.updated_at DESC, u.id) AS rn
+        FROM users u WHERE u.identity_id IS NULL;
+        SELECT count(*) INTO v_users FROM _identity_backfill;
+
+        -- дублікат усередині одного tenant (case-варіанти) злити не можна: UNIQUE (tenant_id, identity_id)
+        SELECT string_agg(DISTINCT email_key, ', ') INTO v_bad FROM
+            (SELECT email_key FROM _identity_backfill GROUP BY email_key, en HAVING count(*) <> count(DISTINCT tenant_id)) s;
+        IF v_bad IS NOT NULL THEN
+            RAISE EXCEPTION 'Same-tenant duplicate emails (email_key: %): resolve manually before migrating (ADR-024, preflight section 1)', v_bad;
+        END IF;
+
+        -- групи дублікатів (між tenant) мають бути в allowlist
+        SELECT string_agg(DISTINCT email_key, ', ') INTO v_bad FROM _identity_backfill WHERE n > 1 AND email_key <> ALL (v_allow);
+        IF v_bad IS NOT NULL THEN
+            RAISE EXCEPTION 'Duplicate email groups found that are not in beautycrm.identity_merge_allowlist (email_key: %). Run deploy/staging/db/preflight-identity-duplicates.sql, resolve or approve them (human gate, ADR-024 Q4) and set the allowlist.', v_bad;
+        END IF;
+        -- ключ з allowlist без групи або з кількома групами (колізія префікса md5)
+        SELECT string_agg(k, ', ') INTO v_bad FROM unnest(v_allow) AS k
+         WHERE (SELECT count(DISTINCT en) FROM _identity_backfill WHERE n > 1 AND email_key = k) <> 1;
+        IF v_bad IS NOT NULL THEN
+            RAISE EXCEPTION 'beautycrm.identity_merge_allowlist entries matching no duplicate group or more than one group (email_key: %)', v_bad;
+        END IF;
+        -- B1: invited-власник у групі: людина ніколи не прийме запрошення власника, коли ідентичність активна. Завжди відмова
+        SELECT string_agg(DISTINCT email_key, ', ') INTO v_bad FROM _identity_backfill
+         WHERE n > 1 AND email_key IN (SELECT email_key FROM _identity_backfill WHERE role = 'owner' AND state = 'invited');
+        IF v_bad IS NOT NULL THEN
+            RAISE EXCEPTION 'Duplicate group contains an invited owner (B1; email_key: %): resolve manually before migrating (ADR-024 section 2.10)', v_bad;
+        END IF;
+        -- B2: у групі немає активного членства з паролем: нічий пароль брати
+        SELECT string_agg(DISTINCT email_key, ', ') INTO v_bad FROM _identity_backfill
+         WHERE n > 1 AND email_key NOT IN (SELECT email_key FROM _identity_backfill WHERE is_active AND state = 'active' AND password_hash IS NOT NULL);
+        IF v_bad IS NOT NULL THEN
+            RAISE EXCEPTION 'Duplicate group has no active membership with a password (B2; email_key: %): resolve manually before migrating', v_bad;
+        END IF;
+
+        -- одна ідентичність на нормалізовану пошту; пароль: «найсвіжіший вхід» серед активних членств з паролем (rn = 1)
+        INSERT INTO identities (email, password_hash, state, last_login_at, created_at, updated_at)
+        SELECT w.en, w.password_hash, CASE WHEN w.password_hash IS NULL THEN 'pending' ELSE 'active' END,
+               (SELECT max(b.last_login_at) FROM _identity_backfill b WHERE b.en = w.en),
+               (SELECT min(b.created_at) FROM _identity_backfill b WHERE b.en = w.en), now()
+        FROM _identity_backfill w WHERE w.rn = 1
+        ON CONFLICT (email) DO NOTHING;
+        GET DIAGNOSTICS v_new = ROW_COUNT;
+
+        UPDATE users u SET identity_id = i.id
+        FROM identities i
+        WHERE u.identity_id IS NULL AND i.email = lower(btrim(u.email));
+
+        -- злиті групи: сесії всіх членств недійсні (інакше сесія «програвшого» членства через switch увійшла б у бізнес «переможця» без пароля)
+        SELECT count(DISTINCT en), count(*) INTO v_groups, v_members FROM _identity_backfill WHERE n > 1;
+        IF v_members > 0 THEN
+            UPDATE refresh_tokens rt SET revoked_at = now()
+            FROM _identity_backfill m
+            WHERE m.n > 1 AND rt.tenant_id = m.tenant_id AND rt.user_id = m.user_id AND rt.revoked_at IS NULL;
+            GET DIAGNOSTICS v_revoked = ROW_COUNT;
+            UPDATE users u SET sessions_valid_after = now()
+            FROM _identity_backfill m WHERE m.n > 1 AND u.id = m.user_id;
+        ELSE
+            v_revoked := 0;
+        END IF;
+
+        SELECT count(*) INTO v_n FROM users WHERE identity_id IS NULL;
+        IF v_n > 0 THEN
+            RAISE EXCEPTION 'identity backfill incomplete: % users without identity', v_n;
+        END IF;
+        RAISE NOTICE 'auth_global_identities backfill: memberships processed=%, identities created=%, merged groups=%, merged memberships=%, refresh tokens revoked=%',
+            v_users, v_new, v_groups, v_members, v_revoked;
+
+        ALTER TABLE users FORCE ROW LEVEL SECURITY;
+        ALTER TABLE refresh_tokens FORCE ROW LEVEL SECURITY;
+    END
+    $do$;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261117140201_auth_global_identities') THEN
+    ALTER TABLE users ALTER COLUMN identity_id SET NOT NULL;
+    ALTER TABLE users ADD CONSTRAINT fk_users_auth_identity_identity_id FOREIGN KEY (identity_id) REFERENCES identities (id) ON DELETE RESTRICT;
+    CREATE INDEX ix_users_identity_id ON users (identity_id);
+    CREATE UNIQUE INDEX ix_users_tenant_id_identity_id ON users (tenant_id, identity_id);
+
+    -- Глобальні таблиці: ENABLE + FORCE RLS; політики лише TO beautycrm_identity (+ release-роль там, де їй треба). Для app/воркера/PUBLIC політик НЕМАЄ.
+    ALTER TABLE identities ENABLE ROW LEVEL SECURITY;
+    ALTER TABLE identities FORCE ROW LEVEL SECURITY;
+    ALTER TABLE auth_login_tickets ENABLE ROW LEVEL SECURITY;
+    ALTER TABLE auth_login_tickets FORCE ROW LEVEL SECURITY;
+    ALTER TABLE auth_password_resets ENABLE ROW LEVEL SECURITY;
+    ALTER TABLE auth_password_resets FORCE ROW LEVEL SECURITY;
+    ALTER TABLE auth_login_attempts ENABLE ROW LEVEL SECURITY;
+    ALTER TABLE auth_login_attempts FORCE ROW LEVEL SECURITY;
+    CREATE POLICY identity_access ON identities TO beautycrm_identity USING (true) WITH CHECK (true);
+    CREATE POLICY identity_access ON auth_login_tickets TO beautycrm_identity USING (true) WITH CHECK (true);
+    CREATE POLICY identity_access ON auth_password_resets TO beautycrm_identity USING (true) WITH CHECK (true);
+    CREATE POLICY identity_access ON auth_login_attempts TO beautycrm_identity USING (true) WITH CHECK (true);
+
+    -- Міжтенантні політики лише для цих ролей і лише потрібні колонки (колонкові GRANT). tenant_isolation для решти ролей не змінюється.
+    CREATE POLICY identity_select ON users FOR SELECT TO beautycrm_identity USING (true);
+    CREATE POLICY identity_update ON users FOR UPDATE TO beautycrm_identity USING (true) WITH CHECK (true);
+    CREATE POLICY identity_select ON tenants FOR SELECT TO beautycrm_identity USING (true);
+    CREATE POLICY identity_select ON refresh_tokens FOR SELECT TO beautycrm_identity USING (true);
+    CREATE POLICY identity_update ON refresh_tokens FOR UPDATE TO beautycrm_identity USING (true) WITH CHECK (true);
+
+    CREATE POLICY identity_release_select ON identities FOR SELECT TO beautycrm_identity_release USING (true);
+    CREATE POLICY identity_release_update ON identities FOR UPDATE TO beautycrm_identity_release USING (true) WITH CHECK (true);
+    CREATE POLICY identity_release_select ON users FOR SELECT TO beautycrm_identity_release USING (true);
+    CREATE POLICY identity_release_update ON users FOR UPDATE TO beautycrm_identity_release USING (true) WITH CHECK (true);
+    CREATE POLICY identity_release_select ON refresh_tokens FOR SELECT TO beautycrm_identity_release USING (true);
+    CREATE POLICY identity_release_update ON refresh_tokens FOR UPDATE TO beautycrm_identity_release USING (true) WITH CHECK (true);
+    CREATE POLICY identity_release_select ON auth_login_tickets FOR SELECT TO beautycrm_identity_release USING (true);
+    CREATE POLICY identity_release_update ON auth_login_tickets FOR UPDATE TO beautycrm_identity_release USING (true) WITH CHECK (true);
+    CREATE POLICY identity_release_select ON auth_password_resets FOR SELECT TO beautycrm_identity_release USING (true);
+    CREATE POLICY identity_release_update ON auth_password_resets FOR UPDATE TO beautycrm_identity_release USING (true) WITH CHECK (true);
+
+    GRANT USAGE ON SCHEMA public TO beautycrm_identity, beautycrm_identity_release;
+    GRANT SELECT, INSERT, UPDATE ON identities TO beautycrm_identity;
+    GRANT SELECT, INSERT, UPDATE, DELETE ON auth_login_tickets, auth_password_resets, auth_login_attempts TO beautycrm_identity;
+    GRANT SELECT (id, tenant_id, identity_id, role, is_active, state), UPDATE (password_hash, sessions_valid_after) ON users TO beautycrm_identity;
+    GRANT SELECT (id, name, slug, status) ON tenants TO beautycrm_identity;
+    GRANT SELECT (tenant_id, user_id, revoked_at), UPDATE (revoked_at) ON refresh_tokens TO beautycrm_identity;
+    -- журнал: запис identity.* і підрахунок квоти (identity.created за 24 год); UPDATE/DELETE заблоковані тригером append-only
+    GRANT INSERT, SELECT (action, tenant_id, occurred_at, details) ON platform_audit_log TO beautycrm_identity;
+
+    -- auth_identity_release (F-4): окрема роль, мінімум прав; змінює пошту, активність, сесії й гасить квитки/запити скидання
+    GRANT SELECT (id, email), UPDATE (email, updated_at) ON identities TO beautycrm_identity_release;
+    GRANT SELECT (id, tenant_id, identity_id, access_version), UPDATE (email, is_active, sessions_valid_after, access_version) ON users TO beautycrm_identity_release;
+    GRANT SELECT (tenant_id, user_id, revoked_at), UPDATE (revoked_at) ON refresh_tokens TO beautycrm_identity_release;
+    GRANT SELECT (identity_id, consumed_at), UPDATE (consumed_at) ON auth_login_tickets TO beautycrm_identity_release;
+    GRANT SELECT (identity_id, consumed_at, superseded_at), UPDATE (superseded_at) ON auth_password_resets TO beautycrm_identity_release;
+    GRANT INSERT ON platform_audit_log TO beautycrm_identity_release;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261117140201_auth_global_identities') THEN
+    -- ---- пошук і стан ----
+    CREATE FUNCTION public.auth_identity_find(p_email text)
+    RETURNS TABLE (identity_id uuid, password_hash text, state text)
+    LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $fn$
+    BEGIN
+        RETURN QUERY
+        SELECT i.id, i.password_hash::text, i.state::text
+        FROM public.identities i
+        WHERE i.email = lower(btrim(p_email));
+    END
+    $fn$;
+
+    CREATE FUNCTION public.auth_identity_memberships(p_identity uuid)
+    RETURNS TABLE (tenant_id uuid, user_id uuid, tenant_name text, tenant_slug text, role text)
+    LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $fn$
+    BEGIN
+        RETURN QUERY
+        SELECT u.tenant_id, u.id, t.name::text, t.slug::text, u.role::text
+        FROM public.users u
+        JOIN public.tenants t ON t.id = u.tenant_id
+        JOIN public.identities i ON i.id = u.identity_id
+        WHERE u.identity_id = p_identity AND u.is_active AND u.state = 'active'
+          AND t.status = 'active' AND i.state = 'active';
+    END
+    $fn$;
+
+    CREATE FUNCTION public.auth_identity_is_active(p_identity uuid) RETURNS boolean
+    LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $fn$
+    BEGIN
+        RETURN EXISTS (SELECT 1 FROM public.identities i WHERE i.id = p_identity AND i.state = 'active');
+    END
+    $fn$;
+
+    -- зайнята пошта: активна АБО pending ідентичність
+    CREATE FUNCTION public.auth_identity_email_in_use(p_email text) RETURNS boolean
+    LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $fn$
+    BEGIN
+        RETURN EXISTS (SELECT 1 FROM public.identities i WHERE i.email = lower(btrim(p_email)));
+    END
+    $fn$;
+
+    CREATE FUNCTION public.auth_identity_login_succeeded(p_identity uuid, p_now timestamptz) RETURNS void
+    LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $fn$
+    BEGIN
+        UPDATE public.identities i SET last_login_at = p_now, updated_at = p_now WHERE i.id = p_identity AND i.state = 'active';
+    END
+    $fn$;
+
+    -- ---- створення ----
+    -- квота (лише via = staff_invite): identity.created за 24 год для origin tenant у platform_audit_log; advisory lock
+    -- серіалізує паралельні прийняття одного tenant. Квота перевіряється ДО вставки (без оракула email_in_use для tenant над квотою).
+    -- unique_violation (23505, ux_identities_email) віддається викликачу як є (409 email_in_use).
+    CREATE FUNCTION public.auth_identity_create(p_email text, p_password_hash text, p_origin_tenant_id uuid, p_via text, p_max_per_day integer)
+    RETURNS uuid
+    LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $fn$
+    DECLARE
+        v_email text := lower(btrim(p_email));
+        v_id uuid;
+    BEGIN
+        IF v_email IS NULL OR v_email = '' OR p_password_hash IS NULL OR p_password_hash = ''
+           OR p_via IS NULL OR p_via NOT IN ('staff_invite', 'owner_provisioning', 'platform') THEN
+            RAISE EXCEPTION 'auth_identity_create: invalid argument' USING ERRCODE = '22023';
+        END IF;
+        IF p_via = 'staff_invite' THEN
+            IF p_origin_tenant_id IS NULL OR p_max_per_day IS NULL OR p_max_per_day < 1 THEN
+                RAISE EXCEPTION 'auth_identity_create: origin tenant and a positive quota are required for staff_invite' USING ERRCODE = '22023';
+            END IF;
+            PERFORM pg_advisory_xact_lock(hashtextextended('auth_identity_quota:' || p_origin_tenant_id::text, 0));
+            IF (SELECT count(*) FROM public.platform_audit_log a
+                WHERE a.action = 'identity.created' AND a.tenant_id = p_origin_tenant_id
+                  AND a.occurred_at > now() - interval '24 hours' AND a.details ->> 'via' = 'staff_invite') >= p_max_per_day THEN
+                RAISE EXCEPTION 'identity_quota' USING ERRCODE = 'P0001';
+            END IF;
+        END IF;
+        INSERT INTO public.identities (email, password_hash, state, password_changed_at)
+        VALUES (v_email, p_password_hash, 'active', now())
+        RETURNING id INTO v_id;
+        INSERT INTO public.platform_audit_log (action, tenant_id, actor_type, actor_id, details)
+        VALUES ('identity.created', p_origin_tenant_id, 'identity', v_id::text, jsonb_build_object('identityId', v_id, 'via', p_via));
+        RETURN v_id;
+    END
+    $fn$;
+
+    CREATE FUNCTION public.auth_identity_create_pending(p_email text, p_origin_tenant_id uuid, p_via text) RETURNS uuid
+    LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $fn$
+    DECLARE
+        v_email text := lower(btrim(p_email));
+        v_id uuid;
+    BEGIN
+        IF v_email IS NULL OR v_email = '' OR p_via IS NULL OR p_via NOT IN ('owner_provisioning', 'platform') THEN
+            RAISE EXCEPTION 'auth_identity_create_pending: invalid argument' USING ERRCODE = '22023';
+        END IF;
+        INSERT INTO public.identities (email, password_hash, state)
+        VALUES (v_email, NULL, 'pending')
+        RETURNING id INTO v_id;
+        INSERT INTO public.platform_audit_log (action, tenant_id, actor_type, actor_id, details)
+        VALUES ('identity.created', p_origin_tenant_id, 'identity', v_id::text, jsonb_build_object('identityId', v_id, 'via', p_via));
+        RETURN v_id;
+    END
+    $fn$;
+
+    -- прийняття запрошення власника: лише pending і рівно одне членство
+    CREATE FUNCTION public.auth_identity_activate_pending(p_identity uuid, p_password_hash text) RETURNS boolean
+    LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $fn$
+    BEGIN
+        IF p_password_hash IS NULL OR p_password_hash = '' THEN
+            RAISE EXCEPTION 'auth_identity_activate_pending: password hash is required' USING ERRCODE = '22023';
+        END IF;
+        UPDATE public.identities i
+           SET state = 'active', password_hash = p_password_hash, password_changed_at = now(), updated_at = now()
+         WHERE i.id = p_identity AND i.state = 'pending'
+           AND (SELECT count(*) FROM public.users u WHERE u.identity_id = i.id) = 1;
+        RETURN FOUND;
+    END
+    $fn$;
+
+    -- ---- лічильник невдалих входів (F-2) ----
+    CREATE FUNCTION public.auth_login_attempt_is_locked(p_key bytea, p_now timestamptz) RETURNS boolean
+    LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $fn$
+    BEGIN
+        RETURN EXISTS (SELECT 1 FROM public.auth_login_attempts a WHERE a.login_key = p_key AND a.locked_until > p_now);
+    END
+    $fn$;
+
+    -- Атомарний upsert одного рядка. Вікно спливло -> лічильник з 1. Досягнення max -> locked_until = now + lockout, лічильник 0.
+    -- Рядок із діючим блокуванням не змінюється. identity_id (з auth_identity_find, не від клієнта) лише для запису identity.locked.
+    CREATE FUNCTION public.auth_login_attempt_failed(p_key bytea, p_identity uuid, p_max integer, p_window_seconds integer, p_lockout_seconds integer, p_now timestamptz)
+    RETURNS boolean
+    LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $fn$
+    DECLARE
+        v_window interval;
+        v_lockout interval;
+        v_until timestamptz;
+    BEGIN
+        IF p_key IS NULL OR octet_length(p_key) <> 32 OR p_max IS NULL OR p_max < 1
+           OR p_window_seconds IS NULL OR p_window_seconds < 1 OR p_lockout_seconds IS NULL OR p_lockout_seconds < 1 THEN
+            RAISE EXCEPTION 'auth_login_attempt_failed: invalid argument' USING ERRCODE = '22023';
+        END IF;
+        v_window := make_interval(secs => p_window_seconds);
+        v_lockout := make_interval(secs => p_lockout_seconds);
+        INSERT INTO public.auth_login_attempts AS a (login_key, failed_count, window_started_at, locked_until, updated_at)
+        VALUES (p_key,
+                CASE WHEN 1 >= p_max THEN 0 ELSE 1 END,
+                p_now,
+                CASE WHEN 1 >= p_max THEN p_now + v_lockout ELSE NULL END,
+                p_now)
+        ON CONFLICT (login_key) DO UPDATE SET
+            failed_count = CASE
+                WHEN a.locked_until > p_now THEN a.failed_count
+                WHEN (CASE WHEN p_now - a.window_started_at >= v_window THEN 1 ELSE a.failed_count + 1 END) >= p_max THEN 0
+                WHEN p_now - a.window_started_at >= v_window THEN 1
+                ELSE a.failed_count + 1 END,
+            window_started_at = CASE
+                WHEN a.locked_until > p_now THEN a.window_started_at
+                WHEN p_now - a.window_started_at >= v_window THEN p_now
+                ELSE a.window_started_at END,
+            locked_until = CASE
+                WHEN a.locked_until > p_now THEN a.locked_until
+                WHEN (CASE WHEN p_now - a.window_started_at >= v_window THEN 1 ELSE a.failed_count + 1 END) >= p_max THEN p_now + v_lockout
+                ELSE NULL END,
+            updated_at = p_now
+        RETURNING a.locked_until INTO v_until;
+        IF v_until IS NOT NULL AND v_until > p_now THEN
+            IF v_until = p_now + v_lockout AND p_identity IS NOT NULL THEN
+                INSERT INTO public.platform_audit_log (action, tenant_id, actor_type, actor_id, details)
+                VALUES ('identity.locked', NULL, 'identity', p_identity::text, jsonb_build_object('identityId', p_identity));
+            END IF;
+            RETURN true;
+        END IF;
+        RETURN false;
+    END
+    $fn$;
+
+    CREATE FUNCTION public.auth_login_attempt_reset(p_key bytea) RETURNS void
+    LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $fn$
+    BEGIN
+        DELETE FROM public.auth_login_attempts a WHERE a.login_key = p_key;
+    END
+    $fn$;
+
+    -- ---- квиток вибору бізнесу ----
+    CREATE FUNCTION public.auth_login_ticket_issue(p_identity uuid, p_token_hash bytea, p_expires_at timestamptz) RETURNS void
+    LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $fn$
+    BEGIN
+        IF p_token_hash IS NULL OR octet_length(p_token_hash) <> 32 OR p_expires_at IS NULL
+           OR p_expires_at <= now() OR p_expires_at > now() + interval '1 hour' THEN
+            RAISE EXCEPTION 'auth_login_ticket_issue: invalid argument' USING ERRCODE = '22023';
+        END IF;
+        -- нова видача гасить попередні непогашені квитки ідентичності
+        UPDATE public.auth_login_tickets t SET consumed_at = now() WHERE t.identity_id = p_identity AND t.consumed_at IS NULL;
+        INSERT INTO public.auth_login_tickets (identity_id, token_hash, expires_at)
+        SELECT i.id, p_token_hash, p_expires_at FROM public.identities i WHERE i.id = p_identity AND i.state = 'active';
+        IF NOT FOUND THEN
+            RAISE EXCEPTION 'auth_login_ticket_issue: identity is not active' USING ERRCODE = 'P0002';
+        END IF;
+    END
+    $fn$;
+
+    -- ОДИН оператор: квиток гаситься завжди (Q-C5: навіть при чужому tenant), членство перевіряється тим самим запитом.
+    -- Повертає users.id членства або NULL (квиток невідомий/прострочений/погашений, членство не належить ідентичності/неактивне).
+    CREATE FUNCTION public.auth_login_ticket_consume(p_token_hash bytea, p_tenant_id uuid, p_now timestamptz) RETURNS uuid
+    LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $fn$
+    DECLARE
+        v_user uuid;
+    BEGIN
+        WITH c AS (
+            UPDATE public.auth_login_tickets t SET consumed_at = p_now
+            WHERE t.token_hash = p_token_hash AND t.consumed_at IS NULL AND t.expires_at > p_now
+            RETURNING t.identity_id
+        )
+        SELECT (SELECT u.id FROM public.users u
+                JOIN public.tenants tn ON tn.id = u.tenant_id
+                JOIN public.identities i ON i.id = u.identity_id
+                WHERE u.identity_id = c.identity_id AND u.tenant_id = p_tenant_id
+                  AND u.is_active AND u.state = 'active' AND tn.status = 'active' AND i.state = 'active')
+        INTO v_user
+        FROM c;
+        RETURN v_user;
+    END
+    $fn$;
+
+    -- ---- скидання пароля ----
+    -- Для активної ідентичності створює запит і гасить попередні непогашені; для невідомої/pending пошти нічого не робить (void).
+    CREATE FUNCTION public.auth_password_reset_issue(p_email text, p_login_key bytea, p_expires_at timestamptz) RETURNS void
+    LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $fn$
+    DECLARE
+        v_identity uuid;
+    BEGIN
+        IF p_login_key IS NULL OR octet_length(p_login_key) <> 32 OR p_expires_at IS NULL
+           OR p_expires_at <= now() OR p_expires_at > now() + interval '24 hours' THEN
+            RAISE EXCEPTION 'auth_password_reset_issue: invalid argument' USING ERRCODE = '22023';
+        END IF;
+        -- блокування рядка ідентичності серіалізує паралельні видачі (partial unique: один живий запит)
+        SELECT i.id INTO v_identity FROM public.identities i
+         WHERE i.email = lower(btrim(p_email)) AND i.state = 'active' FOR UPDATE;
+        IF v_identity IS NULL THEN
+            RETURN;
+        END IF;
+        UPDATE public.auth_password_resets r SET superseded_at = now()
+         WHERE r.identity_id = v_identity AND r.consumed_at IS NULL AND r.superseded_at IS NULL;
+        INSERT INTO public.auth_password_resets (identity_id, login_key, expires_at, next_attempt_at)
+        VALUES (v_identity, p_login_key, p_expires_at, now());
+    END
+    $fn$;
+
+    -- ОДИН UPDATE ... RETURNING по token_hash (без SELECT перед ним). Далі в тій самій транзакції: новий пароль, зняття блокування за
+    -- login_key, відкликання refresh-токенів і sessions_valid_after усіх членств, погашення квитків, dual-write users.password_hash
+    -- (до фази 3), лист «Пароль змінено» у чергу, запис identity.password_reset_completed. Повертає identity_id або NULL.
+    CREATE FUNCTION public.auth_password_reset_consume(p_token_hash bytea, p_new_hash text, p_now timestamptz) RETURNS uuid
+    LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $fn$
+    DECLARE
+        v_identity uuid;
+        v_key bytea;
+    BEGIN
+        IF p_new_hash IS NULL OR p_new_hash = '' THEN
+            RAISE EXCEPTION 'auth_password_reset_consume: password hash is required' USING ERRCODE = '22023';
+        END IF;
+        UPDATE public.auth_password_resets r
+           SET consumed_at = p_now, notice_status = 'pending', notice_attempts = 0, notice_next_attempt_at = p_now
+          FROM public.identities i
+         WHERE r.token_hash = p_token_hash AND r.identity_id = i.id AND i.state = 'active'
+           AND r.consumed_at IS NULL AND r.superseded_at IS NULL AND r.expires_at > p_now
+        RETURNING r.identity_id, r.login_key INTO v_identity, v_key;
+        IF NOT FOUND THEN
+            RETURN NULL;
+        END IF;
+        UPDATE public.identities i SET password_hash = p_new_hash, password_changed_at = p_now, updated_at = p_now WHERE i.id = v_identity;
+        DELETE FROM public.auth_login_attempts a WHERE a.login_key = v_key;
+        UPDATE public.refresh_tokens rt SET revoked_at = p_now
+         WHERE rt.revoked_at IS NULL
+           AND EXISTS (SELECT 1 FROM public.users u WHERE u.id = rt.user_id AND u.tenant_id = rt.tenant_id AND u.identity_id = v_identity);
+        UPDATE public.users u SET sessions_valid_after = p_now, password_hash = p_new_hash WHERE u.identity_id = v_identity;
+        UPDATE public.auth_login_tickets t SET consumed_at = p_now WHERE t.identity_id = v_identity AND t.consumed_at IS NULL;
+        INSERT INTO public.platform_audit_log (action, tenant_id, actor_type, actor_id, details)
+        VALUES ('identity.password_reset_completed', NULL, 'identity', v_identity::text, jsonb_build_object('identityId', v_identity));
+        RETURN v_identity;
+    END
+    $fn$;
+
+    -- Воркер: лізинг через next_attempt_at, FOR UPDATE SKIP LOCKED. Лише неспливлі й непогашені запити (reset_link) і лист «Пароль змінено»
+    -- (changed_notice). Ліміт batch діє на кожен вид окремо. Повертає пошту лише для відправки (без токена й token_hash).
+    CREATE FUNCTION public.auth_password_reset_claim_delivery(p_now timestamptz, p_lease_seconds integer, p_batch integer)
+    RETURNS TABLE (reset_id uuid, email text, kind text)
+    LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $fn$
+    BEGIN
+        IF p_now IS NULL OR p_lease_seconds IS NULL OR p_lease_seconds < 1 OR p_lease_seconds > 3600
+           OR p_batch IS NULL OR p_batch < 1 OR p_batch > 1000 THEN
+            RAISE EXCEPTION 'auth_password_reset_claim_delivery: invalid argument' USING ERRCODE = '22023';
+        END IF;
+        RETURN QUERY
+        WITH due AS (
+            SELECT r.id FROM public.auth_password_resets r
+            JOIN public.identities i ON i.id = r.identity_id AND i.state = 'active'
+            WHERE r.delivery_status = 'pending' AND r.consumed_at IS NULL AND r.superseded_at IS NULL
+              AND r.expires_at > p_now AND r.next_attempt_at <= p_now
+            ORDER BY r.next_attempt_at, r.id
+            LIMIT p_batch
+            FOR UPDATE OF r SKIP LOCKED
+        ), upd AS (
+            UPDATE public.auth_password_resets r SET next_attempt_at = p_now + make_interval(secs => p_lease_seconds)
+            FROM due WHERE r.id = due.id
+            RETURNING r.id, r.identity_id
+        )
+        SELECT upd.id, i.email::text, 'reset_link'::text FROM upd JOIN public.identities i ON i.id = upd.identity_id;
+        RETURN QUERY
+        WITH due AS (
+            SELECT r.id FROM public.auth_password_resets r
+            JOIN public.identities i ON i.id = r.identity_id AND i.state = 'active'
+            WHERE r.notice_status = 'pending' AND r.notice_next_attempt_at <= p_now
+            ORDER BY r.notice_next_attempt_at, r.id
+            LIMIT p_batch
+            FOR UPDATE OF r SKIP LOCKED
+        ), upd AS (
+            UPDATE public.auth_password_resets r SET notice_next_attempt_at = p_now + make_interval(secs => p_lease_seconds)
+            FROM due WHERE r.id = due.id
+            RETURNING r.id, r.identity_id
+        )
+        SELECT upd.id, i.email::text, 'changed_notice'::text FROM upd JOIN public.identities i ON i.id = upd.identity_id;
+    END
+    $fn$;
+
+    -- Воркер генерує токен і зберігає лише sha256; false = запит погашено/спливає/вже не pending: лист не надсилається
+    CREATE FUNCTION public.auth_password_reset_attach_token(p_reset_id uuid, p_token_hash bytea, p_now timestamptz) RETURNS boolean
+    LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $fn$
+    BEGIN
+        IF p_token_hash IS NULL OR octet_length(p_token_hash) <> 32 OR p_now IS NULL THEN
+            RAISE EXCEPTION 'auth_password_reset_attach_token: invalid argument' USING ERRCODE = '22023';
+        END IF;
+        UPDATE public.auth_password_resets r SET token_hash = p_token_hash
+         WHERE r.id = p_reset_id AND r.delivery_status = 'pending' AND r.consumed_at IS NULL
+           AND r.superseded_at IS NULL AND r.expires_at > p_now;
+        RETURN FOUND;
+    END
+    $fn$;
+
+    -- kind: reset_link | changed_notice; status: pending (повтор, потрібен next_at) | sent | failed. Кожен виклик = одна спроба.
+    -- error_code: лише код [a-z0-9_]{1,64} (інакше 'unknown'), щоб не писати в БД пошту чи токен.
+    CREATE FUNCTION public.auth_password_reset_mark_delivery(p_reset_id uuid, p_kind text, p_status text, p_error_code text, p_next_at timestamptz) RETURNS void
+    LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $fn$
+    DECLARE
+        v_err text;
+    BEGIN
+        IF p_kind IS NULL OR p_kind NOT IN ('reset_link', 'changed_notice') OR p_status IS NULL OR p_status NOT IN ('pending', 'sent', 'failed') THEN
+            RAISE EXCEPTION 'auth_password_reset_mark_delivery: invalid argument' USING ERRCODE = '22023';
+        END IF;
+        v_err := CASE WHEN p_error_code IS NULL THEN NULL WHEN p_error_code ~ '^[a-z0-9_]{1,64}$' THEN p_error_code ELSE 'unknown' END;
+        IF p_kind = 'reset_link' THEN
+            UPDATE public.auth_password_resets r
+               SET delivery_status = p_status, attempts = r.attempts + 1, last_error = v_err,
+                   next_attempt_at = CASE WHEN p_status = 'pending' THEN COALESCE(p_next_at, now() + interval '1 minute') ELSE r.next_attempt_at END
+             WHERE r.id = p_reset_id AND r.delivery_status = 'pending';
+        ELSE
+            UPDATE public.auth_password_resets r
+               SET notice_status = p_status, notice_attempts = r.notice_attempts + 1, last_error = v_err,
+                   notice_next_attempt_at = CASE WHEN p_status = 'pending' THEN COALESCE(p_next_at, now() + interval '1 minute') ELSE r.notice_next_attempt_at END
+             WHERE r.id = p_reset_id AND r.notice_status = 'pending';
+        END IF;
+    END
+    $fn$;
+
+    -- Воркер: прострочені квитки, прострочені запити скидання (крім тих, де лист «Пароль змінено» ще в черзі) і неактивні рядки
+    -- лічильника (немає діючого блокування; рядок не оновлювався добу, тож Auth:LoginAttemptWindowSeconds має бути <= 86400).
+    CREATE FUNCTION public.auth_identity_purge_expired(p_now timestamptz) RETURNS bigint
+    LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $fn$
+    DECLARE
+        v_total bigint := 0;
+        v_n bigint;
+    BEGIN
+        DELETE FROM public.auth_login_tickets t WHERE t.expires_at < p_now;
+        GET DIAGNOSTICS v_n = ROW_COUNT;
+        v_total := v_total + v_n;
+        DELETE FROM public.auth_password_resets r WHERE r.expires_at < p_now AND r.notice_status <> 'pending';
+        GET DIAGNOSTICS v_n = ROW_COUNT;
+        v_total := v_total + v_n;
+        DELETE FROM public.auth_login_attempts a
+         WHERE (a.locked_until IS NULL OR a.locked_until < p_now) AND a.updated_at < p_now - interval '1 day';
+        GET DIAGNOSTICS v_n = ROW_COUNT;
+        v_total := v_total + v_n;
+        RETURN v_total;
+    END
+    $fn$;
+
+    -- ---- звільнення пошти (F-4, Q11): human gate, лише ops/мігратор (роль beautycrm_identity_release) ----
+    CREATE FUNCTION public.auth_identity_release(p_identity uuid, p_reason_code text) RETURNS void
+    LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $fn$
+    DECLARE
+        v_id uuid;
+        v_email text;
+    BEGIN
+        IF p_reason_code IS NULL OR p_reason_code !~ '^[a-z0-9_]{1,64}$' THEN
+            RAISE EXCEPTION 'auth_identity_release: reason code must match [a-z0-9_]{1,64}' USING ERRCODE = '22023';
+        END IF;
+        SELECT i.id INTO v_id FROM public.identities i WHERE i.id = p_identity FOR UPDATE;
+        IF v_id IS NULL THEN
+            RAISE EXCEPTION 'auth_identity_release: identity not found' USING ERRCODE = 'P0002';
+        END IF;
+        v_email := 'released+' || v_id::text || '@released.invalid';
+        -- спершу ідентичність, потім членства (тригер узгодженості пошти бачить уже нову пошту)
+        UPDATE public.identities i SET email = v_email, updated_at = now() WHERE i.id = v_id;
+        UPDATE public.refresh_tokens rt SET revoked_at = now()
+         WHERE rt.revoked_at IS NULL
+           AND EXISTS (SELECT 1 FROM public.users u WHERE u.id = rt.user_id AND u.tenant_id = rt.tenant_id AND u.identity_id = v_id);
+        UPDATE public.users u
+           SET email = v_email, is_active = false, sessions_valid_after = now(), access_version = u.access_version + 1
+         WHERE u.identity_id = v_id;
+        UPDATE public.auth_login_tickets t SET consumed_at = now() WHERE t.identity_id = v_id AND t.consumed_at IS NULL;
+        UPDATE public.auth_password_resets r SET superseded_at = now() WHERE r.identity_id = v_id AND r.consumed_at IS NULL AND r.superseded_at IS NULL;
+        INSERT INTO public.platform_audit_log (action, tenant_id, actor_type, actor_id, details)
+        VALUES ('identity.released', NULL, 'identity', v_id::text, jsonb_build_object('identityId', v_id, 'reasonCode', p_reason_code));
+    END
+    $fn$;
+
+    -- ---- тригер узгодженості users.email з identities.email (ADR-024 §2.1) ----
+    -- users.email - денормалізована копія. Порівняння толерантне до регістру/пробілів старих рядків (preflight розділ 4).
+    -- Зміна пошти: спершу ідентичність, потім членства в одній транзакції.
+    CREATE FUNCTION public.users_identity_email_guard() RETURNS trigger
+    LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $fn$
+    BEGIN
+        IF NOT EXISTS (SELECT 1 FROM public.identities i WHERE i.id = NEW.identity_id AND i.email = lower(btrim(NEW.email))) THEN
+            RAISE EXCEPTION 'users.email must match the email of its identity (ADR-024)' USING ERRCODE = '23514';
+        END IF;
+        RETURN NEW;
+    END
+    $fn$;
+    -- тригер створюється ДО передачі власності функції: CREATE TRIGGER потребує EXECUTE, якого мігратор потім не матиме (після backfill і NOT NULL)
+    CREATE TRIGGER users_identity_email_consistency
+        BEFORE INSERT OR UPDATE OF email, identity_id ON users
+        FOR EACH ROW EXECUTE FUNCTION public.users_identity_email_guard();
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261117140201_auth_global_identities') THEN
+    DO $do$
+    DECLARE
+        f record;
+    BEGIN
+        FOR f IN SELECT p.oid::regprocedure AS sig, p.proname FROM pg_proc p
+                 WHERE p.pronamespace = 'public'::regnamespace AND (p.proname LIKE 'auth\_%' OR p.proname = 'users_identity_email_guard')
+                   AND p.proowner = (SELECT oid FROM pg_roles WHERE rolname = current_user)
+        LOOP
+            EXECUTE format('REVOKE ALL ON FUNCTION %s FROM PUBLIC', f.sig);
+        END LOOP;
+    END
+    $do$;
+
+    GRANT CREATE ON SCHEMA public TO beautycrm_identity, beautycrm_identity_release;
+    DO $do$
+    DECLARE
+        f record;
+    BEGIN
+        FOR f IN SELECT p.oid::regprocedure AS sig, p.proname FROM pg_proc p
+                 WHERE p.pronamespace = 'public'::regnamespace AND (p.proname LIKE 'auth\_%' OR p.proname = 'users_identity_email_guard')
+                   AND p.proowner = (SELECT oid FROM pg_roles WHERE rolname = current_user)
+        LOOP
+            EXECUTE format('ALTER FUNCTION %s OWNER TO %I', f.sig,
+                           CASE WHEN f.proname = 'auth_identity_release' THEN 'beautycrm_identity_release' ELSE 'beautycrm_identity' END);
+        END LOOP;
+    END
+    $do$;
+    REVOKE CREATE ON SCHEMA public FROM beautycrm_identity, beautycrm_identity_release;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261117140201_auth_global_identities') THEN
+    INSERT INTO "__EFMigrationsHistory" (migration_id, product_version)
+    VALUES ('20261117140201_auth_global_identities', '8.0.11');
+    END IF;
+END $EF$;
+COMMIT;
+
+START TRANSACTION;
+
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261118080034_auth_users_identity_id_immutable') THEN
+    CREATE FUNCTION public.users_identity_id_immutable_guard() RETURNS trigger
+    LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $fn$
+    BEGIN
+        IF NEW.identity_id IS DISTINCT FROM OLD.identity_id THEN
+            RAISE EXCEPTION 'users.identity_id is immutable (ADR-024)' USING ERRCODE = '23514';
+        END IF;
+        RETURN NEW;
+    END
+    $fn$;
+    REVOKE ALL ON FUNCTION public.users_identity_id_immutable_guard() FROM PUBLIC;
+    CREATE TRIGGER users_identity_id_immutable
+        BEFORE UPDATE OF identity_id ON users
+        FOR EACH ROW EXECUTE FUNCTION public.users_identity_id_immutable_guard();
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261118080034_auth_users_identity_id_immutable') THEN
+    INSERT INTO "__EFMigrationsHistory" (migration_id, product_version)
+    VALUES ('20261118080034_auth_users_identity_id_immutable', '8.0.11');
+    END IF;
+END $EF$;
+COMMIT;
+
+START TRANSACTION;
+
+
+DO $EF$
+BEGIN
     IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261118155039_beauty_inventory') THEN
     CREATE TABLE beauty_stocktakes (
         id uuid NOT NULL DEFAULT (gen_random_uuid()),
@@ -7015,6 +7832,1846 @@ BEGIN
     IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261118201522_beauty_inventory_hardening') THEN
     INSERT INTO "__EFMigrationsHistory" (migration_id, product_version)
     VALUES ('20261118201522_beauty_inventory_hardening', '8.0.11');
+    END IF;
+END $EF$;
+COMMIT;
+
+START TRANSACTION;
+
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261119093230_beauty_inventory_stage2a') THEN
+    ALTER TABLE beauty_stock_movements DROP CONSTRAINT ck_beauty_stock_movements_batch;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261119093230_beauty_inventory_stage2a') THEN
+    ALTER TABLE beauty_stocktake_lines ADD expected_shortage numeric(14,3);
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261119093230_beauty_inventory_stage2a') THEN
+    ALTER TABLE beauty_stock_operations ADD appointment_id uuid;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261119093230_beauty_inventory_stage2a') THEN
+    ALTER TABLE beauty_stock_movements ADD is_shortage boolean NOT NULL DEFAULT FALSE;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261119093230_beauty_inventory_stage2a') THEN
+    ALTER TABLE beauty_stock_levels ADD shortage_quantity numeric(14,3) NOT NULL DEFAULT 0.0;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261119093230_beauty_inventory_stage2a') THEN
+    CREATE TABLE beauty_service_material_sets (
+        id uuid NOT NULL DEFAULT (gen_random_uuid()),
+        service_id uuid NOT NULL,
+        location_id uuid,
+        updated_by_user_id uuid NOT NULL,
+        tenant_id uuid NOT NULL,
+        created_at timestamp with time zone NOT NULL DEFAULT (now()),
+        updated_at timestamp with time zone NOT NULL DEFAULT (now()),
+        CONSTRAINT pk_beauty_service_material_sets PRIMARY KEY (id),
+        CONSTRAINT ak_beauty_service_material_sets_tenant_id_id UNIQUE (tenant_id, id),
+        CONSTRAINT fk_beauty_service_material_sets_beauty_locations_tenant_id_loc FOREIGN KEY (tenant_id, location_id) REFERENCES beauty_locations (tenant_id, id) ON DELETE CASCADE,
+        CONSTRAINT fk_beauty_service_material_sets_beauty_services_tenant_id_serv FOREIGN KEY (tenant_id, service_id) REFERENCES beauty_services (tenant_id, id) ON DELETE RESTRICT,
+        CONSTRAINT fk_beauty_service_material_sets_users_tenant_id_updated_by_use FOREIGN KEY (tenant_id, updated_by_user_id) REFERENCES users (tenant_id, id) ON DELETE RESTRICT
+    );
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261119093230_beauty_inventory_stage2a') THEN
+    CREATE TABLE beauty_staff_alerts (
+        id uuid NOT NULL DEFAULT (gen_random_uuid()),
+        kind character varying(16) NOT NULL,
+        location_id uuid NOT NULL,
+        product_id uuid NOT NULL,
+        batch_id uuid,
+        operation_id uuid,
+        quantity numeric(14,3) NOT NULL,
+        threshold numeric(14,3),
+        expires_on date,
+        days_bucket smallint,
+        dedupe_key character varying(200) NOT NULL,
+        status character varying(16) NOT NULL DEFAULT 'open',
+        read_at timestamp with time zone,
+        read_by_user_id uuid,
+        resolved_at timestamp with time zone,
+        tenant_id uuid NOT NULL,
+        created_at timestamp with time zone NOT NULL DEFAULT (now()),
+        updated_at timestamp with time zone NOT NULL DEFAULT (now()),
+        CONSTRAINT pk_beauty_staff_alerts PRIMARY KEY (id),
+        CONSTRAINT ak_beauty_staff_alerts_tenant_id_id UNIQUE (tenant_id, id),
+        CONSTRAINT ck_beauty_staff_alerts_batch CHECK ((kind = 'expiring') = (batch_id IS NOT NULL)),
+        CONSTRAINT ck_beauty_staff_alerts_days_bucket CHECK (days_bucket IS NULL OR (kind = 'expiring' AND days_bucket BETWEEN 0 AND 365)),
+        CONSTRAINT ck_beauty_staff_alerts_kind CHECK (kind IN ('low_stock', 'expiring', 'shortage')),
+        CONSTRAINT ck_beauty_staff_alerts_operation CHECK ((kind = 'shortage') = (operation_id IS NOT NULL)),
+        CONSTRAINT ck_beauty_staff_alerts_read CHECK (status <> 'read' OR read_at IS NOT NULL),
+        CONSTRAINT ck_beauty_staff_alerts_resolved CHECK ((status = 'resolved') = (resolved_at IS NOT NULL)),
+        CONSTRAINT ck_beauty_staff_alerts_status CHECK (status IN ('open', 'read', 'resolved')),
+        CONSTRAINT ck_beauty_staff_alerts_threshold CHECK (threshold IS NULL OR (kind = 'low_stock' AND threshold >= 0)),
+        CONSTRAINT fk_beauty_staff_alerts_beauty_locations_tenant_id_location_id FOREIGN KEY (tenant_id, location_id) REFERENCES beauty_locations (tenant_id, id) ON DELETE RESTRICT,
+        CONSTRAINT fk_beauty_staff_alerts_beauty_products_tenant_id_product_id FOREIGN KEY (tenant_id, product_id) REFERENCES beauty_products (tenant_id, id) ON DELETE RESTRICT,
+        CONSTRAINT fk_beauty_staff_alerts_beauty_stock_batches_tenant_id_batch_id FOREIGN KEY (tenant_id, batch_id) REFERENCES beauty_stock_batches (tenant_id, id) ON DELETE RESTRICT,
+        CONSTRAINT fk_beauty_staff_alerts_beauty_stock_operations_tenant_id_opera FOREIGN KEY (tenant_id, operation_id) REFERENCES beauty_stock_operations (tenant_id, id) ON DELETE RESTRICT,
+        CONSTRAINT fk_beauty_staff_alerts_users_tenant_id_read_by_user_id FOREIGN KEY (tenant_id, read_by_user_id) REFERENCES users (tenant_id, id) ON DELETE RESTRICT
+    );
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261119093230_beauty_inventory_stage2a') THEN
+    CREATE TABLE beauty_service_materials (
+        id uuid NOT NULL DEFAULT (gen_random_uuid()),
+        set_id uuid NOT NULL,
+        product_id uuid NOT NULL,
+        quantity numeric(14,3) NOT NULL,
+        tenant_id uuid NOT NULL,
+        created_at timestamp with time zone NOT NULL DEFAULT (now()),
+        updated_at timestamp with time zone NOT NULL DEFAULT (now()),
+        CONSTRAINT pk_beauty_service_materials PRIMARY KEY (id),
+        CONSTRAINT ak_beauty_service_materials_tenant_id_id UNIQUE (tenant_id, id),
+        CONSTRAINT ck_beauty_service_materials_quantity CHECK (quantity > 0 AND quantity <= 100000),
+        CONSTRAINT fk_beauty_service_materials_beauty_products_tenant_id_product_ FOREIGN KEY (tenant_id, product_id) REFERENCES beauty_products (tenant_id, id) ON DELETE RESTRICT,
+        CONSTRAINT fk_beauty_service_materials_beauty_service_material_sets_tenan FOREIGN KEY (tenant_id, set_id) REFERENCES beauty_service_material_sets (tenant_id, id) ON DELETE CASCADE
+    );
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261119093230_beauty_inventory_stage2a') THEN
+    ALTER TABLE beauty_stocktake_lines ADD CONSTRAINT ck_beauty_stocktake_lines_expected_shortage CHECK (expected_shortage IS NULL OR expected_shortage >= 0);
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261119093230_beauty_inventory_stage2a') THEN
+    CREATE UNIQUE INDEX ux_beauty_stock_operations_appointment ON beauty_stock_operations (tenant_id, appointment_id) WHERE appointment_id IS NOT NULL;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261119093230_beauty_inventory_stage2a') THEN
+    ALTER TABLE beauty_stock_operations ADD CONSTRAINT ck_beauty_stock_operations_appointment CHECK ((kind = 'service_consumption') = (appointment_id IS NOT NULL));
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261119093230_beauty_inventory_stage2a') THEN
+    ALTER TABLE beauty_stock_movements ADD CONSTRAINT ck_beauty_stock_movements_batch CHECK ((batch_id IS NULL) = is_shortage);
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261119093230_beauty_inventory_stage2a') THEN
+    ALTER TABLE beauty_stock_movements ADD CONSTRAINT ck_beauty_stock_movements_shortage CHECK (NOT is_shortage OR type = 'service_consumption' OR (type IN ('receipt', 'transfer_in', 'stocktake_adjust') AND quantity > 0));
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261119093230_beauty_inventory_stage2a') THEN
+    ALTER TABLE beauty_stock_levels ADD CONSTRAINT ck_beauty_stock_levels_shortage CHECK (shortage_quantity >= 0);
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261119093230_beauty_inventory_stage2a') THEN
+    CREATE INDEX ix_beauty_service_material_sets_tenant_id_location_id ON beauty_service_material_sets (tenant_id, location_id) WHERE location_id IS NOT NULL;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261119093230_beauty_inventory_stage2a') THEN
+    CREATE INDEX ix_beauty_service_material_sets_tenant_id_updated_by_user_id ON beauty_service_material_sets (tenant_id, updated_by_user_id);
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261119093230_beauty_inventory_stage2a') THEN
+    CREATE UNIQUE INDEX ux_beauty_service_material_sets_scope ON beauty_service_material_sets (tenant_id, service_id, location_id) NULLS NOT DISTINCT;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261119093230_beauty_inventory_stage2a') THEN
+    CREATE INDEX ix_beauty_service_materials_tenant_id_product_id ON beauty_service_materials (tenant_id, product_id);
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261119093230_beauty_inventory_stage2a') THEN
+    CREATE UNIQUE INDEX ux_beauty_service_materials_pair ON beauty_service_materials (tenant_id, set_id, product_id);
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261119093230_beauty_inventory_stage2a') THEN
+    CREATE INDEX ix_beauty_staff_alerts_location_status ON beauty_staff_alerts (tenant_id, location_id, status);
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261119093230_beauty_inventory_stage2a') THEN
+    CREATE INDEX ix_beauty_staff_alerts_status_created ON beauty_staff_alerts (tenant_id, status, created_at DESC, id DESC);
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261119093230_beauty_inventory_stage2a') THEN
+    CREATE INDEX ix_beauty_staff_alerts_tenant_id_batch_id ON beauty_staff_alerts (tenant_id, batch_id) WHERE batch_id IS NOT NULL;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261119093230_beauty_inventory_stage2a') THEN
+    CREATE INDEX ix_beauty_staff_alerts_tenant_id_operation_id ON beauty_staff_alerts (tenant_id, operation_id) WHERE operation_id IS NOT NULL;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261119093230_beauty_inventory_stage2a') THEN
+    CREATE INDEX ix_beauty_staff_alerts_tenant_id_product_id ON beauty_staff_alerts (tenant_id, product_id);
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261119093230_beauty_inventory_stage2a') THEN
+    CREATE INDEX ix_beauty_staff_alerts_tenant_id_read_by_user_id ON beauty_staff_alerts (tenant_id, read_by_user_id) WHERE read_by_user_id IS NOT NULL;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261119093230_beauty_inventory_stage2a') THEN
+    CREATE UNIQUE INDEX ux_beauty_staff_alerts_dedupe ON beauty_staff_alerts (tenant_id, dedupe_key);
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261119093230_beauty_inventory_stage2a') THEN
+    ALTER TABLE beauty_stock_operations ADD CONSTRAINT fk_beauty_stock_operations_beauty_appointments_tenant_id_appoi FOREIGN KEY (tenant_id, appointment_id) REFERENCES beauty_appointments (tenant_id, id) ON DELETE RESTRICT;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261119093230_beauty_inventory_stage2a') THEN
+    ALTER TABLE beauty_service_material_sets ENABLE ROW LEVEL SECURITY;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261119093230_beauty_inventory_stage2a') THEN
+    ALTER TABLE beauty_service_material_sets FORCE ROW LEVEL SECURITY;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261119093230_beauty_inventory_stage2a') THEN
+
+                    CREATE POLICY tenant_isolation ON beauty_service_material_sets
+                        USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid)
+                        WITH CHECK (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid);
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261119093230_beauty_inventory_stage2a') THEN
+    ALTER TABLE beauty_service_materials ENABLE ROW LEVEL SECURITY;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261119093230_beauty_inventory_stage2a') THEN
+    ALTER TABLE beauty_service_materials FORCE ROW LEVEL SECURITY;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261119093230_beauty_inventory_stage2a') THEN
+
+                    CREATE POLICY tenant_isolation ON beauty_service_materials
+                        USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid)
+                        WITH CHECK (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid);
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261119093230_beauty_inventory_stage2a') THEN
+    ALTER TABLE beauty_staff_alerts ENABLE ROW LEVEL SECURITY;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261119093230_beauty_inventory_stage2a') THEN
+    ALTER TABLE beauty_staff_alerts FORCE ROW LEVEL SECURITY;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261119093230_beauty_inventory_stage2a') THEN
+
+                    CREATE POLICY tenant_isolation ON beauty_staff_alerts
+                        USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid)
+                        WITH CHECK (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid);
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261119093230_beauty_inventory_stage2a') THEN
+
+    DO $$
+    DECLARE
+        t text;
+    BEGIN
+        FOREACH t IN ARRAY ARRAY['beauty_service_material_sets', 'beauty_service_materials', 'beauty_staff_alerts']
+        LOOP
+            IF NOT EXISTS (
+                SELECT 1 FROM pg_class WHERE oid = to_regclass('public.' || t) AND relrowsecurity AND relforcerowsecurity
+            ) THEN
+                RAISE EXCEPTION 'FORCE ROW LEVEL SECURITY is not enabled on %', t;
+            END IF;
+        END LOOP;
+    END
+    $$;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261119093230_beauty_inventory_stage2a') THEN
+    INSERT INTO "__EFMigrationsHistory" (migration_id, product_version)
+    VALUES ('20261119093230_beauty_inventory_stage2a', '8.0.11');
+    END IF;
+END $EF$;
+COMMIT;
+
+START TRANSACTION;
+
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261119142456_beauty_inventory_stage2b') THEN
+    CREATE TABLE beauty_staff_telegram_links (
+        id uuid NOT NULL DEFAULT (gen_random_uuid()),
+        user_id uuid NOT NULL,
+        channel_id uuid NOT NULL,
+        status character varying(16) NOT NULL DEFAULT 'issued',
+        token_hash bytea,
+        token_expires_at timestamp with time zone,
+        chat_id_encrypted text,
+        chat_id_hash bytea,
+        consent_version character varying(32) NOT NULL,
+        consent_at timestamp with time zone NOT NULL,
+        claimed_at timestamp with time zone,
+        bot_confirmed_at timestamp with time zone,
+        activated_at timestamp with time zone,
+        revoked_at timestamp with time zone,
+        revoke_reason character varying(24),
+        last_delivery_at timestamp with time zone,
+        tenant_id uuid NOT NULL,
+        created_at timestamp with time zone NOT NULL DEFAULT (now()),
+        updated_at timestamp with time zone NOT NULL DEFAULT (now()),
+        CONSTRAINT pk_beauty_staff_telegram_links PRIMARY KEY (id),
+        CONSTRAINT ak_beauty_staff_telegram_links_tenant_id_id UNIQUE (tenant_id, id),
+        CONSTRAINT ck_beauty_staff_telegram_links_chat CHECK ((chat_id_encrypted IS NULL) = (chat_id_hash IS NULL)),
+        CONSTRAINT ck_beauty_staff_telegram_links_chat_hash CHECK (chat_id_hash IS NULL OR octet_length(chat_id_hash) = 32),
+        CONSTRAINT ck_beauty_staff_telegram_links_consent CHECK (consent_version ~ '^inv-tg-v[0-9]+$'),
+        CONSTRAINT ck_beauty_staff_telegram_links_revoke_reason CHECK ((revoke_reason IS NULL) = (status <> 'revoked') AND (revoke_reason IS NULL OR revoke_reason IN ('user_unlink', 'bot_stop', 'declined', 'replaced', 'expired', 'bot_blocked', 'chat_not_found', 'user_deactivated', 'role_changed', 'tenant_inactive'))),
+        CONSTRAINT ck_beauty_staff_telegram_links_shape CHECK ((status = 'issued' AND token_hash IS NOT NULL AND token_expires_at IS NOT NULL AND chat_id_encrypted IS NULL AND chat_id_hash IS NULL AND claimed_at IS NULL AND bot_confirmed_at IS NULL AND activated_at IS NULL AND revoked_at IS NULL AND last_delivery_at IS NULL) OR (status = 'claimed' AND token_hash IS NOT NULL AND token_expires_at IS NOT NULL AND chat_id_encrypted IS NOT NULL AND chat_id_hash IS NOT NULL AND claimed_at IS NOT NULL AND bot_confirmed_at IS NULL AND activated_at IS NULL AND revoked_at IS NULL AND last_delivery_at IS NULL) OR (status = 'active' AND token_hash IS NULL AND chat_id_encrypted IS NOT NULL AND chat_id_hash IS NOT NULL AND bot_confirmed_at IS NOT NULL AND activated_at IS NOT NULL AND revoked_at IS NULL) OR (status = 'revoked' AND token_hash IS NULL AND chat_id_encrypted IS NULL AND chat_id_hash IS NULL AND revoked_at IS NOT NULL)),
+        CONSTRAINT ck_beauty_staff_telegram_links_status CHECK (status IN ('issued', 'claimed', 'active', 'revoked')),
+        CONSTRAINT ck_beauty_staff_telegram_links_token_hash CHECK (token_hash IS NULL OR octet_length(token_hash) = 32),
+        CONSTRAINT fk_beauty_staff_telegram_links_beauty_channels_tenant_id_chann FOREIGN KEY (tenant_id, channel_id) REFERENCES beauty_channels (tenant_id, id) ON DELETE RESTRICT,
+        CONSTRAINT fk_beauty_staff_telegram_links_users_tenant_id_user_id FOREIGN KEY (tenant_id, user_id) REFERENCES users (tenant_id, id) ON DELETE RESTRICT
+    );
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261119142456_beauty_inventory_stage2b') THEN
+    CREATE TABLE beauty_staff_notifications (
+        id uuid NOT NULL DEFAULT (gen_random_uuid()),
+        link_id uuid NOT NULL,
+        kind character varying(8) NOT NULL,
+        body text NOT NULL,
+        status character varying(16) NOT NULL DEFAULT 'pending',
+        attempts smallint NOT NULL DEFAULT 0,
+        next_attempt_at timestamp with time zone NOT NULL DEFAULT (now()),
+        last_error character varying(32),
+        external_message_id character varying(32),
+        dedupe_key character varying(200) NOT NULL,
+        sent_at timestamp with time zone,
+        tenant_id uuid NOT NULL,
+        created_at timestamp with time zone NOT NULL DEFAULT (now()),
+        updated_at timestamp with time zone NOT NULL DEFAULT (now()),
+        CONSTRAINT pk_beauty_staff_notifications PRIMARY KEY (id),
+        CONSTRAINT ak_beauty_staff_notifications_tenant_id_id UNIQUE (tenant_id, id),
+        CONSTRAINT ck_beauty_staff_notifications_attempts CHECK (attempts BETWEEN 0 AND 10),
+        CONSTRAINT ck_beauty_staff_notifications_body CHECK (char_length(body) BETWEEN 1 AND 4096),
+        CONSTRAINT ck_beauty_staff_notifications_kind CHECK (kind IN ('alert', 'digest')),
+        CONSTRAINT ck_beauty_staff_notifications_sent CHECK ((status = 'sent') = (sent_at IS NOT NULL)),
+        CONSTRAINT ck_beauty_staff_notifications_status CHECK (status IN ('pending', 'sending', 'sent', 'failed', 'cancelled')),
+        CONSTRAINT fk_beauty_staff_notifications_beauty_staff_telegram_links_tena FOREIGN KEY (tenant_id, link_id) REFERENCES beauty_staff_telegram_links (tenant_id, id) ON DELETE RESTRICT
+    );
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261119142456_beauty_inventory_stage2b') THEN
+    CREATE TABLE beauty_staff_telegram_link_events (
+        id uuid NOT NULL DEFAULT (gen_random_uuid()),
+        tenant_id uuid NOT NULL,
+        link_id uuid NOT NULL,
+        user_id uuid NOT NULL,
+        event character varying(16) NOT NULL,
+        reason character varying(24),
+        actor character varying(8) NOT NULL,
+        actor_user_id uuid,
+        created_at timestamp with time zone NOT NULL DEFAULT (now()),
+        CONSTRAINT pk_beauty_staff_telegram_link_events PRIMARY KEY (id),
+        CONSTRAINT ak_beauty_staff_telegram_link_events_tenant_id_id UNIQUE (tenant_id, id),
+        CONSTRAINT ck_beauty_staff_telegram_link_events_actor CHECK (actor IN ('user', 'bot', 'system')),
+        CONSTRAINT ck_beauty_staff_telegram_link_events_event CHECK (event IN ('issued', 'claimed', 'activated', 'declined', 'revoked', 'rejected')),
+        CONSTRAINT ck_beauty_staff_telegram_link_events_reason CHECK ((reason IS NULL OR reason IN ('user_unlink', 'bot_stop', 'declined', 'replaced', 'expired', 'bot_blocked', 'chat_not_found', 'user_deactivated', 'role_changed', 'tenant_inactive', 'expired', 'used', 'channel_mismatch', 'chat_conflict', 'user_inactive', 'disabled')) AND (event NOT IN ('revoked', 'rejected') OR reason IS NOT NULL)),
+        CONSTRAINT fk_beauty_staff_telegram_link_events_beauty_staff_telegram_lin FOREIGN KEY (tenant_id, link_id) REFERENCES beauty_staff_telegram_links (tenant_id, id) ON DELETE RESTRICT,
+        CONSTRAINT fk_beauty_staff_telegram_link_events_users_tenant_id_actor_use FOREIGN KEY (tenant_id, actor_user_id) REFERENCES users (tenant_id, id) ON DELETE RESTRICT,
+        CONSTRAINT fk_beauty_staff_telegram_link_events_users_tenant_id_user_id FOREIGN KEY (tenant_id, user_id) REFERENCES users (tenant_id, id) ON DELETE RESTRICT
+    );
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261119142456_beauty_inventory_stage2b') THEN
+    CREATE TABLE beauty_staff_notification_alerts (
+        tenant_id uuid NOT NULL,
+        notification_id uuid NOT NULL,
+        alert_id uuid NOT NULL,
+        link_id uuid NOT NULL,
+        CONSTRAINT pk_beauty_staff_notification_alerts PRIMARY KEY (tenant_id, notification_id, alert_id),
+        CONSTRAINT fk_beauty_staff_notification_alerts_beauty_staff_alerts_tenant FOREIGN KEY (tenant_id, alert_id) REFERENCES beauty_staff_alerts (tenant_id, id) ON DELETE RESTRICT,
+        CONSTRAINT fk_beauty_staff_notification_alerts_beauty_staff_notifications FOREIGN KEY (tenant_id, notification_id) REFERENCES beauty_staff_notifications (tenant_id, id) ON DELETE CASCADE,
+        CONSTRAINT fk_beauty_staff_notification_alerts_beauty_staff_telegram_link FOREIGN KEY (tenant_id, link_id) REFERENCES beauty_staff_telegram_links (tenant_id, id) ON DELETE RESTRICT
+    );
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261119142456_beauty_inventory_stage2b') THEN
+    CREATE INDEX ix_beauty_staff_notification_alerts_alert ON beauty_staff_notification_alerts (tenant_id, alert_id);
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261119142456_beauty_inventory_stage2b') THEN
+    CREATE UNIQUE INDEX ux_beauty_staff_notification_alerts_link_alert ON beauty_staff_notification_alerts (tenant_id, link_id, alert_id);
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261119142456_beauty_inventory_stage2b') THEN
+    CREATE INDEX ix_beauty_staff_notifications_due ON beauty_staff_notifications (tenant_id, status, next_attempt_at) WHERE status IN ('pending', 'sending');
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261119142456_beauty_inventory_stage2b') THEN
+    CREATE INDEX ix_beauty_staff_notifications_link ON beauty_staff_notifications (tenant_id, link_id);
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261119142456_beauty_inventory_stage2b') THEN
+    CREATE UNIQUE INDEX ux_beauty_staff_notifications_dedupe ON beauty_staff_notifications (tenant_id, dedupe_key);
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261119142456_beauty_inventory_stage2b') THEN
+    CREATE INDEX ix_beauty_staff_telegram_link_events_actor ON beauty_staff_telegram_link_events (tenant_id, actor_user_id) WHERE actor_user_id IS NOT NULL;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261119142456_beauty_inventory_stage2b') THEN
+    CREATE INDEX ix_beauty_staff_telegram_link_events_link ON beauty_staff_telegram_link_events (tenant_id, link_id, created_at);
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261119142456_beauty_inventory_stage2b') THEN
+    CREATE INDEX ix_beauty_staff_telegram_link_events_user ON beauty_staff_telegram_link_events (tenant_id, user_id);
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261119142456_beauty_inventory_stage2b') THEN
+    CREATE INDEX ix_beauty_staff_telegram_links_channel ON beauty_staff_telegram_links (tenant_id, channel_id);
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261119142456_beauty_inventory_stage2b') THEN
+    CREATE INDEX ix_beauty_staff_telegram_links_expiry ON beauty_staff_telegram_links (tenant_id, status, token_expires_at) WHERE status IN ('issued', 'claimed');
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261119142456_beauty_inventory_stage2b') THEN
+    CREATE INDEX ix_beauty_staff_telegram_links_user_created ON beauty_staff_telegram_links (tenant_id, user_id, created_at);
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261119142456_beauty_inventory_stage2b') THEN
+    CREATE UNIQUE INDEX ux_beauty_staff_telegram_links_chat_open ON beauty_staff_telegram_links (tenant_id, channel_id, chat_id_hash) WHERE status IN ('claimed', 'active');
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261119142456_beauty_inventory_stage2b') THEN
+    CREATE UNIQUE INDEX ux_beauty_staff_telegram_links_token ON beauty_staff_telegram_links (tenant_id, token_hash) WHERE token_hash IS NOT NULL;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261119142456_beauty_inventory_stage2b') THEN
+    CREATE UNIQUE INDEX ux_beauty_staff_telegram_links_user_open ON beauty_staff_telegram_links (tenant_id, user_id) WHERE status IN ('issued', 'claimed', 'active');
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261119142456_beauty_inventory_stage2b') THEN
+    ALTER TABLE beauty_staff_telegram_links ENABLE ROW LEVEL SECURITY;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261119142456_beauty_inventory_stage2b') THEN
+    ALTER TABLE beauty_staff_telegram_links FORCE ROW LEVEL SECURITY;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261119142456_beauty_inventory_stage2b') THEN
+
+                    CREATE POLICY tenant_isolation ON beauty_staff_telegram_links
+                        USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid)
+                        WITH CHECK (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid);
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261119142456_beauty_inventory_stage2b') THEN
+    ALTER TABLE beauty_staff_telegram_link_events ENABLE ROW LEVEL SECURITY;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261119142456_beauty_inventory_stage2b') THEN
+    ALTER TABLE beauty_staff_telegram_link_events FORCE ROW LEVEL SECURITY;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261119142456_beauty_inventory_stage2b') THEN
+
+                    CREATE POLICY tenant_isolation ON beauty_staff_telegram_link_events
+                        USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid)
+                        WITH CHECK (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid);
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261119142456_beauty_inventory_stage2b') THEN
+    ALTER TABLE beauty_staff_notifications ENABLE ROW LEVEL SECURITY;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261119142456_beauty_inventory_stage2b') THEN
+    ALTER TABLE beauty_staff_notifications FORCE ROW LEVEL SECURITY;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261119142456_beauty_inventory_stage2b') THEN
+
+                    CREATE POLICY tenant_isolation ON beauty_staff_notifications
+                        USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid)
+                        WITH CHECK (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid);
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261119142456_beauty_inventory_stage2b') THEN
+    ALTER TABLE beauty_staff_notification_alerts ENABLE ROW LEVEL SECURITY;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261119142456_beauty_inventory_stage2b') THEN
+    ALTER TABLE beauty_staff_notification_alerts FORCE ROW LEVEL SECURITY;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261119142456_beauty_inventory_stage2b') THEN
+
+                    CREATE POLICY tenant_isolation ON beauty_staff_notification_alerts
+                        USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid)
+                        WITH CHECK (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid);
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261119142456_beauty_inventory_stage2b') THEN
+
+    DO $$
+    DECLARE
+        t text;
+    BEGIN
+        FOREACH t IN ARRAY ARRAY['beauty_staff_telegram_links', 'beauty_staff_telegram_link_events', 'beauty_staff_notifications', 'beauty_staff_notification_alerts']
+        LOOP
+            IF NOT EXISTS (
+                SELECT 1 FROM pg_class WHERE oid = to_regclass('public.' || t) AND relrowsecurity AND relforcerowsecurity
+            ) THEN
+                RAISE EXCEPTION 'FORCE ROW LEVEL SECURITY is not enabled on %', t;
+            END IF;
+        END LOOP;
+    END
+    $$;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261119142456_beauty_inventory_stage2b') THEN
+
+    CREATE FUNCTION beauty_staff_telegram_events_block_mutation() RETURNS trigger
+    LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $fn$
+    BEGIN
+        RAISE EXCEPTION '% is append-only', TG_TABLE_NAME USING ERRCODE = '42501';
+    END
+    $fn$;
+    CREATE TRIGGER beauty_staff_telegram_link_events_append_only BEFORE UPDATE OR DELETE ON beauty_staff_telegram_link_events
+        FOR EACH ROW EXECUTE FUNCTION beauty_staff_telegram_events_block_mutation();
+    CREATE TRIGGER beauty_staff_telegram_link_events_no_truncate BEFORE TRUNCATE ON beauty_staff_telegram_link_events
+        FOR EACH STATEMENT EXECUTE FUNCTION beauty_staff_telegram_events_block_mutation();
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261119142456_beauty_inventory_stage2b') THEN
+    INSERT INTO "__EFMigrationsHistory" (migration_id, product_version)
+    VALUES ('20261119142456_beauty_inventory_stage2b', '8.0.11');
+    END IF;
+END $EF$;
+COMMIT;
+
+START TRANSACTION;
+
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261120084056_beauty_inventory_sale_price') THEN
+    ALTER TABLE beauty_products ADD sale_price numeric(12,2);
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261120084056_beauty_inventory_sale_price') THEN
+    ALTER TABLE beauty_products ADD CONSTRAINT ck_beauty_products_sale_price CHECK (sale_price IS NULL OR sale_price BETWEEN 0 AND 1000000);
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261120084056_beauty_inventory_sale_price') THEN
+    INSERT INTO "__EFMigrationsHistory" (migration_id, product_version)
+    VALUES ('20261120084056_beauty_inventory_sale_price', '8.0.11');
+    END IF;
+END $EF$;
+COMMIT;
+
+START TRANSACTION;
+
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261120085617_beauty_inventory_product_categories') THEN
+    ALTER TABLE beauty_products ADD category_id uuid;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261120085617_beauty_inventory_product_categories') THEN
+    CREATE TABLE beauty_product_categories (
+        id uuid NOT NULL DEFAULT (gen_random_uuid()),
+        parent_id uuid,
+        name character varying(100) NOT NULL,
+        sort_order integer NOT NULL DEFAULT 0,
+        is_archived boolean NOT NULL DEFAULT FALSE,
+        tenant_id uuid NOT NULL,
+        created_at timestamp with time zone NOT NULL DEFAULT (now()),
+        updated_at timestamp with time zone NOT NULL DEFAULT (now()),
+        CONSTRAINT pk_beauty_product_categories PRIMARY KEY (id),
+        CONSTRAINT ak_beauty_product_categories_tenant_id_id UNIQUE (tenant_id, id),
+        CONSTRAINT ck_beauty_product_categories_name CHECK (char_length(btrim(name)) BETWEEN 1 AND 100),
+        CONSTRAINT ck_beauty_product_categories_no_self_parent CHECK (parent_id IS NULL OR parent_id <> id),
+        CONSTRAINT fk_beauty_product_categories_beauty_product_categories_tenant_ FOREIGN KEY (tenant_id, parent_id) REFERENCES beauty_product_categories (tenant_id, id) ON DELETE RESTRICT
+    );
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261120085617_beauty_inventory_product_categories') THEN
+    CREATE INDEX ix_beauty_products_category ON beauty_products (tenant_id, category_id) WHERE category_id IS NOT NULL;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261120085617_beauty_inventory_product_categories') THEN
+    CREATE INDEX ix_beauty_product_categories_parent ON beauty_product_categories (tenant_id, parent_id);
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261120085617_beauty_inventory_product_categories') THEN
+    ALTER TABLE beauty_products ADD CONSTRAINT fk_beauty_products_beauty_product_categories_tenant_id_categor FOREIGN KEY (tenant_id, category_id) REFERENCES beauty_product_categories (tenant_id, id) ON DELETE RESTRICT;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261120085617_beauty_inventory_product_categories') THEN
+    CREATE UNIQUE INDEX ux_beauty_product_categories_name ON beauty_product_categories (tenant_id, COALESCE(parent_id, '00000000-0000-0000-0000-000000000000'::uuid), lower(name));
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261120085617_beauty_inventory_product_categories') THEN
+    ALTER TABLE beauty_product_categories ENABLE ROW LEVEL SECURITY;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261120085617_beauty_inventory_product_categories') THEN
+    ALTER TABLE beauty_product_categories FORCE ROW LEVEL SECURITY;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261120085617_beauty_inventory_product_categories') THEN
+
+                    CREATE POLICY tenant_isolation ON beauty_product_categories
+                        USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid)
+                        WITH CHECK (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid);
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261120085617_beauty_inventory_product_categories') THEN
+
+    DO $$
+    BEGIN
+        IF NOT EXISTS (
+            SELECT 1 FROM pg_class WHERE oid = to_regclass('public.beauty_product_categories') AND relrowsecurity AND relforcerowsecurity
+        ) THEN
+            RAISE EXCEPTION 'FORCE ROW LEVEL SECURITY is not enabled on beauty_product_categories';
+        END IF;
+    END
+    $$;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261120085617_beauty_inventory_product_categories') THEN
+    INSERT INTO "__EFMigrationsHistory" (migration_id, product_version)
+    VALUES ('20261120085617_beauty_inventory_product_categories', '8.0.11');
+    END IF;
+END $EF$;
+COMMIT;
+
+START TRANSACTION;
+
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261120122321_beauty_product_orders') THEN
+    ALTER TABLE beauty_stock_operations DROP CONSTRAINT ck_beauty_stock_operations_kind;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261120122321_beauty_product_orders') THEN
+    ALTER TABLE beauty_stock_movements DROP CONSTRAINT ck_beauty_stock_movements_quantity_sign;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261120122321_beauty_product_orders') THEN
+    ALTER TABLE beauty_stock_movements DROP CONSTRAINT ck_beauty_stock_movements_type;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261120122321_beauty_product_orders') THEN
+    ALTER TABLE beauty_stock_operations ADD product_order_id uuid;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261120122321_beauty_product_orders') THEN
+    ALTER TABLE beauty_payments ALTER COLUMN appointment_id DROP NOT NULL;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261120122321_beauty_product_orders') THEN
+    ALTER TABLE beauty_payments ADD product_order_id uuid;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261120122321_beauty_product_orders') THEN
+    CREATE TABLE beauty_product_orders (
+        id uuid NOT NULL DEFAULT (gen_random_uuid()),
+        location_id uuid NOT NULL,
+        order_number integer NOT NULL,
+        public_token_hash character varying(64) NOT NULL,
+        idempotency_key_hash character varying(64) NOT NULL,
+        idempotency_request_hash character varying(64) NOT NULL,
+        status character varying(16) NOT NULL DEFAULT 'pending_payment',
+        source character varying(8) NOT NULL,
+        guest_name character varying(100) NOT NULL,
+        guest_phone character varying(16) NOT NULL,
+        client_id uuid,
+        total_amount numeric(12,2) NOT NULL,
+        currency character(3) NOT NULL DEFAULT 'UAH',
+        reservation_expires_at timestamp with time zone NOT NULL,
+        payment_attempts smallint NOT NULL DEFAULT 0,
+        payment_started_at timestamp with time zone,
+        refund_started_at timestamp with time zone,
+        payment_id uuid,
+        paid_at timestamp with time zone,
+        fulfilled_at timestamp with time zone,
+        fulfilled_by_user_id uuid,
+        closed_at timestamp with time zone,
+        close_reason character varying(24),
+        cancelled_by_user_id uuid,
+        cancel_note character varying(300),
+        refund_amount numeric(12,2),
+        tenant_id uuid NOT NULL,
+        created_at timestamp with time zone NOT NULL DEFAULT (now()),
+        updated_at timestamp with time zone NOT NULL DEFAULT (now()),
+        CONSTRAINT pk_beauty_product_orders PRIMARY KEY (id),
+        CONSTRAINT ak_product_orders_tenant_id_id UNIQUE (tenant_id, id),
+        CONSTRAINT ck_beauty_product_orders_cancelled CHECK (status <> 'cancelled' OR close_reason IN ('client', 'staff')),
+        CONSTRAINT ck_beauty_product_orders_close_reason CHECK (close_reason IN ('client', 'staff', 'expired', 'stock_unavailable')),
+        CONSTRAINT ck_beauty_product_orders_closed CHECK ((status IN ('cancelled', 'expired', 'refunded')) = (closed_at IS NOT NULL AND close_reason IS NOT NULL)),
+        CONSTRAINT ck_beauty_product_orders_currency CHECK (currency = 'UAH'),
+        CONSTRAINT ck_beauty_product_orders_expired CHECK ((status = 'expired') = (close_reason IS NOT DISTINCT FROM 'expired')),
+        CONSTRAINT ck_beauty_product_orders_fulfilled CHECK ((status = 'fulfilled') = (fulfilled_at IS NOT NULL AND fulfilled_by_user_id IS NOT NULL)),
+        CONSTRAINT ck_beauty_product_orders_guest_name CHECK (char_length(btrim(guest_name)) BETWEEN 2 AND 100),
+        CONSTRAINT ck_beauty_product_orders_guest_phone CHECK (guest_phone ~ '^\+[1-9][0-9]{7,14}$'),
+        CONSTRAINT ck_beauty_product_orders_number CHECK (order_number > 0),
+        CONSTRAINT ck_beauty_product_orders_paid CHECK (status NOT IN ('paid', 'fulfilled') OR (paid_at IS NOT NULL AND payment_id IS NOT NULL)),
+        CONSTRAINT ck_beauty_product_orders_payment_attempts CHECK (payment_attempts BETWEEN 0 AND 10),
+        CONSTRAINT ck_beauty_product_orders_payment_started CHECK (payment_started_at IS NULL OR status = 'pending_payment'),
+        CONSTRAINT ck_beauty_product_orders_refund_amount CHECK (refund_amount IS NULL OR status = 'refunded'),
+        CONSTRAINT ck_beauty_product_orders_refund_started CHECK (refund_started_at IS NULL OR status = 'paid'),
+        CONSTRAINT ck_beauty_product_orders_refunded CHECK (status <> 'refunded' OR (close_reason IN ('staff', 'stock_unavailable') AND payment_id IS NOT NULL AND refund_amount = total_amount)),
+        CONSTRAINT ck_beauty_product_orders_source CHECK (source IN ('web', 'ios', 'android')),
+        CONSTRAINT ck_beauty_product_orders_status CHECK (status IN ('pending_payment', 'paid', 'fulfilled', 'cancelled', 'expired', 'refunded')),
+        CONSTRAINT ck_beauty_product_orders_total CHECK (total_amount > 0 AND total_amount <= 1000000),
+        CONSTRAINT fk_beauty_product_orders_beauty_clients_tenant_id_client_id FOREIGN KEY (tenant_id, client_id) REFERENCES beauty_clients (tenant_id, id) ON DELETE RESTRICT,
+        CONSTRAINT fk_beauty_product_orders_beauty_locations_tenant_id_location_id FOREIGN KEY (tenant_id, location_id) REFERENCES beauty_locations (tenant_id, id) ON DELETE RESTRICT,
+        CONSTRAINT fk_beauty_product_orders_beauty_payments_tenant_id_payment_id FOREIGN KEY (tenant_id, payment_id) REFERENCES beauty_payments (tenant_id, id) ON DELETE RESTRICT,
+        CONSTRAINT fk_beauty_product_orders_users_tenant_id_cancelled_by_user_id FOREIGN KEY (tenant_id, cancelled_by_user_id) REFERENCES users (tenant_id, id) ON DELETE RESTRICT,
+        CONSTRAINT fk_beauty_product_orders_users_tenant_id_fulfilled_by_user_id FOREIGN KEY (tenant_id, fulfilled_by_user_id) REFERENCES users (tenant_id, id) ON DELETE RESTRICT
+    );
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261120122321_beauty_product_orders') THEN
+    CREATE TABLE beauty_product_order_lines (
+        id uuid NOT NULL DEFAULT (gen_random_uuid()),
+        tenant_id uuid NOT NULL,
+        order_id uuid NOT NULL,
+        line_no smallint NOT NULL,
+        product_id uuid NOT NULL,
+        product_name character varying(200) NOT NULL,
+        unit character varying(8) NOT NULL,
+        quantity integer NOT NULL,
+        unit_price numeric(12,2) NOT NULL,
+        line_total numeric(12,2) NOT NULL,
+        created_at timestamp with time zone NOT NULL DEFAULT (now()),
+        CONSTRAINT pk_beauty_product_order_lines PRIMARY KEY (id),
+        CONSTRAINT ak_beauty_product_order_lines_tenant_id_id UNIQUE (tenant_id, id),
+        CONSTRAINT ck_beauty_product_order_lines_line_no CHECK (line_no BETWEEN 1 AND 20),
+        CONSTRAINT ck_beauty_product_order_lines_line_total CHECK (line_total = unit_price * quantity),
+        CONSTRAINT ck_beauty_product_order_lines_quantity CHECK (quantity BETWEEN 1 AND 10),
+        CONSTRAINT ck_beauty_product_order_lines_unit CHECK (unit IN ('pcs', 'ml', 'g', 'l', 'kg', 'pack')),
+        CONSTRAINT ck_beauty_product_order_lines_unit_price CHECK (unit_price > 0 AND unit_price <= 1000000),
+        CONSTRAINT fk_beauty_product_order_lines_beauty_product_orders_tenant_id_ FOREIGN KEY (tenant_id, order_id) REFERENCES beauty_product_orders (tenant_id, id) ON DELETE RESTRICT,
+        CONSTRAINT fk_beauty_product_order_lines_beauty_products_tenant_id_produc FOREIGN KEY (tenant_id, product_id) REFERENCES beauty_products (tenant_id, id) ON DELETE RESTRICT
+    );
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261120122321_beauty_product_orders') THEN
+    CREATE UNIQUE INDEX ux_beauty_stock_operations_product_order ON beauty_stock_operations (tenant_id, product_order_id, kind) WHERE product_order_id IS NOT NULL;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261120122321_beauty_product_orders') THEN
+    ALTER TABLE beauty_stock_operations ADD CONSTRAINT ck_beauty_stock_operations_kind CHECK (kind IN ('receipt', 'write_off', 'transfer', 'stocktake', 'service_consumption', 'sale', 'sale_return'));
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261120122321_beauty_product_orders') THEN
+    ALTER TABLE beauty_stock_operations ADD CONSTRAINT ck_beauty_stock_operations_product_order CHECK ((kind IN ('sale', 'sale_return')) = (product_order_id IS NOT NULL));
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261120122321_beauty_product_orders') THEN
+    ALTER TABLE beauty_stock_movements ADD CONSTRAINT ck_beauty_stock_movements_quantity_sign CHECK ((type IN ('receipt', 'transfer_in') AND quantity > 0) OR (type IN ('write_off', 'transfer_out', 'service_consumption', 'sale') AND quantity < 0) OR (type = 'sale_return' AND quantity > 0) OR (type = 'stocktake_adjust' AND quantity <> 0));
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261120122321_beauty_product_orders') THEN
+    ALTER TABLE beauty_stock_movements ADD CONSTRAINT ck_beauty_stock_movements_type CHECK (type IN ('receipt', 'write_off', 'transfer_out', 'transfer_in', 'stocktake_adjust', 'service_consumption', 'sale', 'sale_return'));
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261120122321_beauty_product_orders') THEN
+    CREATE INDEX ix_beauty_payments_product_order ON beauty_payments (tenant_id, product_order_id) WHERE product_order_id IS NOT NULL;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261120122321_beauty_product_orders') THEN
+    ALTER TABLE beauty_payments ADD CONSTRAINT ck_beauty_payments_subject CHECK (num_nonnulls(appointment_id, product_order_id) = 1);
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261120122321_beauty_product_orders') THEN
+    CREATE INDEX ix_beauty_product_order_lines_product ON beauty_product_order_lines (tenant_id, product_id);
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261120122321_beauty_product_orders') THEN
+    CREATE UNIQUE INDEX ux_beauty_product_order_lines_line_no ON beauty_product_order_lines (tenant_id, order_id, line_no);
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261120122321_beauty_product_orders') THEN
+    CREATE UNIQUE INDEX ux_beauty_product_order_lines_product ON beauty_product_order_lines (tenant_id, order_id, product_id);
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261120122321_beauty_product_orders') THEN
+    CREATE INDEX ix_beauty_product_orders_cancelled_by ON beauty_product_orders (tenant_id, cancelled_by_user_id) WHERE cancelled_by_user_id IS NOT NULL;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261120122321_beauty_product_orders') THEN
+    CREATE INDEX ix_beauty_product_orders_client ON beauty_product_orders (tenant_id, client_id) WHERE client_id IS NOT NULL;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261120122321_beauty_product_orders') THEN
+    CREATE INDEX ix_beauty_product_orders_created ON beauty_product_orders (tenant_id, created_at DESC, id DESC);
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261120122321_beauty_product_orders') THEN
+    CREATE INDEX ix_beauty_product_orders_expiry ON beauty_product_orders (tenant_id, reservation_expires_at) WHERE status = 'pending_payment';
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261120122321_beauty_product_orders') THEN
+    CREATE INDEX ix_beauty_product_orders_fulfilled_by ON beauty_product_orders (tenant_id, fulfilled_by_user_id) WHERE fulfilled_by_user_id IS NOT NULL;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261120122321_beauty_product_orders') THEN
+    CREATE INDEX ix_beauty_product_orders_location_created ON beauty_product_orders (tenant_id, location_id, created_at DESC, id DESC);
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261120122321_beauty_product_orders') THEN
+    CREATE INDEX ix_beauty_product_orders_paid ON beauty_product_orders (tenant_id, location_id, created_at) WHERE status = 'paid';
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261120122321_beauty_product_orders') THEN
+    CREATE INDEX ix_beauty_product_orders_payment ON beauty_product_orders (tenant_id, payment_id) WHERE payment_id IS NOT NULL;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261120122321_beauty_product_orders') THEN
+    CREATE INDEX ix_beauty_product_orders_pending ON beauty_product_orders (tenant_id, location_id) WHERE status = 'pending_payment';
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261120122321_beauty_product_orders') THEN
+    CREATE INDEX ix_beauty_product_orders_phone_created ON beauty_product_orders (tenant_id, guest_phone, created_at DESC);
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261120122321_beauty_product_orders') THEN
+    CREATE UNIQUE INDEX ux_beauty_product_orders_idempotency ON beauty_product_orders (tenant_id, idempotency_key_hash);
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261120122321_beauty_product_orders') THEN
+    CREATE UNIQUE INDEX ux_beauty_product_orders_number ON beauty_product_orders (tenant_id, order_number);
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261120122321_beauty_product_orders') THEN
+    CREATE UNIQUE INDEX ux_beauty_product_orders_token ON beauty_product_orders (tenant_id, public_token_hash);
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261120122321_beauty_product_orders') THEN
+    ALTER TABLE beauty_payments ADD CONSTRAINT fk_beauty_payments_product_orders_tenant_id_product_order_id FOREIGN KEY (tenant_id, product_order_id) REFERENCES beauty_product_orders (tenant_id, id) ON DELETE RESTRICT;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261120122321_beauty_product_orders') THEN
+    ALTER TABLE beauty_stock_operations ADD CONSTRAINT fk_beauty_stock_operations_product_orders_tenant_id_product_or FOREIGN KEY (tenant_id, product_order_id) REFERENCES beauty_product_orders (tenant_id, id) ON DELETE RESTRICT;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261120122321_beauty_product_orders') THEN
+    ALTER TABLE beauty_product_orders ENABLE ROW LEVEL SECURITY;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261120122321_beauty_product_orders') THEN
+    ALTER TABLE beauty_product_orders FORCE ROW LEVEL SECURITY;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261120122321_beauty_product_orders') THEN
+
+                    CREATE POLICY tenant_isolation ON beauty_product_orders
+                        USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid)
+                        WITH CHECK (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid);
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261120122321_beauty_product_orders') THEN
+    ALTER TABLE beauty_product_order_lines ENABLE ROW LEVEL SECURITY;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261120122321_beauty_product_orders') THEN
+    ALTER TABLE beauty_product_order_lines FORCE ROW LEVEL SECURITY;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261120122321_beauty_product_orders') THEN
+
+                    CREATE POLICY tenant_isolation ON beauty_product_order_lines
+                        USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid)
+                        WITH CHECK (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid);
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261120122321_beauty_product_orders') THEN
+
+    DO $$
+    DECLARE t text;
+    BEGIN
+        FOREACH t IN ARRAY ARRAY['beauty_product_orders', 'beauty_product_order_lines'] LOOP
+            IF NOT EXISTS (
+                SELECT 1 FROM pg_class WHERE oid = to_regclass('public.' || t) AND relrowsecurity AND relforcerowsecurity
+            ) THEN
+                RAISE EXCEPTION 'FORCE ROW LEVEL SECURITY is not enabled on %', t;
+            END IF;
+        END LOOP;
+    END
+    $$;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261120122321_beauty_product_orders') THEN
+    INSERT INTO "__EFMigrationsHistory" (migration_id, product_version)
+    VALUES ('20261120122321_beauty_product_orders', '8.0.11');
+    END IF;
+END $EF$;
+COMMIT;
+
+START TRANSACTION;
+
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261121110933_beauty_product_images') THEN
+    CREATE TABLE beauty_product_images (
+        id uuid NOT NULL DEFAULT (gen_random_uuid()),
+        tenant_id uuid NOT NULL,
+        product_id uuid NOT NULL,
+        storage_key character(32) NOT NULL,
+        mime character varying(32) NOT NULL,
+        size_bytes integer NOT NULL,
+        width smallint NOT NULL,
+        height smallint NOT NULL,
+        sort_order smallint NOT NULL,
+        created_by_user_id uuid NOT NULL,
+        created_at timestamp with time zone NOT NULL DEFAULT (now()),
+        CONSTRAINT pk_beauty_product_images PRIMARY KEY (id),
+        CONSTRAINT ak_beauty_product_images_tenant_id_id UNIQUE (tenant_id, id),
+        CONSTRAINT ck_beauty_product_images_height CHECK (height BETWEEN 1 AND 1600),
+        CONSTRAINT ck_beauty_product_images_mime CHECK (mime = 'image/webp'),
+        CONSTRAINT ck_beauty_product_images_size CHECK (size_bytes > 0 AND size_bytes <= 10485760),
+        CONSTRAINT ck_beauty_product_images_sort_order CHECK (sort_order BETWEEN 0 AND 99),
+        CONSTRAINT ck_beauty_product_images_storage_key CHECK (storage_key ~ '^[0-9a-f]{32}$'),
+        CONSTRAINT ck_beauty_product_images_width CHECK (width BETWEEN 1 AND 1600),
+        CONSTRAINT fk_beauty_product_images_beauty_products_tenant_id_product_id FOREIGN KEY (tenant_id, product_id) REFERENCES beauty_products (tenant_id, id) ON DELETE CASCADE,
+        CONSTRAINT fk_beauty_product_images_tenants_tenant_id FOREIGN KEY (tenant_id) REFERENCES tenants (id) ON DELETE RESTRICT,
+        CONSTRAINT fk_beauty_product_images_users_tenant_id_created_by_user_id FOREIGN KEY (tenant_id, created_by_user_id) REFERENCES users (tenant_id, id) ON DELETE RESTRICT
+    );
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261121110933_beauty_product_images') THEN
+    CREATE INDEX ix_beauty_product_images_created_by ON beauty_product_images (tenant_id, created_by_user_id);
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261121110933_beauty_product_images') THEN
+    CREATE INDEX ix_beauty_product_images_product ON beauty_product_images (tenant_id, product_id, sort_order);
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261121110933_beauty_product_images') THEN
+    CREATE UNIQUE INDEX ux_beauty_product_images_storage_key ON beauty_product_images (storage_key);
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261121110933_beauty_product_images') THEN
+
+    ALTER TABLE beauty_product_images ADD CONSTRAINT ux_beauty_product_images_order
+        UNIQUE (tenant_id, product_id, sort_order) DEFERRABLE INITIALLY DEFERRED;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261121110933_beauty_product_images') THEN
+    ALTER TABLE beauty_product_images ENABLE ROW LEVEL SECURITY;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261121110933_beauty_product_images') THEN
+    ALTER TABLE beauty_product_images FORCE ROW LEVEL SECURITY;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261121110933_beauty_product_images') THEN
+
+    CREATE POLICY tenant_isolation ON beauty_product_images
+        USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid)
+        WITH CHECK (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid);
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261121110933_beauty_product_images') THEN
+
+    DO $$
+    BEGIN
+        IF NOT EXISTS (
+            SELECT 1 FROM pg_class WHERE oid = to_regclass('public.beauty_product_images') AND relrowsecurity AND relforcerowsecurity
+        ) THEN
+            RAISE EXCEPTION 'FORCE ROW LEVEL SECURITY is not enabled on beauty_product_images';
+        END IF;
+    END
+    $$;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261121110933_beauty_product_images') THEN
+    INSERT INTO "__EFMigrationsHistory" (migration_id, product_version)
+    VALUES ('20261121110933_beauty_product_images', '8.0.11');
+    END IF;
+END $EF$;
+COMMIT;
+
+START TRANSACTION;
+
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261122090000_beauty_location_logo') THEN
+    ALTER TABLE beauty_locations ADD logo_storage_key character(32);
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261122090000_beauty_location_logo') THEN
+    ALTER TABLE beauty_locations ADD CONSTRAINT ck_beauty_locations_logo_storage_key CHECK (logo_storage_key IS NULL OR logo_storage_key ~ '^[0-9a-f]{32}$');
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261122090000_beauty_location_logo') THEN
+    CREATE UNIQUE INDEX ux_beauty_locations_logo_storage_key ON beauty_locations (logo_storage_key) WHERE logo_storage_key IS NOT NULL;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261122090000_beauty_location_logo') THEN
+    GRANT SELECT (logo_storage_key) ON beauty_locations TO beautycrm_catalog;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261122090000_beauty_location_logo') THEN
+    SET LOCAL ROLE beautycrm_catalog;
+    DROP FUNCTION IF EXISTS public.beauty_public_search_locations_by_city(text, integer);
+    DROP FUNCTION IF EXISTS public.beauty_public_nearby_locations(double precision, double precision, double precision, integer);
+    DROP FUNCTION IF EXISTS public.beauty_public_resolve_location(text);
+    RESET ROLE;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261122090000_beauty_location_logo') THEN
+    CREATE OR REPLACE FUNCTION public.beauty_public_resolve_location(p_code text)
+        RETURNS TABLE (public_code text, tenant_slug text, location_id uuid, name text, address text,
+                       city text, timezone text, logo_storage_key text)
+        LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $fn$
+        SELECT l.public_code::text, t.slug::text, l.id, l.name::text, l.address::text, l.city::text, l.timezone::text, l.logo_storage_key::text
+        FROM public.beauty_locations AS l
+        JOIN public.tenants AS t ON t.id = l.tenant_id
+        WHERE l.public_code = translate(upper(regexp_replace(coalesce(p_code, ''), '[\s-]', '', 'g')), 'OIL', '011')
+          AND l.is_active
+          AND t.status = 'active' AND 'beauty_booking' = ANY (t.modules)
+        LIMIT 1
+    $fn$;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261122090000_beauty_location_logo') THEN
+    CREATE OR REPLACE FUNCTION public.beauty_public_nearby_locations(
+            p_lat double precision, p_lng double precision, p_radius_km double precision, p_limit integer)
+        RETURNS TABLE (public_code text, tenant_slug text, location_id uuid, name text, address text,
+                       city text, timezone text, distance_km numeric, logo_storage_key text)
+        LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $fn$
+        WITH q AS (
+            -- invalid / NaN / out-of-range coordinates -> no rows; input is rounded to 3 decimals (~110 m);
+            -- radius is clamped to (0, 30] km (default 30), limit to 1..10
+            SELECT round(p_lat::numeric, 3)::double precision AS lat,
+                   round(p_lng::numeric, 3)::double precision AS lng,
+                   CASE WHEN p_radius_km IS NULL OR p_radius_km <= 0 THEN 30.0
+                        ELSE least(p_radius_km, 30.0) END AS r,
+                   greatest(1, least(coalesce(p_limit, 5), 10)) AS lim
+            WHERE p_lat BETWEEN -90 AND 90 AND p_lng BETWEEN -180 AND 180
+        ),
+        b AS (
+            SELECT q.lat, q.lng, q.r, q.lim,
+                   q.r / 111.195 AS dlat,
+                   least(180.0, q.r / (111.195 * greatest(cos(radians(q.lat)), 0.01))) AS dlng
+            FROM q
+        )
+        SELECT l.public_code::text, t.slug::text, l.id, l.name::text, l.address::text, l.city::text, l.timezone::text,
+               round(d.km::numeric, 1), l.logo_storage_key::text
+        FROM b
+        JOIN public.beauty_locations AS l
+          ON l.is_discoverable AND l.is_active AND l.latitude IS NOT NULL AND l.longitude IS NOT NULL
+         AND l.latitude BETWEEN b.lat - b.dlat AND b.lat + b.dlat
+         AND (l.longitude BETWEEN b.lng - b.dlng AND b.lng + b.dlng
+              OR b.lng - b.dlng < -180 OR b.lng + b.dlng > 180)
+        JOIN public.tenants AS t
+          ON t.id = l.tenant_id AND t.status = 'active' AND 'beauty_booking' = ANY (t.modules)
+        CROSS JOIN LATERAL (
+            SELECT 2 * 6371.0 * asin(least(1.0, sqrt(
+                       sin(radians(l.latitude - b.lat) / 2) ^ 2
+                       + cos(radians(b.lat)) * cos(radians(l.latitude)) * sin(radians(l.longitude - b.lng) / 2) ^ 2)))
+        ) AS d(km)
+        WHERE d.km <= b.r
+        ORDER BY d.km, l.public_code
+        LIMIT (SELECT lim FROM b)
+    $fn$;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261122090000_beauty_location_logo') THEN
+    CREATE OR REPLACE FUNCTION public.beauty_public_search_locations_by_city(p_city text, p_limit integer)
+        RETURNS TABLE (public_code text, tenant_slug text, location_id uuid, name text, address text,
+                       city text, timezone text, logo_storage_key text)
+        LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $fn$
+        WITH q AS (
+            -- exact case-insensitive match (no wildcards, so it cannot be used for prefix scraping);
+            -- 2..100 characters; limit clamped to 1..10
+            SELECT lower(btrim(p_city)) AS c, greatest(1, least(coalesce(p_limit, 5), 10)) AS lim
+            WHERE p_city IS NOT NULL AND char_length(btrim(p_city)) BETWEEN 2 AND 100
+        )
+        SELECT l.public_code::text, t.slug::text, l.id, l.name::text, l.address::text, l.city::text, l.timezone::text, l.logo_storage_key::text
+        FROM q
+        JOIN public.beauty_locations AS l
+          ON lower(l.city) = q.c AND l.is_discoverable AND l.is_active
+        JOIN public.tenants AS t
+          ON t.id = l.tenant_id AND t.status = 'active' AND 'beauty_booking' = ANY (t.modules)
+        ORDER BY l.name, l.public_code
+        LIMIT (SELECT lim FROM q)
+    $fn$;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261122090000_beauty_location_logo') THEN
+    REVOKE ALL ON FUNCTION public.beauty_public_resolve_location(text) FROM PUBLIC;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261122090000_beauty_location_logo') THEN
+    REVOKE ALL ON FUNCTION public.beauty_public_nearby_locations(double precision, double precision, double precision, integer) FROM PUBLIC;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261122090000_beauty_location_logo') THEN
+    REVOKE ALL ON FUNCTION public.beauty_public_search_locations_by_city(text, integer) FROM PUBLIC;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261122090000_beauty_location_logo') THEN
+    DO $do$
+    BEGIN
+        IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'beautycrm_app') THEN
+            GRANT EXECUTE ON FUNCTION public.beauty_public_resolve_location(text) TO beautycrm_app;
+            GRANT EXECUTE ON FUNCTION public.beauty_public_nearby_locations(double precision, double precision, double precision, integer) TO beautycrm_app;
+            GRANT EXECUTE ON FUNCTION public.beauty_public_search_locations_by_city(text, integer) TO beautycrm_app;
+        ELSE
+            RAISE NOTICE 'Role beautycrm_app not found: GRANT EXECUTE on beauty_public_* functions to the runtime role manually (ADR-022).';
+        END IF;
+    END
+    $do$;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261122090000_beauty_location_logo') THEN
+    GRANT CREATE ON SCHEMA public TO beautycrm_catalog;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261122090000_beauty_location_logo') THEN
+    ALTER FUNCTION public.beauty_public_resolve_location(text) OWNER TO beautycrm_catalog;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261122090000_beauty_location_logo') THEN
+    ALTER FUNCTION public.beauty_public_nearby_locations(double precision, double precision, double precision, integer) OWNER TO beautycrm_catalog;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261122090000_beauty_location_logo') THEN
+    ALTER FUNCTION public.beauty_public_search_locations_by_city(text, integer) OWNER TO beautycrm_catalog;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261122090000_beauty_location_logo') THEN
+    REVOKE CREATE ON SCHEMA public FROM beautycrm_catalog;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261122090000_beauty_location_logo') THEN
+    INSERT INTO "__EFMigrationsHistory" (migration_id, product_version)
+    VALUES ('20261122090000_beauty_location_logo', '8.0.11');
+    END IF;
+END $EF$;
+COMMIT;
+
+START TRANSACTION;
+
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261124195020_beauty_service_categories') THEN
+    CREATE TABLE beauty_service_categories (
+        id uuid NOT NULL DEFAULT (gen_random_uuid()),
+        name character varying(100) NOT NULL,
+        color character varying(16) NOT NULL,
+        tenant_id uuid NOT NULL,
+        created_at timestamp with time zone NOT NULL DEFAULT (now()),
+        updated_at timestamp with time zone NOT NULL DEFAULT (now()),
+        CONSTRAINT pk_beauty_service_categories PRIMARY KEY (id),
+        CONSTRAINT ak_beauty_service_categories_tenant_id_id UNIQUE (tenant_id, id),
+        CONSTRAINT ck_beauty_service_categories_color CHECK (color IN ('hair', 'nails', 'face', 'brows', 'spa', 'blue', 'rose', 'olive', 'slate')),
+        CONSTRAINT ck_beauty_service_categories_name CHECK (char_length(btrim(name)) BETWEEN 1 AND 100)
+    );
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261124195020_beauty_service_categories') THEN
+    CREATE UNIQUE INDEX ux_beauty_service_categories_name ON beauty_service_categories (tenant_id, lower(name));
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261124195020_beauty_service_categories') THEN
+    ALTER TABLE beauty_service_categories ENABLE ROW LEVEL SECURITY;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261124195020_beauty_service_categories') THEN
+    ALTER TABLE beauty_service_categories FORCE ROW LEVEL SECURITY;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261124195020_beauty_service_categories') THEN
+
+                    CREATE POLICY tenant_isolation ON beauty_service_categories
+                        USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid)
+                        WITH CHECK (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid);
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261124195020_beauty_service_categories') THEN
+
+    DO $$
+    BEGIN
+        IF NOT EXISTS (
+            SELECT 1 FROM pg_class WHERE oid = to_regclass('public.beauty_service_categories') AND relrowsecurity AND relforcerowsecurity
+        ) THEN
+            RAISE EXCEPTION 'FORCE ROW LEVEL SECURITY is not enabled on beauty_service_categories';
+        END IF;
+    END
+    $$;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261124195020_beauty_service_categories') THEN
+    INSERT INTO "__EFMigrationsHistory" (migration_id, product_version)
+    VALUES ('20261124195020_beauty_service_categories', '8.0.11');
+    END IF;
+END $EF$;
+COMMIT;
+
+START TRANSACTION;
+
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261201192424_beauty_conversation_language') THEN
+    ALTER TABLE beauty_conversations ADD language character varying(5);
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261201192424_beauty_conversation_language') THEN
+    ALTER TABLE beauty_conversations ADD CONSTRAINT ck_beauty_conversations_language CHECK (language IS NULL OR language IN ('en', 'uk'));
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261201192424_beauty_conversation_language') THEN
+    ALTER TABLE beauty_conversations NO FORCE ROW LEVEL SECURITY;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261201192424_beauty_conversation_language') THEN
+    UPDATE beauty_conversations SET language = 'uk' WHERE language IS NULL;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261201192424_beauty_conversation_language') THEN
+    ALTER TABLE beauty_conversations FORCE ROW LEVEL SECURITY;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261201192424_beauty_conversation_language') THEN
+    INSERT INTO "__EFMigrationsHistory" (migration_id, product_version)
+    VALUES ('20261201192424_beauty_conversation_language', '8.0.11');
+    END IF;
+END $EF$;
+COMMIT;
+
+START TRANSACTION;
+
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261202120400_beauty_channel_connections') THEN
+    ALTER TABLE beauty_conversations ADD contact_display_name character varying(100);
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261202120400_beauty_channel_connections') THEN
+    ALTER TABLE beauty_channels ADD external_account_id character varying(128);
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261202120400_beauty_channel_connections') THEN
+    ALTER TABLE beauty_channels ADD external_account_label character varying(100);
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261202120400_beauty_channel_connections') THEN
+    ALTER TABLE beauty_channels ADD external_account_verified_at timestamp with time zone;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261202120400_beauty_channel_connections') THEN
+    ALTER TABLE beauty_channels ADD last_error character varying(64);
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261202120400_beauty_channel_connections') THEN
+    ALTER TABLE beauty_channels ADD last_error_at timestamp with time zone;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261202120400_beauty_channel_connections') THEN
+    ALTER TABLE beauty_channels ADD last_inbound_at timestamp with time zone;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261202120400_beauty_channel_connections') THEN
+    CREATE INDEX ix_beauty_messages_last_inbound ON beauty_messages (tenant_id, conversation_id, sent_at DESC) WHERE direction = 'inbound';
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261202120400_beauty_channel_connections') THEN
+    ALTER TABLE beauty_conversations ADD CONSTRAINT ck_beauty_conversations_contact_display_name CHECK (contact_display_name IS NULL OR char_length(contact_display_name) BETWEEN 1 AND 60);
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261202120400_beauty_channel_connections') THEN
+    CREATE UNIQUE INDEX ux_beauty_channels_type_external_account ON beauty_channels (type, external_account_id) WHERE external_account_id IS NOT NULL;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261202120400_beauty_channel_connections') THEN
+    ALTER TABLE beauty_channels ADD CONSTRAINT ck_beauty_channels_external_account_id CHECK (external_account_id IS NULL OR external_account_id ~ '^[0-9A-Za-z_.:-]{1,128}$');
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261202120400_beauty_channel_connections') THEN
+    ALTER TABLE beauty_channels ADD CONSTRAINT ck_beauty_channels_last_error CHECK (last_error IS NULL OR last_error ~ '^[a-z0-9_]{1,64}$');
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261202120400_beauty_channel_connections') THEN
+    ALTER TABLE beauty_channels ADD CONSTRAINT ck_beauty_channels_last_error_at CHECK ((last_error IS NULL) = (last_error_at IS NULL));
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261202120400_beauty_channel_connections') THEN
+
+                    CREATE POLICY channel_external_lookup ON beauty_channels
+                        FOR SELECT
+                        USING (external_account_id IS NOT NULL
+                            AND type = NULLIF(current_setting('app.channel_lookup_type', true), '')
+                            AND external_account_id = NULLIF(current_setting('app.channel_lookup_external_id', true), ''));
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261202120400_beauty_channel_connections') THEN
+    INSERT INTO "__EFMigrationsHistory" (migration_id, product_version)
+    VALUES ('20261202120400_beauty_channel_connections', '8.0.11');
+    END IF;
+END $EF$;
+COMMIT;
+
+START TRANSACTION;
+
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261206150114_beauty_conversation_language_pl') THEN
+    ALTER TABLE beauty_conversations DROP CONSTRAINT ck_beauty_conversations_language;
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261206150114_beauty_conversation_language_pl') THEN
+    ALTER TABLE beauty_conversations ADD CONSTRAINT ck_beauty_conversations_language CHECK (language IS NULL OR language IN ('en', 'uk', 'pl'));
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261206150114_beauty_conversation_language_pl') THEN
+    INSERT INTO "__EFMigrationsHistory" (migration_id, product_version)
+    VALUES ('20261206150114_beauty_conversation_language_pl', '8.0.11');
+    END IF;
+END $EF$;
+COMMIT;
+
+START TRANSACTION;
+
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261206153307_beauty_location_currency') THEN
+    ALTER TABLE beauty_locations ADD COLUMN IF NOT EXISTS currency character(3) NOT NULL DEFAULT 'UAH';
+    ALTER TABLE beauty_locations DROP CONSTRAINT IF EXISTS ck_beauty_locations_currency;
+    ALTER TABLE beauty_locations ADD CONSTRAINT ck_beauty_locations_currency CHECK (currency IN ('UAH','PLN'));
+    ALTER TABLE beauty_product_orders DROP CONSTRAINT IF EXISTS ck_beauty_product_orders_currency;
+    ALTER TABLE beauty_product_orders ADD CONSTRAINT ck_beauty_product_orders_currency CHECK (currency IN ('UAH','PLN'));
+    END IF;
+END $EF$;
+
+DO $EF$
+BEGIN
+    IF NOT EXISTS(SELECT 1 FROM "__EFMigrationsHistory" WHERE "migration_id" = '20261206153307_beauty_location_currency') THEN
+    INSERT INTO "__EFMigrationsHistory" (migration_id, product_version)
+    VALUES ('20261206153307_beauty_location_currency', '8.0.11');
     END IF;
 END $EF$;
 COMMIT;

@@ -1,0 +1,165 @@
+{
+  "title": "Wiadomości",
+  "subtitle": "Wiadomości od klientów z kanałów. Lista odświeża się automatycznie co 10 sekund.",
+  "forbidden": "Wiadomości klientów są dostępne tylko dla właściciela i administratora.",
+  "unread": "nieprzeczytane: {count}",
+  "filter": {
+    "label": "Filtr rozmów",
+    "needsReply": "Do odpowiedzi",
+    "needsReplyCount": "Do odpowiedzi ({count})",
+    "handled": "Obsłużone",
+    "all": "Wszystkie",
+    "location": "Salon",
+    "allLocations": "Wszystkie salony",
+    "period": "Okres",
+    "channel": "Kanał",
+    "allChannels": "Wszystkie kanały",
+    "loadedOnly": "Filtr obejmuje tylko wczytane rozmowy."
+  },
+  "period": {
+    "all": "Wszystkie daty",
+    "today": "Dzisiaj",
+    "yesterday": "Wczoraj",
+    "7d": "7 dni",
+    "30d": "30 dni"
+  },
+  "list": {
+    "label": "Lista rozmów",
+    "emptyFiltered": "Brak rozmów dla wybranych filtrów",
+    "emptyNeedsReply": "Brak rozmów czekających na odpowiedź. Rozmowa przekazana przez AI do administratora pojawi się tutaj.",
+    "empty": "Nie ma jeszcze rozmów.",
+    "pick": "Wybierz rozmowę z listy, aby zobaczyć wiadomości i odpowiedzieć klientowi."
+  },
+  "channel": {
+    "widget": "Widżet na stronie",
+    "tag": "Kanał:"
+  },
+  "sender": {
+    "client": "Klient",
+    "ai": "AI",
+    "staff": "Administrator",
+    "system": "System"
+  },
+  "window": {
+    "hours": "pozostało {hours} godz.",
+    "lessThanHour": "pozostała mniej niż 1 godz.",
+    "label": "Okno odpowiedzi: {hint}."
+  },
+  "day": {
+    "today": "Dzisiaj",
+    "yesterday": "Wczoraj"
+  },
+  "handoff": {
+    "complaint": "skarga",
+    "unclear": "niejasne zapytanie",
+    "human_requested": "klient prosi o kontakt z człowiekiem",
+    "medical": "pytanie medyczne",
+    "other": "inny powód",
+    "payment": "pytanie o płatność",
+    "ai_unavailable": "AI niedostępna",
+    "limits_required": "nie ustawiono limitów AI",
+    "policy_unknown": "pytanie o zasady salonu",
+    "reschedule_request": "prośba o przełożenie wizyty",
+    "cancel_limit": "przekroczony dzienny limit odwołań",
+    "cancel_failed": "nie udało się odwołać wizyty",
+    "cancel_request": "prośba o odwołanie wizyty",
+    "booking_limit": "limit wizyt",
+    "booking_limit_reached": "limit wizyt",
+    "booking_failed": "nie udało się utworzyć wizyty",
+    "staff_reply": "odpowiedź administratora"
+  },
+  "failure": {
+    "bot_blocked": "niedostarczone: bot zablokowany przez klienta",
+    "chat_not_found": "niedostarczone: nie znaleziono czatu klienta",
+    "channel_inactive": "niedostarczone: kanał wyłączony",
+    "token_missing": "niedostarczone: kanał nieskonfigurowany",
+    "token_invalid": "niedostarczone: nieprawidłowy token kanału",
+    "reply_window_closed": "niedostarczone: okno odpowiedzi zamknięte",
+    "unknown": "niedostarczone"
+  },
+  "state": {
+    "waitingSince": "Czeka na odpowiedź od {time}",
+    "noAi": "Bez AI: odpowiada administrator",
+    "aiOnNew": "AI odpowiada na nowe wiadomości",
+    "aiActive": "AI odpowiada",
+    "handedOff": "Przekazano administratorowi {time}",
+    "handedOffReason": "Przekazano administratorowi {time}, {reason}",
+    "pausedUntil": "Pauza do {time}",
+    "aiOff": "AI nie włącza się do czasu „Przywróć AI”"
+  },
+  "blocked": {
+    "channel_inactive": "Kanał jest wyłączony, więc nie można teraz odpowiedzieć klientowi z przeglądarki. Włącz kanał w sekcji „Kanały”.",
+    "channel_unsupported": "W tym kanale odpowiedź z przeglądarki nie jest jeszcze dostępna. Odpowiedz klientowi bezpośrednio w kanale.",
+    "reply_window_closed": "Okno odpowiedzi jest zamknięte (24 godz. od ostatniej wiadomości klienta). Odpowiedź będzie możliwa po kolejnej wiadomości klienta.",
+    "unknown": "W tej rozmowie nie można teraz odpowiedzieć z przeglądarki."
+  },
+  "chip": {
+    "pressed": "Klient nacisnął: {label}",
+    "pressedButton": "Klient nacisnął przycisk",
+    "ownContact": "Klient udostępnił swój kontakt",
+    "foreignContact": "Przesłano cudzy kontakt — odrzucono",
+    "invalidNumber": "Nieprawidłowy numer",
+    "contact": "Klient udostępnił kontakt",
+    "location": "Klient udostępnił lokalizację",
+    "number": "Klient wpisał numer",
+    "bookDiscount": "Klient nacisnął „Zarezerwuj ze zniżką”",
+    "unsubscribed": "Klient zrezygnował z promocji",
+    "optFull": "Klient wybrał wiadomości: pełne informacje",
+    "optPromos": "Klient wybrał wiadomości: tylko promocje na swoje usługi",
+    "code": "Klient wpisał kod"
+  },
+  "phone": {
+    "hiddenEnding": "Telefon ukryty, końcówka {tail}",
+    "hidden": "Telefon ukryty",
+    "label": "Telefon:",
+    "pending": "Podano inny numer",
+    "resolve": "Rozstrzygnij w karcie klienta"
+  },
+  "thread": {
+    "back": "← Do listy rozmów",
+    "profile": "Profil klienta",
+    "upcoming": "Najbliższe wizyty klienta",
+    "reminder": "Przypomnienie: {line}",
+    "noMessages": "W tej rozmowie nie ma jeszcze wiadomości.",
+    "messagesLabel": "Wiadomości w rozmowie",
+    "newMessages": "Nowe wiadomości"
+  },
+  "bubble": {
+    "buttonsLabel": "Przyciski widoczne dla klienta (nieaktywne)",
+    "held": "czeka na odpowiedź człowieka",
+    "draft": "szkic, niewysłany do klienta",
+    "sending": "wysyłanie…"
+  },
+  "actions": {
+    "button": "Akcje",
+    "menuLabel": "Akcje dla rozmowy",
+    "resume": "Przywróć AI",
+    "resumeHint": "AI znów odpowiada klientowi; wiadomości czekające na człowieka nie są wznawiane",
+    "resumeDisabled": "Niedostępne: AI już odpowiada",
+    "resolve": "Obsłużone",
+    "resolveHint": "Zamknij bez odpowiedzi: usuń z „Do odpowiedzi”, oznacz jako przeczytaną",
+    "resolveHintAi": "Zamknij bez odpowiedzi: usuń z „Do odpowiedzi”, oznacz jako przeczytaną, AI znów odpowiada"
+  },
+  "resume": {
+    "title": "Przekazać rozmowę z powrotem do AI?",
+    "text": "AI znów będzie odpowiadać klientowi w tej rozmowie. Na wiadomości czekające na odpowiedź człowieka nie odpowie.",
+    "reason": "Powód przekazania: {reason}.",
+    "error": "Nie udało się przywrócić AI. Spróbuj ponownie.",
+    "done": "AI znów odpowiada w tej rozmowie."
+  },
+  "resolvedDone": "Rozmowa oznaczona jako obsłużona",
+  "reply": {
+    "label": "Odpowiedź do klienta w {channel}",
+    "placeholder": "Napisz odpowiedź. Ctrl+Enter — wyślij",
+    "counter": "{used} / {max}. Zwykły tekst, bez formatowania.",
+    "counterBytes": "{used} / {max} bajtów. Zwykły tekst, bez formatowania.",
+    "counterLong": "{used} / {max} — za długo. Zwykły tekst, bez formatowania.",
+    "counterBytesLong": "{used} / {max} bajtów — za długo. Zwykły tekst, bez formatowania.",
+    "send": "Wyślij",
+    "sendingBtn": "Wysyłanie…",
+    "overLimit": "Przekroczono limit długości wiadomości",
+    "control": "Tekst zawiera znaki sterujące (np. tabulator). Usuń je, aby wysłać.",
+    "failed": "Nie udało się wysłać odpowiedzi. Spróbuj ponownie.",
+    "retryIn": "{error} Spróbuj ponownie za {seconds} s."
+  }
+}

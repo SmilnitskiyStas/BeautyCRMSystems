@@ -157,12 +157,72 @@ describe("передача від ШІ адміністратору: повни�
 });
 
 describe("відповідь: обмеження й помилки з українськими текстами", () => {
-  it("Instagram: поле відповіді замінено поясненням (channel_unsupported)", async () => {
+  it("Instagram: фільтр каналу, значок, відповідь із лічильником байтів", async () => {
+    renderInbox();
+    await userEvent.click(await screen.findByRole("button", { name: "Усі" }));
+    await userEvent.selectOptions(screen.getByLabelText("Канал"), "instagram");
+    const row = await screen.findByRole("button", { name: /Ірина Л\./ });
+    expect(within(row).getByTestId("channel-tag")).toHaveTextContent("Instagram");
+    await waitFor(() => expect(spies.getConversations).toHaveBeenLastCalledWith(expect.objectContaining({ channelType: "instagram" })));
+    await userEvent.click(row);
+    await userEvent.type(await screen.findByLabelText("Відповідь клієнту в Instagram"), "Так");
+    expect(screen.getByText(/6 \/ 1000 байт/)).toBeInTheDocument();
+  });
+
+  it("канал без ШІ: у списку й розмові немає «ШІ відповідає» та «Повернути ШІ»", async () => {
+    renderInbox();
+    await userEvent.click(await screen.findByRole("button", { name: "Усі" }));
+    const row = await screen.findByRole("button", { name: /Ірина Л\./ });
+    expect(row).toHaveTextContent("Без ШІ");
+    expect(row).not.toHaveTextContent("ШІ відповідає");
+    await userEvent.click(row);
+    expect(await screen.findByTestId("ai-state")).toHaveTextContent("Без ШІ: відповідає адміністратор");
+    expect(screen.queryByTestId("ai-actions")).not.toBeInTheDocument();
+  });
+
+  it("вікно закрилось, поки фокус у формі: фокус переходить на пояснення", async () => {
+    let closed = false;
+    spies.getConversation.mockImplementation(async (id: string) => {
+      const d = await real.getConversation(id);
+      return closed ? { ...d, conversation: { ...d.conversation, canReply: false, replyBlockedReason: "reply_window_closed" } } : d;
+    });
+    spies.replyToConversation.mockImplementation(async () => {
+      closed = true;
+      throw new BeautyApiError(409, "reply_window_closed", "closed");
+    });
     renderInbox();
     await userEvent.click(await screen.findByRole("button", { name: "Усі" }));
     await userEvent.click(await screen.findByRole("button", { name: /Ірина Л\./ }));
-    expect(await screen.findByTestId("reply-blocked")).toHaveTextContent("лише Telegram");
-    expect(screen.queryByLabelText("Відповідь клієнту в Telegram")).not.toBeInTheDocument();
+    await userEvent.type(await screen.findByLabelText("Відповідь клієнту в Instagram"), "Так{Control>}{Enter}{/Control}");
+    const blocked = await screen.findByTestId("reply-blocked");
+    await waitFor(() => expect(blocked.parentElement).toHaveFocus());
+    expect(blocked.parentElement).toHaveAttribute("role", "status");
+  });
+
+  it("службові символи й перевищення ліміту: помилка в описі поля та оголошення", async () => {
+    renderInbox();
+    await userEvent.click(await screen.findByRole("button", { name: "Усі" }));
+    await userEvent.click(await screen.findByRole("button", { name: /Ірина Л\./ }));
+    const area = await screen.findByLabelText("Відповідь клієнту в Instagram");
+    const status = screen.getByTestId("reply-limit-status");
+    fireEvent.change(area, { target: { value: "a\tb" } });
+    expect(area).toHaveAttribute("aria-invalid", "true");
+    expect(area).toHaveAccessibleDescription(/службові символи/);
+    expect(status).toBeEmptyDOMElement();
+    fireEvent.change(area, { target: { value: "я".repeat(501) } });
+    expect(status).toHaveTextContent("Перевищено ліміт довжини повідомлення");
+  });
+
+  it("закрите вікно відповіді: банер замість поля (reply_window_closed)", async () => {
+    spies.getConversation.mockImplementation(async (id: string) => {
+      const d = await real.getConversation(id);
+      return { ...d, conversation: { ...d.conversation, canReply: false, replyBlockedReason: "reply_window_closed" } };
+    });
+    renderInbox();
+    await userEvent.click(await screen.findByRole("button", { name: "Усі" }));
+    await userEvent.click(await screen.findByRole("button", { name: /Ірина Л\./ }));
+    expect(await screen.findByTestId("reply-blocked")).toHaveTextContent("Вікно відповіді закрите (24 год після останнього повідомлення клієнта)");
+    expect(screen.queryByLabelText("Відповідь клієнту в Instagram")).not.toBeInTheDocument();
   });
 
   it("вимкнений канал: пояснення channel_inactive", async () => {

@@ -60,7 +60,7 @@ async function seed(o: Opts) {
            VALUES ($1,$2,$3,$4,$5,$6,60,'completed','admin',100,100,'none')`, [tenantId, loc, spec, svc, client, starts]);
   await q("INSERT INTO beauty_channels (id, tenant_id, type, name, credentials_encrypted, is_active) VALUES ($1,$2,'telegram','ch',$3,true)",
     [channel, tenantId, writeCredentials(KEY, { token: "TG-TOKEN", webhookSecret: "s" })]);
-  await q("INSERT INTO beauty_conversations (id, tenant_id, channel_id, client_id, external_chat_id) VALUES ($1,$2,$3,$4,$5)", [conv, tenantId, channel, client, CHAT]);
+  await q("INSERT INTO beauty_conversations (language, id, tenant_id, channel_id, client_id, external_chat_id) VALUES ('uk', $1,$2,$3,$4,$5)", [conv, tenantId, channel, client, CHAT]);
   if (o.pref === "none") {
     await q("INSERT INTO beauty_client_contact_preferences (tenant_id, client_id, method, offsets_minutes, source) VALUES ($1,$2,'none','{}','stop')", [tenantId, client]);
   } else if (o.pref === "telegram") {

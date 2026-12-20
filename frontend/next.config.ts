@@ -25,7 +25,7 @@ function contentSecurityPolicy(): string {
     "default-src 'self'",
     `script-src 'self' 'unsafe-inline'${isProd ? "" : " 'unsafe-eval'"}`,
     "style-src 'self' 'unsafe-inline'",
-    "img-src 'self' data: blob:",
+    `img-src 'self' data: blob:${api ? ` ${api}` : ""}`,
     "font-src 'self'",
     `connect-src 'self'${api ? ` ${api}` : ""}${isProd ? "" : " ws: wss:"}`,
     "object-src 'none'",
@@ -60,6 +60,14 @@ const nextConfig: NextConfig = {
       // Запрошення власника (§27.8): токен у фрагменті; без Referer і без кешу.
       {
         source: "/invite",
+        headers: [
+          { key: "Referrer-Policy", value: "no-referrer" },
+          { key: "Cache-Control", value: "no-store" },
+        ],
+      },
+      // Скидання пароля (§31.7): токен у query; без Referer і без кешу (R-5).
+      {
+        source: "/reset-password",
         headers: [
           { key: "Referrer-Policy", value: "no-referrer" },
           { key: "Cache-Control", value: "no-store" },

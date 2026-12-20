@@ -85,14 +85,14 @@ describe("mock inbox: список і сценарій передачі від �
     expect((await api.getConversations({ filter: "all", channelType: "instagram" })).items.map((c) => c.id)).toEqual(["cv4"]);
   });
 
-  it("деталі: held-повідомлення, failureCode, canReply для Instagram = channel_unsupported; чужий id = 404", async () => {
+  it("деталі: held-повідомлення, failureCode, Instagram відповідає у вікні 24 год; чужий id = 404", async () => {
     const { api } = make();
     const d3 = await api.getConversation("cv3");
     expect(d3.messages.filter((m) => m.status === "held")).toHaveLength(3);
     expect(d3.conversation.canReply).toBe(true);
     expect(d3.messages.map((m) => m.direction)).toContain("outbound");
     expect((await api.getConversation("cv5")).messages.find((m) => m.status === "failed")?.failureCode).toBe("bot_blocked");
-    expect((await api.getConversation("cv4")).conversation).toMatchObject({ canReply: false, replyBlockedReason: "channel_unsupported" });
+    expect((await api.getConversation("cv4")).conversation).toMatchObject({ canReply: true, textLimit: { max: 1000, unit: "utf8_bytes" } });
     expect(await code(api.getConversation("nope"))).toEqual({ status: 404, code: "conversation_not_found" });
   });
 
@@ -156,9 +156,10 @@ describe("mock inbox: reply, помилки й ліміти (§22.6.5)", () => {
     expect(await code(api.replyToConversation("cv1", "Інший текст", KEY))).toEqual({ status: 409, code: "idempotency_conflict" });
   });
 
-  it("Instagram -> 409 channel_unsupported; вимкнений Telegram -> 409 channel_inactive", async () => {
+  it("вимкнений Instagram і вимкнений Telegram -> 409 channel_inactive", async () => {
     const { api, channels } = make();
-    expect(await code(api.replyToConversation("cv4", "Привіт", KEY))).toEqual({ status: 409, code: "channel_unsupported" });
+    channels.find((c) => c.id === "ig")!.connected = false;
+    expect(await code(api.replyToConversation("cv4", "Привіт", KEY))).toEqual({ status: 409, code: "channel_inactive" });
     channels.find((c) => c.id === "tg")!.connected = false;
     expect(await code(api.replyToConversation("cv1", "Привіт", KEY))).toEqual({ status: 409, code: "channel_inactive" });
     expect((await api.getConversation("cv1")).conversation).toMatchObject({ canReply: false, replyBlockedReason: "channel_inactive" });

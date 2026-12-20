@@ -1,5 +1,6 @@
 import { BeautyApiError } from "@/features/beauty-auth/errors";
 import { todayInZone } from "../../beauty-shared/zone-time";
+import { MAX_CATEGORY_DEPTH, depthOf, moveProblem, pathOf } from "../inventory/categories";
 import {
   batchStatus,
   daysToExpiry,
@@ -13,6 +14,8 @@ import {
 import type {
   Batch,
   BatchQuery,
+  Category,
+  CategoryRequest,
   CostsAccess,
   InventoryScope,
   LocationSetting,
@@ -27,6 +30,7 @@ import type {
   Page,
   Product,
   ProductDetail,
+  ProductImage,
   ProductQuery,
   ProductRef,
   ProductRequest,
@@ -102,7 +106,9 @@ interface MovementRec {
   occurredAt: string;
   locationId: string;
   productId: string;
-  batchId: string;
+  batchId: string | null;
+  /** §32.17: рух нестачі / погашення нестачі (без партії). */
+  isShortage?: boolean;
   quantity: number;
   unitCost: number | null;
   reason: WriteOffReason | null;
@@ -123,16 +129,27 @@ interface OperationRec {
   receivedOn: string | null;
   note: string | null;
   stocktakeId: string | null;
+  appointmentId?: string | null;
 }
+interface CategoryRec {
+  id: string;
+  parentId: string | null;
+  name: string;
+  sortOrder: number;
+  isArchived: boolean;
+}
+const CATEGORY_LIMIT = 500;
 interface ProductRec {
   id: string;
   name: string;
   category: string | null;
+  categoryId: string | null;
   unit: StockUnit;
   barcode: string | null;
   purpose: Product["purpose"];
   supplierId: string | null;
   purchasePrice: number | null;
+  salePrice: number | null;
   minStock: number | null;
   trackExpiry: boolean;
   isActive: boolean;
@@ -150,7 +167,7 @@ interface StocktakeRec {
   createdAt: string;
   postedAt: string | null;
   cancelledAt: string | null;
-  lines: { productId: string; counted: number | null; expected: number | null; surplusExpiresOn: string | null }[];
+  lines: { productId: string; counted: number | null; expected: number | null; expectedShortage?: number | null; surplusExpiresOn: string | null }[];
 }
 
 export function createMockInventory(deps: InventoryMockDeps) {
@@ -197,7 +214,9 @@ export function createMockInventory(deps: InventoryMockDeps) {
   const nextId = (p: string) => `${p}${++seq}`;
   const suppliers: SupplierRec[] = [];
   const products: ProductRec[] = [];
+  const categories: CategoryRec[] = [];
   const settings = new Map<string, LocationSetting>();
+  const images = new Map<string, ProductImage[]>();
   const batches: BatchRec[] = [];
   const movements: MovementRec[] = [];
   const operations: OperationRec[] = [];
@@ -212,6 +231,9 @@ export function createMockInventory(deps: InventoryMockDeps) {
     return s ? { id: s.id, name: s.name } : null;
   };
   const productRef = (p: ProductRec): ProductRef => ({ id: p.id, name: p.name, unit: p.unit, purpose: p.purpose, category: p.category, barcode: p.barcode, isActive: p.isActive });
+  /** §32.17: нестача пари (заклад, товар); у демо - лише сид. */
+  const shortages = new Map<string, number>();
+  const shortageOf = (locationId: string, productId: string) => shortages.get(`${locationId}|${productId}`) ?? 0;
   const levelOf = (locationId: string, productId: string) =>
     fromMilli(batches.filter((b) => b.locationId === locationId && b.productId === productId).reduce((s, b) => s + toMilli(b.quantity), 0));
   const hasMovements = (productId: string) => movements.some((m) => m.productId === productId);
@@ -228,21 +250,46 @@ export function createMockInventory(deps: InventoryMockDeps) {
     writes.push(t);
   }
 
+  // ---------- дерево категорій ----------
+  const categoryById = (id: string) => categories.find((c) => c.id === id);
+  const toCategory = (c: CategoryRec): Category => ({
+    id: c.id,
+    parentId: c.parentId,
+    name: c.name,
+    sortOrder: c.sortOrder,
+    isArchived: c.isArchived,
+    productCount: products.filter((p) => p.categoryId === c.id).length,
+    childCount: categories.filter((x) => x.parentId === c.id).length,
+  });
+  const nextSortOrder = (parentId: string | null) => Math.max(0, ...categories.filter((c) => c.parentId === parentId).map((c) => c.sortOrder)) + 1;
+  function checkCategoryName(raw: string): string {
+    const name = (raw ?? "").trim();
+    if (name.length < 1 || name.length > 100) throw err(422, "invalid_name");
+    return name;
+  }
+  function assertCategoryNameFree(name: string, parentId: string | null, exceptId: string | null) {
+    if (categories.some((c) => c.id !== exceptId && c.parentId === parentId && norm(c.name) === norm(name))) throw err(409, "category_name_taken");
+  }
+
   // ---------- DTO ----------
   const toProduct = (p: ProductRec): Product => ({
     id: p.id,
     name: p.name,
     category: p.category,
+    categoryId: p.categoryId,
+    categoryPath: p.categoryId ? pathOf(categories, p.categoryId) || null : null,
     unit: p.unit,
     barcode: p.barcode,
     purpose: p.purpose,
     supplier: supplierRef(p.supplierId),
     ...(costs() !== "none" ? { purchasePrice: p.purchasePrice } : {}),
+    salePrice: p.salePrice,
     minStock: p.minStock,
     trackExpiry: p.trackExpiry,
     isActive: p.isActive,
     note: p.note,
     hasMovements: hasMovements(p.id),
+    imageUrl: (images.get(p.id) ?? [])[0]?.thumbUrl ?? null,
     createdAt: p.createdAt,
     updatedAt: p.updatedAt,
   });
@@ -275,6 +322,7 @@ export function createMockInventory(deps: InventoryMockDeps) {
     product: productRef(productById(m.productId)!),
     batchId: m.batchId,
     quantity: m.quantity,
+    isShortage: m.isShortage === true,
     ...(costs() !== "none" ? { unitCost: m.unitCost } : {}),
     reason: m.reason,
     note: m.note,
@@ -297,6 +345,7 @@ export function createMockInventory(deps: InventoryMockDeps) {
     createdAt: op.createdAt,
     createdBy: me,
     productCount: new Set(movements.filter((m) => m.operationId === op.id).map((m) => m.productId)).size,
+    appointmentId: op.appointmentId ?? null,
     ...(costs() !== "none" ? { totalCost: totalCost(op) } : {}),
   });
   const toOperation = (op: OperationRec): Operation => ({
@@ -383,11 +432,13 @@ export function createMockInventory(deps: InventoryMockDeps) {
         id: nextId("p"),
         name,
         category,
+        categoryId: null,
         unit,
         barcode: null,
         purpose,
         supplierId: suppliers[0]!.id,
         purchasePrice: null,
+        salePrice: null,
         minStock: null,
         trackExpiry: false,
         isActive: true,
@@ -399,12 +450,26 @@ export function createMockInventory(deps: InventoryMockDeps) {
       products.push(p);
       return p;
     };
-    const shampoo = mkP("Шампунь професійний 500 мл", "Догляд за волоссям", "pcs", "both", { barcode: "4820000000011", purchasePrice: 320, minStock: 6, trackExpiry: true });
+    const mkC = (name: string, parentId: string | null, sortOrder = 0) => {
+      const c: CategoryRec = { id: nextId("c"), parentId, name, sortOrder, isArchived: false };
+      categories.push(c);
+      return c;
+    };
+    const hair = mkC("Волосся", null, 1);
+    const dyes = mkC("Фарби", hair.id, 1);
+    const ammoniaFree = mkC("Безаміачні", dyes.id);
+    const shampoos = mkC("Шампуні", hair.id, 2);
+    const nails = mkC("Нігті", null, 2);
+    const gelPolish = mkC("Гель-лаки", nails.id);
+    const shampoo = mkP("Шампунь професійний 500 мл", "Догляд за волоссям", "pcs", "both", { barcode: "4820000000011", purchasePrice: 320, salePrice: 450, minStock: 6, trackExpiry: true });
     const dye = mkP("Фарба для волосся 60 мл", "Фарбування", "pcs", "salon_use", { purchasePrice: 140, minStock: 10, trackExpiry: true, supplierId: suppliers[1]!.id });
-    const gel = mkP("Гель-лак (база)", "Нігті", "pcs", "both", { barcode: "4820000000028", purchasePrice: 210, minStock: 4, supplierId: suppliers[1]!.id });
+    const gel = mkP("Гель-лак (база)", "Нігті", "pcs", "both", { barcode: "4820000000028", purchasePrice: 210, salePrice: 299.9, minStock: 4, supplierId: suppliers[1]!.id });
     const disinfect = mkP("Дезінфікуючий розчин", "Гігієна", "l", "salon_use", { purchasePrice: 95, minStock: 2.5, trackExpiry: true });
     const gloves = mkP("Рукавички одноразові (уп. 100 шт)", "Гігієна", "pack", "salon_use", { purchasePrice: 180, minStock: 20 });
-    const mask = mkP("Маска для обличчя", "Косметологія", "ml", "sale", { purchasePrice: 4.5, minStock: 1000, trackExpiry: true, supplierId: suppliers[1]!.id });
+    const mask = mkP("Маска для обличчя", "Косметологія", "ml", "sale", { purchasePrice: 4.5, salePrice: 9, minStock: 1000, trackExpiry: true, supplierId: suppliers[1]!.id });
+    shampoo.categoryId = shampoos.id;
+    dye.categoryId = ammoniaFree.id;
+    gel.categoryId = gelPolish.id;
     mkP("Віск для депіляції", "Депіляція", "g", "salon_use", { purchasePrice: 0.6, minStock: 0 });
     mkP("Знятий з виробництва крем", "Косметологія", "pcs", "sale", { isActive: false });
 
@@ -426,6 +491,10 @@ export function createMockInventory(deps: InventoryMockDeps) {
       { p: gel, qty: 9 },
       { p: gloves, qty: 30 },
     ], 25);
+    // нестача (§32.17): автосписання «Дезінфікуючий розчин» у закладі P без залишку -> сальдо −0,3 л
+    const sop = newOperation({ kind: "service_consumption", locationId: P, appointmentId: "demo-appt" }, now() - 2 * DAY);
+    pushMovement(sop, { type: "service_consumption", locationId: P, productId: disinfect.id, batchId: null, isShortage: true, quantity: -0.3, unitCost: null, reason: null, counterpartLocationId: null }, now() - 2 * DAY);
+    shortages.set(`${P}|${disinfect.id}`, 0.3);
     // списання: відображається в журналі рухів
     const wo = newOperation({ kind: "write_off", locationId: C, reason: "damaged", note: "Розбита пляшка" }, now() - 10 * DAY);
     const sb = batches.find((b) => b.locationId === C && b.productId === shampoo.id && b.lotNumber === "SH-0412")!;
@@ -485,11 +554,127 @@ export function createMockInventory(deps: InventoryMockDeps) {
       const locationSettings = scopeLocations()
         .map((l) => settings.get(settingKey(id, l.id)))
         .filter((x): x is LocationSetting => x !== undefined);
-      return wait({ ...toProduct(p), locationSettings });
+      return wait({ ...toProduct(p), locationSettings, images: images.get(id) ?? [] });
     },
 
-    async getInventoryCategories(): Promise<string[]> {
-      return wait([...new Set(products.map((p) => p.category).filter((c): c is string => !!c))].sort());
+    // Фото (§33.22): у демо файл показується через object URL (або прозорий gif поза браузером), без обробки.
+    async addProductImage(productId: string, file: File): Promise<ProductImage> {
+      requireCatalog();
+      rateLimit();
+      if (!productById(productId)) throw err(404, "product_not_found");
+      if (file.size > 10 * 1024 * 1024) throw err(413, "file_too_large");
+      if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) throw err(415, "unsupported_image_type");
+      const list = images.get(productId) ?? [];
+      if (list.length >= 8) throw err(422, "too_many_images", { limit: 8 });
+      const url = typeof URL.createObjectURL === "function" ? URL.createObjectURL(file) : "data:image/gif;base64,R0lGODlhAQABAAAAACw=";
+      const img: ProductImage = { id: nextId("img"), url, thumbUrl: url, width: 800, height: 800, sizeBytes: file.size, sortOrder: list.length, createdAt: iso() };
+      images.set(productId, [...list, img]);
+      return wait(img);
+    },
+
+    async deleteProductImage(productId: string, imageId: string): Promise<void> {
+      requireCatalog();
+      rateLimit();
+      if (!productById(productId)) throw err(404, "product_not_found");
+      const list = images.get(productId) ?? [];
+      if (!list.some((i) => i.id === imageId)) throw err(404, "product_image_not_found");
+      images.set(productId, list.filter((i) => i.id !== imageId).map((i, n) => ({ ...i, sortOrder: n })));
+      return wait(undefined);
+    },
+
+    async reorderProductImages(productId: string, imageIds: string[]): Promise<ProductImage[]> {
+      requireCatalog();
+      rateLimit();
+      if (!productById(productId)) throw err(404, "product_not_found");
+      const list = images.get(productId) ?? [];
+      const same = imageIds.length === list.length && new Set(imageIds).size === list.length && imageIds.every((id) => list.some((i) => i.id === id));
+      if (!same) throw err(422, "invalid_image_order");
+      const next = imageIds.map((id, n) => ({ ...list.find((i) => i.id === id)!, sortOrder: n }));
+      images.set(productId, next);
+      return wait(next);
+    },
+
+    async getInventoryCategories(includeArchived = false): Promise<Category[]> {
+      return wait(categories.filter((c) => includeArchived || !c.isArchived).map(toCategory));
+    },
+
+    async createInventoryCategory(r: CategoryRequest): Promise<Category> {
+      requireCatalog();
+      rateLimit();
+      const name = checkCategoryName(r.name);
+      const parentId = r.parentId ?? null;
+      if (parentId !== null) {
+        const parent = categoryById(parentId);
+        if (!parent) throw err(422, "category_not_found");
+        if (parent.isArchived) throw err(422, "category_archived");
+        if (depthOf(categories, parentId) >= MAX_CATEGORY_DEPTH) throw err(422, "category_depth");
+      }
+      if (categories.length >= CATEGORY_LIMIT) throw err(422, "category_limit");
+      assertCategoryNameFree(name, parentId, null);
+      const c: CategoryRec = { id: nextId("c"), parentId, name, sortOrder: r.sortOrder ?? nextSortOrder(parentId), isArchived: false };
+      categories.push(c);
+      return wait(toCategory(c));
+    },
+
+    async updateInventoryCategory(id: string, r: { name: string; sortOrder?: number }): Promise<Category> {
+      requireCatalog();
+      rateLimit();
+      const c = categoryById(id);
+      if (!c) throw err(404, "category_not_found");
+      const name = checkCategoryName(r.name);
+      assertCategoryNameFree(name, c.parentId, c.id);
+      c.name = name;
+      if (r.sortOrder !== undefined) c.sortOrder = r.sortOrder;
+      return wait(toCategory(c));
+    },
+
+    async moveInventoryCategory(id: string, r: { parentId?: string | null; sortOrder?: number }): Promise<Category> {
+      requireCatalog();
+      rateLimit();
+      const c = categoryById(id);
+      if (!c) throw err(404, "category_not_found");
+      const parentId = r.parentId ?? null;
+      if (parentId !== null) {
+        const parent = categoryById(parentId);
+        if (!parent) throw err(422, "category_not_found");
+        if (parent.isArchived) throw err(422, "category_archived");
+      }
+      const problem = moveProblem(categories, id, parentId);
+      if (problem) throw err(422, problem);
+      assertCategoryNameFree(c.name, parentId, c.id);
+      c.parentId = parentId;
+      c.sortOrder = r.sortOrder ?? nextSortOrder(parentId);
+      return wait(toCategory(c));
+    },
+
+    async archiveInventoryCategory(id: string): Promise<Category> {
+      requireCatalog();
+      rateLimit();
+      const c = categoryById(id);
+      if (!c) throw err(404, "category_not_found");
+      c.isArchived = true;
+      return wait(toCategory(c));
+    },
+
+    async unarchiveInventoryCategory(id: string): Promise<Category> {
+      requireCatalog();
+      rateLimit();
+      const c = categoryById(id);
+      if (!c) throw err(404, "category_not_found");
+      const parent = c.parentId ? categoryById(c.parentId) : undefined;
+      if (parent?.isArchived) throw err(422, "category_archived");
+      c.isArchived = false;
+      return wait(toCategory(c));
+    },
+
+    async deleteInventoryCategory(id: string): Promise<void> {
+      requireCatalog();
+      rateLimit();
+      const c = categoryById(id);
+      if (!c) throw err(404, "category_not_found");
+      if (categories.some((x) => x.parentId === id) || products.some((p) => p.categoryId === id)) throw err(409, "category_not_empty");
+      categories.splice(categories.indexOf(c), 1);
+      return wait(undefined);
     },
 
     async createInventoryProduct(r: ProductRequest): Promise<Product> {
@@ -500,11 +685,13 @@ export function createMockInventory(deps: InventoryMockDeps) {
         id: nextId("p"),
         name: "",
         category: null,
+        categoryId: null,
         unit: r.unit,
         barcode: null,
         purpose: r.purpose,
         supplierId: null,
         purchasePrice: null,
+        salePrice: null,
         minStock: null,
         trackExpiry: r.trackExpiry === true,
         isActive: true,
@@ -593,6 +780,8 @@ export function createMockInventory(deps: InventoryMockDeps) {
         .map((p): StockRow => {
           const own = batches.filter((b) => b.locationId === loc.id && b.productId === p.id && b.quantity > 0);
           const quantity = levelOf(loc.id, p.id);
+          const shortage = shortageOf(loc.id, p.id);
+          const balance = fromMilli(toMilli(quantity) - toMilli(shortage));
           const min = effectiveMin(p, loc.id);
           const expiries = own.map((b) => b.expiresOn).filter((d): d is string => d !== null).sort();
           const sumBy = (st: "expired" | "expiring") => fromMilli(own.filter((b) => batchStatus(b, today, q.expiringWithinDays ?? EXPIRING_SOON_DAYS) === st).reduce((a, b) => a + toMilli(b.quantity), 0));
@@ -602,7 +791,9 @@ export function createMockInventory(deps: InventoryMockDeps) {
             locationId: loc.id,
             quantity,
             minStock: min,
-            isLow: isLow(quantity, min),
+            shortageQuantity: shortage,
+            balance,
+            isLow: isLow(balance, min),
             isEnabled: enabledAt(p, loc.id),
             nearestExpiresOn: expiries[0] ?? null,
             expiredQuantity: sumBy("expired"),
@@ -627,7 +818,7 @@ export function createMockInventory(deps: InventoryMockDeps) {
       const locs = scopeLocations();
       const s = norm(q.search ?? "");
       const rows = products
-        .filter((p) => p.isActive || locs.some((l) => levelOf(l.id, p.id) > 0))
+        .filter((p) => p.isActive || locs.some((l) => levelOf(l.id, p.id) > 0 || shortageOf(l.id, p.id) > 0))
         .filter((p) => !s || norm(p.name).includes(s) || norm(p.barcode ?? "").includes(s))
         .filter((p) => !q.category || p.category === q.category)
         .filter((p) => !q.purpose || p.purpose === q.purpose)
@@ -635,13 +826,16 @@ export function createMockInventory(deps: InventoryMockDeps) {
         .map((p) => {
           const per = locs.map((l) => {
             const quantity = levelOf(l.id, p.id);
-            return { locationId: l.id, quantity, isLow: isLow(quantity, effectiveMin(p, l.id)) };
+            const shortageQuantity = shortageOf(l.id, p.id);
+            const balance = fromMilli(toMilli(quantity) - toMilli(shortageQuantity));
+            return { locationId: l.id, quantity, shortageQuantity, balance, isLow: isLow(balance, effectiveMin(p, l.id)) };
           });
           const own = batches.filter((b) => b.productId === p.id && b.quantity > 0 && locs.some((l) => l.id === b.locationId));
           const priced = own.filter((b) => b.unitCost !== null);
           return {
             product: productRef(p),
             totalQuantity: fromMilli(per.reduce((a, x) => a + toMilli(x.quantity), 0)),
+            totalShortage: fromMilli(per.reduce((a, x) => a + toMilli(x.shortageQuantity), 0)),
             isLowAnywhere: per.some((x) => x.isLow),
             locations: per,
             ...(costs() !== "none"
@@ -946,6 +1140,13 @@ export function createMockInventory(deps: InventoryMockDeps) {
         const p = productById(l.productId)!;
         const level = levelOf(loc.id, p.id);
         l.expected = level;
+        const sh = shortageOf(loc.id, p.id);
+        l.expectedShortage = sh;
+        if (sh > 0) {
+          op ??= newOperation({ kind: "stocktake", locationId: loc.id, stocktakeId: st.id, note: st.note });
+          pushMovement(op, { type: "stocktake_adjust", locationId: loc.id, productId: p.id, batchId: null, isShortage: true, quantity: sh, unitCost: null, reason: null, counterpartLocationId: null });
+          shortages.delete(`${loc.id}|${p.id}`);
+        }
         const diff = toMilli(l.counted!) - toMilli(level);
         if (diff === 0) continue;
         op ??= newOperation({ kind: "stocktake", locationId: loc.id, stocktakeId: st.id, note: st.note });
@@ -1010,8 +1211,9 @@ export function createMockInventory(deps: InventoryMockDeps) {
           return {
             product: productRef(p),
             expectedQuantity: expected,
+            expectedShortage: s.status === "draft" ? shortageOf(s.locationId, p.id) : (l.expectedShortage ?? 0),
             countedQuantity: l.counted,
-            difference: l.counted === null || expected === null ? null : fromMilli(toMilli(l.counted) - toMilli(expected)),
+            difference: l.counted === null || expected === null ? null : fromMilli(toMilli(l.counted) - (toMilli(expected) - toMilli(s.status === "draft" ? shortageOf(s.locationId, p.id) : (l.expectedShortage ?? 0)))),
             surplusExpiresOn: l.surplusExpiresOn,
           };
         })
@@ -1032,25 +1234,39 @@ export function createMockInventory(deps: InventoryMockDeps) {
   function applyProduct(p: ProductRec, r: ProductRequest, isUpdate: boolean) {
     const name = (r.name ?? "").trim();
     if (name.length < 1 || name.length > 200) throw err(422, "invalid_name");
-    const category = (r.category ?? "").trim();
-    if (category.length > 100) throw err(422, "invalid_category");
+    // Дерево: `categoryId` відсутнє = без змін; `null` = очистити. Архівну категорію можна лише лишити як є.
+    let categoryId = p.categoryId;
+    if (r.categoryId !== undefined) {
+      if (r.categoryId === null) categoryId = null;
+      else {
+        const c = categoryById(r.categoryId);
+        if (!c) throw err(422, "category_not_found");
+        if (c.isArchived && r.categoryId !== p.categoryId) throw err(422, "category_archived");
+        categoryId = r.categoryId;
+      }
+    }
     if (!["pcs", "ml", "g", "l", "kg", "pack"].includes(r.unit)) throw err(422, "invalid_unit");
     if (isUpdate && r.unit !== p.unit && hasMovements(p.id)) throw err(422, "unit_locked");
     const barcode = (r.barcode ?? "").trim();
     if (barcode && !/^[0-9A-Za-z._-]{1,64}$/.test(barcode)) throw err(422, "invalid_barcode");
     if (!["sale", "salon_use", "both"].includes(r.purpose)) throw err(422, "invalid_purpose");
     if (r.purchasePrice !== undefined && r.purchasePrice !== null && (r.purchasePrice < 0 || r.purchasePrice > 1_000_000 || !decimalsOk(r.purchasePrice, 2))) throw err(422, "invalid_price");
+    const sold = r.purpose !== "salon_use";
+    const salePrice = sold ? (r.salePrice ?? null) : null;
+    if (sold && salePrice === null) throw err(422, "sale_price_required");
+    if (salePrice !== null && (salePrice < 0 || salePrice > 1_000_000 || !decimalsOk(salePrice, 2))) throw err(422, "invalid_price");
     if (r.minStock !== undefined && r.minStock !== null) checkMinStock(r.minStock, r.unit);
     if ((r.note ?? "").trim().length > 500) throw err(422, "invalid_note");
     if (r.supplierId && !suppliers.some((s) => s.id === r.supplierId)) throw err(404, "supplier_not_found");
     if (barcode && products.some((x) => x.id !== p.id && x.barcode === barcode)) throw err(409, "barcode_taken");
     p.name = name;
-    p.category = category || null;
+    p.categoryId = categoryId;
     p.unit = r.unit;
     p.barcode = barcode || null;
     p.purpose = r.purpose;
     p.supplierId = r.supplierId || null;
     if (r.purchasePrice !== undefined && r.purchasePrice !== null) p.purchasePrice = r.purchasePrice;
+    p.salePrice = salePrice;
     p.minStock = r.minStock ?? null;
     if (r.trackExpiry !== undefined && r.trackExpiry !== null) p.trackExpiry = r.trackExpiry;
     if (isUpdate && r.isActive !== undefined && r.isActive !== null) p.isActive = r.isActive;
@@ -1075,7 +1291,40 @@ export function createMockInventory(deps: InventoryMockDeps) {
     if (isUpdate && r.isActive !== undefined && r.isActive !== null) s.isActive = r.isActive;
   }
 
+  peeks.set(api, () => {
+    const out: AlertSeed = { lows: [], expiring: [], shortages: [] };
+    for (const l of allLocations().filter((x) => x.isActive !== false)) {
+      const today = todayOf(l);
+      for (const p of products.filter((x) => x.isActive && enabledAt(x, l.id))) {
+        const quantity = levelOf(l.id, p.id);
+        const balance = fromMilli(toMilli(quantity) - toMilli(shortageOf(l.id, p.id)));
+        const min = effectiveMin(p, l.id);
+        const has = batches.some((b) => b.locationId === l.id && b.productId === p.id) || shortageOf(l.id, p.id) > 0;
+        if (has && min !== null && isLow(balance, min)) out.lows.push({ location: { id: l.id, name: l.name }, product: productRef(p), balance, threshold: min });
+      }
+      for (const b of batches.filter((x) => x.locationId === l.id && x.quantity > 0 && x.expiresOn)) {
+        const days = daysToExpiry(b.expiresOn, today);
+        if (days !== null && days <= EXPIRING_SOON_DAYS) out.expiring.push({ location: { id: l.id, name: l.name }, product: productRef(productById(b.productId)!), batchId: b.id, expiresOn: b.expiresOn!, lotNumber: b.lotNumber, quantity: b.quantity, days });
+      }
+    }
+    for (const [key, qty] of shortages) {
+      const [lid, pid] = key.split("|") as [string, string];
+      const m = movements.find((x) => x.isShortage && x.locationId === lid && x.productId === pid && x.type === "service_consumption");
+      const l = locationById(lid);
+      if (m && l) out.shortages.push({ location: { id: l.id, name: l.name }, product: productRef(productById(pid)!), operationId: m.operationId, quantity: qty });
+    }
+    return out;
+  });
   return api;
 }
+
+/** Знімок для демо-сповіщень (§32.19): те, що воркер знайшов би в поточному стані складу, без урахування ролі. */
+export interface AlertSeed {
+  lows: { location: NamedRef; product: ProductRef; balance: number; threshold: number }[];
+  expiring: { location: NamedRef; product: ProductRef; batchId: string; expiresOn: string; lotNumber: string | null; quantity: number; days: number }[];
+  shortages: { location: NamedRef; product: ProductRef; operationId: string; quantity: number }[];
+}
+const peeks = new WeakMap<object, () => AlertSeed>();
+export const peekInventory = (api: object): AlertSeed => peeks.get(api)?.() ?? { lows: [], expiring: [], shortages: [] };
 
 export type MockInventory = ReturnType<typeof createMockInventory>;

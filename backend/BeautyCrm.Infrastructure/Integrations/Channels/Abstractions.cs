@@ -1,3 +1,4 @@
+using BeautyCrm.Infrastructure.AI.Beauty.Conversations;
 using System.Security.Cryptography;
 using System.Text;
 
@@ -54,6 +55,9 @@ public sealed record InboundMessage(
     /// </summary>
     public double? TransientLatitude { get; init; }
     public double? TransientLongitude { get; init; }
+
+    /// <summary>Повідомлення з ознаками пересилання (forward_origin/forward_*/via_bot). Використовується guard-ом службових чатів (L1).</summary>
+    public bool Forwarded { get; init; }
 
     /// <summary>Callback, який не зберігається (група, бот, inline_message_id, chat.id != from.id, без data): лише ack.</summary>
     public bool AckOnly { get; init; }
@@ -225,22 +229,25 @@ public sealed record ChatReplyKeyboard(
     IReadOnlyList<IReadOnlyList<ChatReplyButton>> Rows, bool OneTime = true, bool Resize = true, string? Placeholder = null)
 {
     public const int MaxRows = 2, MaxButtons = 4, MaxLabel = 32, MaxPlaceholder = 64;
-    public const string ShareContactLabel = "📱 Поділитися контактом";
-    public const string DeclineLabel = "Не треба";
     public const string DefaultPlaceholder = "+380XXXXXXXXX";
+    // Підписи беруться зі словників BeautyCrm.Infrastructure.AI.Beauty.Conversations.ChatStrings за мовою чату (btn.*).
+    public static string ShareContactLabel(string? lang) => ChatStrings.Get(lang, "btn.share_contact");
+    public static string DeclineLabel(string? lang) => ChatStrings.Get(lang, "btn.no_need");
     /// <summary>TASK-837 (§28.9): підписи гео-клавіатури кроку закладу.</summary>
-    public const string ShareLocationLabel = "📍 Поділитись локацією";
-    public const string DeclineLocationLabel = "Обрати зі списку";
+    public static string ShareLocationLabel(string? lang) => ChatStrings.Get(lang, "btn.share_location");
+    public static string DeclineLocationLabel(string? lang) => ChatStrings.Get(lang, "btn.decline_location");
+    /// <summary>Текст збігається з підписом «Обрати зі списку» у БУДЬ-ЯКІЙ мові (клавіатура могла бути показана до зміни мови).</summary>
+    public static IEnumerable<string> DeclineLocationLabels() => ChatStrings.AllLanguages("btn.decline_location");
 
     /// <summary>[📍 Поділитись локацією] / [Обрати зі списку], one_time + resize (§28.9). Окремим повідомленням: Telegram не дозволяє inline і reply разом.</summary>
-    public static ChatReplyKeyboard LocationRequest() => new(
-        [[new ChatReplyButton(ShareLocationLabel, RequestLocation: true)], [new ChatReplyButton(DeclineLocationLabel)]], OneTime: true, Resize: true);
+    public static ChatReplyKeyboard LocationRequest(string? lang) => new(
+        [[new ChatReplyButton(ShareLocationLabel(lang), RequestLocation: true)], [new ChatReplyButton(DeclineLocationLabel(lang))]], OneTime: true, Resize: true);
 
     /// <summary>Типова клавіатура питання про телефон: [📱 Поділитися контактом] / [Не треба], one_time + resize (§25.6).</summary>
-    public static ChatReplyKeyboard ContactRequest(bool withDecline = true) => new(
+    public static ChatReplyKeyboard ContactRequest(string? lang, bool withDecline = true) => new(
         withDecline
-            ? [[new ChatReplyButton(ShareContactLabel, true)], [new ChatReplyButton(DeclineLabel)]]
-            : [[new ChatReplyButton(ShareContactLabel, true)]],
+            ? [[new ChatReplyButton(ShareContactLabel(lang), true)], [new ChatReplyButton(DeclineLabel(lang))]]
+            : [[new ChatReplyButton(ShareContactLabel(lang), true)]],
         OneTime: true, Resize: true, Placeholder: DefaultPlaceholder);
 
     private static int Cp(string s) => s.EnumerateRunes().Count();
@@ -376,17 +383,25 @@ public static class ChannelSendCodes
     public const string ChatNotFound = "chat_not_found";
     public const string ChannelInactive = "channel_inactive";
     public const string TokenMissing = "token_missing";
+    /// <summary>§36.7/§36.8: вікно відповіді каналу закрите.</summary>
+    public const string ReplyWindowClosed = "reply_window_closed";
     /// <summary>Невідомий/некласифікований збій: API віддає цей код замість сирого last_error.</summary>
     public const string SendFailed = "send_failed";
+    /// <summary>§36.8: провайдер відхилив токен (Telegram 401, Meta 401 / error.code 190).</summary>
+    public const string TokenInvalid = "token_invalid";
     /// <summary>Лише для editMessageReplyMarkup (TASK-750): не помилка надсилання, у beauty_messages.last_error не потрапляє.</summary>
     public const string MessageNotModified = "message_not_modified";
     public const string MessageNotFound = "message_not_found";
 
-    public static bool IsKnown(string? code) => code is BotBlocked or ChatNotFound or ChannelInactive or TokenMissing;
+    public static bool IsKnown(string? code) => code is BotBlocked or ChatNotFound or ChannelInactive or TokenMissing or ReplyWindowClosed or TokenInvalid;
 }
 
 /// <summary>Failure that may succeed on retry (5xx, 429, network).</summary>
-public class TransientChannelException(string message, Exception? inner = null) : Exception(message, inner);
+public class TransientChannelException(string message, Exception? inner = null) : Exception(message, inner)
+{
+    /// <summary>Пауза, яку просить провайдер (Telegram parameters.retry_after), секунди.</summary>
+    public int? RetryAfterSec { get; init; }
+}
 
 internal static class Crypto
 {

@@ -1,9 +1,13 @@
 import type { ChannelConfig, PreviewMessage } from "../types";
 
-/** Чиста функція попереднього перегляду розмови за налаштуваннями каналу. */
-export function buildChannelPreview(c: ChannelConfig): PreviewMessage[] {
+/**
+ * Чиста функція попереднього перегляду розмови за налаштуваннями каналу. Репліки нижче - те, що бачить КЛІЄНТ
+ * (мова каналів не залежить від мови адмінки, ADR-030 Q8), тому не перекладаються. `connectFirst` - підказка UI.
+ */
+/* eslint-disable no-restricted-syntax */
+export function buildChannelPreview(c: ChannelConfig, connectFirst: string): PreviewMessage[] {
   if (!c.connected) {
-    return [{ from: "bot", text: "Підключіть канал, щоб побачити, як виглядатиме розмова." }];
+    return [{ from: "bot", text: connectFirst }];
   }
   if (!c.ai) {
     return [
@@ -26,9 +30,3 @@ export function buildChannelPreview(c: ChannelConfig): PreviewMessage[] {
     { from: "bot", text: "900 ₴, триває 1 г 30 хв. Записатися можна на нашому сайті, або напишіть, і менеджер допоможе." },
   ];
 }
-
-export const AI_MODES: { id: ChannelConfig["mode"]; label: string; hint: string }[] = [
-  { id: "suggest", label: "Тільки підказує", hint: "AI готує чернетку, а надсилає її людина." },
-  { id: "confirm", label: "Готує, я підтверджую", hint: "AI пише відповідь і створює запис, але чекає вашого підтвердження." },
-  { id: "auto", label: "Відповідає сам", hint: "AI самостійно відповідає й записує в межах ваших правил, складні випадки передає менеджеру." },
-];

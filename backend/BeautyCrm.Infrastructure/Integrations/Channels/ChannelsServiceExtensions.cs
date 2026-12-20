@@ -1,3 +1,4 @@
+using BeautyCrm.Application.Features.BeautyChannels;
 using BeautyCrm.Infrastructure.Integrations.Channels.Inbox;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -23,8 +24,23 @@ public static class ChannelsServiceExtensions
         else
         {
             services.AddSingleton<IChannelAdapter>(sp => new TelegramAdapter(new HttpClient(), sp.GetRequiredService<IChannelCredentialsProvider>()));
-            services.AddSingleton<IChannelAdapter>(sp => new InstagramAdapter(new HttpClient(), sp.GetRequiredService<IChannelCredentialsProvider>()));
+            services.AddSingleton<IChannelAdapter>(sp => new InstagramAdapter(new HttpClient(), sp.GetRequiredService<IChannelCredentialsProvider>(),
+                sp.GetRequiredService<MetaPlatformOptions>().GraphApiVersion));
         }
+        services.TryAddSingleton(sp => MetaPlatformOptions.Read(sp.GetRequiredService<IConfiguration>()));
+        // Підключення каналу (§36.3): whoami, setWebhook, subscribed_apps. HttpClient без IHttpClientFactory: URL з токеном не логується.
+        services.TryAddSingleton(_ => new ChannelProviderHttp(new HttpClient()));
+        if (useMocks)
+        {
+            services.TryAddSingleton<IChannelAccountVerifier, MockChannelAccountVerifier>();
+            services.TryAddSingleton<IChannelWebhookRegistrar, NoopChannelWebhookRegistrar>();
+        }
+        else
+        {
+            services.TryAddSingleton<IChannelAccountVerifier, HttpChannelAccountVerifier>();
+            services.TryAddScoped<IChannelWebhookRegistrar, HttpChannelWebhookRegistrar>();
+        }
+        services.TryAddScoped<MetaWebhookService>(); // §36.4: спільний webhook Meta
         services.AddSingleton<IChannelAdapter, ViberAdapter>();
         services.AddSingleton<IChannelAdapter, WhatsAppAdapter>();
         services.AddSingleton<IChannelAdapter, MessengerAdapter>();
@@ -63,6 +79,14 @@ public static class ChannelsServiceExtensions
         services.TryAddSingleton(sp => InboxOptions.Read(sp.GetRequiredService<IConfiguration>()));
         services.TryAddSingleton<InboxThrottle>();
         services.TryAddScoped<InboxService>();
+        // Склад, етап 2b (ADR-025 §12, §32.24): прив'язка Telegram власника, guard вхідних (працює незалежно від прапора).
+        services.TryAddSingleton(sp => StaffTelegramOptions.Read(sp.GetRequiredService<IConfiguration>(), sp.GetService<Microsoft.Extensions.Hosting.IHostEnvironment>()));
+        services.AddHostedService<StaffTelegramStartupGuard>();
+        services.TryAddSingleton<StaffTelegramLimits>();
+        services.TryAddSingleton<IStaffTelegramTransport, AdapterStaffTelegramTransport>();
+        services.TryAddScoped<StaffChatCodec>();
+        services.TryAddScoped<StaffTelegramLinkService>();
+        services.TryAddScoped<IStaffChatGate, StaffChatGate>();
         return services;
     }
 }

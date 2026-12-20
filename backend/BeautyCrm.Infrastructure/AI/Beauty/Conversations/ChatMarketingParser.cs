@@ -10,13 +10,13 @@ namespace BeautyCrm.Infrastructure.AI.Beauty.Conversations;
 /// </summary>
 public static partial class ChatMarketingParser
 {
-    private static readonly HashSet<string> MenuWords = new(StringComparer.Ordinal) { "акції", "розсилки", "новини й акції" };
-    private static readonly HashSet<string> OffWords = new(StringComparer.Ordinal) { "не надсилати акції", "без акцій" };
+    private static readonly HashSet<string> MenuWords = new(StringComparer.Ordinal) { "акції", "розсилки", "новини й акції", "offers", "promotions", "newsletter", "offers and news" };
+    private static readonly HashSet<string> OffWords = new(StringComparer.Ordinal) { "не надсилати акції", "без акцій", "stop offers", "no offers", "unsubscribe" };
 
     /// <summary>Тіло повідомлення замість коду купона у збереженому вхідному (код не лишається в історії LLM / inbox / логах).</summary>
     public const string CodeBodyRedacted = "[код купона]";
 
-    [GeneratedRegex(@"^\s*(?:код|промокод|купон)\s*:?\s*(?<rest>.*)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Singleline)]
+    [GeneratedRegex(@"^\s*(?:код|промокод|купон|code|promo|promo code|coupon)\s*:?\s*(?<rest>.*)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Singleline)]
     private static partial Regex PrefixRx();
 
     [GeneratedRegex(@"^[A-Za-z0-9 -]{4,24}$", RegexOptions.CultureInvariant)]

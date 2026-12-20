@@ -1,3 +1,4 @@
+using BeautyCrm.Api.Payments;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using BeautyCrm.Api.Auth;
 using BeautyCrm.Api.Auth.ControlPlane;
@@ -54,10 +55,14 @@ builder.Services
     .AddBeautyAi()
     .AddBeautyAiSecretsStartupCheck() // keyring ключів ШІ (Ai:Secrets:*): валідація лише логується, старт не ламає
     .AddBeautyApplication()
+    .AddBeautyPayments(builder.Configuration) // ADR-028: Payments:Provider=mock|monobank (тестовий режим); підміняє mock IPaymentService
     .AddBeautyAuthData()
-    .AddBeautyAuthApi(builder.Configuration) // JWT, ролі, rate limit; без Auth:JwtSigningKey додаток не стартує
+    .AddBeautyAuthApi(builder.Configuration, builder.Environment) // JWT, ролі, rate limit; без Auth:JwtSigningKey додаток не стартує
+    .AddBeautyWebhookRateLimit(builder.Configuration) // /api/beauty/webhooks/* за IP (§36.4)
     .AddBeautyAiApi(builder.Configuration) // налаштування ШІ (TASK-716): ліміт ключів, мапінг винятків ШІ, swagger-фільтр секрету
     .AddBeautyPublicBookingApi(builder.Configuration, builder.Environment) // публічний запис /api/public/{slug} (TASK-688)
+    .AddBeautyProductOrdersApi(builder.Configuration, builder.Environment) // замовлення товарів клієнтами (ADR-026, §33)
+    .AddBeautyMediaApi(builder.Configuration, builder.Environment) // зображення товарів (ADR-027, §33.22)
     .AddBeautyAnalyticsApi(builder.Configuration); // ліміт деталей аналітики на користувача (TASK-764, §24.2)
 // Купони (TASK-778, §26.2): ліміти спроб і строк утримання пропозиції з конфігу (Coupons:*); значення обмежуються в CouponOptions
 builder.Services.Replace(ServiceDescriptor.Singleton(new BeautyCrm.Application.Features.BeautyCoupons.CouponOptions
@@ -105,6 +110,9 @@ if (args.Length > 0 && args[0] == AiSecretsCli.Command)
     return;
 }
 
+// F-13: фіктивний bcrypt-хеш того самого cost створюється на старті (а не в першому запиті входу)
+_ = app.Services.GetRequiredService<BeautyCrm.Application.Features.BeautyAuth.LoginDummyHash>();
+
 app.UseBeautyForwardedHeaders(); // лише довірені проксі (Beauty:TrustedProxies); першим, щоб IP/схема були справжніми далі
 app.UseBeautySecurityHeaders(app.Environment);
 app.UseBeautyAiNoStore(); // Cache-Control: no-store на /ai/settings*, /ai/models, /ai/usage
@@ -128,6 +136,7 @@ app.UseMiddleware<AccessContextMiddleware>(); // ADR-023 §30.5 п.4: роль/�
 app.UseAuthorization();
 
 app.MapControllers();
+app.MapBeautyPublicMedia(); // GET|HEAD /api/public/media/p/{file}: файли за випадковим ключем, без БД (ADR-027 §2.3)
 app.MapBeautyHealth(); // /healthz (liveness), /readyz (БД): анонімні, без деталей (TASK-800)
 
 app.Run();

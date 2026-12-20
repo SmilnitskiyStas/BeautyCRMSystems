@@ -2,13 +2,12 @@ import { Pressable, StyleSheet, Text, View } from "react-native";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import type { DayAvailability } from "@beauty/booking-core";
-import { uk } from "@/i18n/uk";
+import { list, tr } from "@/i18n";
 import { buildMonthGrid, type CalendarCell, monthBounds, shiftMonth } from "@/lib/calendar";
 import { longDate } from "@/lib/dates";
 import { colors, fonts, radius, space, TOUCH } from "@/theme";
 
-const WEEK_HEAD = [1, 2, 3, 4, 5, 6, 0].map((i) => uk.weekdaysShort[i]); // пн..нд
-const TINT = "#EBDDE7";
+const weekHead = () => [1, 2, 3, 4, 5, 6, 0].map((i) => list("weekdaysShort")[i]); // пн..нд / Mon..Sun
 
 /** Місячна сітка (пн-нд) зі станами доступності; навігація місяців у межах завантажених даних. */
 export function MonthCalendar({
@@ -44,7 +43,7 @@ export function MonthCalendar({
         >
           <Text style={s.navText}>‹</Text>
         </Pressable>
-        <Text accessibilityRole="header" style={s.title}>{`${uk.monthsNominative[m - 1]} ${y}`}</Text>
+        <Text accessibilityRole="header" style={s.title}>{tr("dates.monthYear", { month: list("monthsNominative")[m - 1], year: y })}</Text>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={t("time.nextMonth")}
@@ -57,7 +56,7 @@ export function MonthCalendar({
         </Pressable>
       </View>
       <View style={s.row}>
-        {WEEK_HEAD.map((w) => (
+        {weekHead().map((w) => (
           <Text key={w} style={s.head}>
             {w}
           </Text>
@@ -149,7 +148,7 @@ const s = StyleSheet.create({
   head: { flex: 1, textAlign: "center", fontFamily: fonts.bodyMedium, fontSize: 12, color: colors.muted, paddingVertical: space.xs },
   cellBox: { flex: 1, minHeight: TOUCH, alignItems: "center", justifyContent: "center", padding: 1 },
   cell: { width: "100%", minHeight: TOUCH - 2, borderRadius: radius.md, alignItems: "center", justifyContent: "center" },
-  cAvail: { backgroundColor: TINT, borderWidth: 1, borderColor: colors.primary },
+  cAvail: { backgroundColor: colors.tint, borderWidth: 1, borderColor: colors.primary },
   cOn: { backgroundColor: colors.primary },
   cFull: { backgroundColor: colors.bg },
   cClosed: { backgroundColor: "transparent" },

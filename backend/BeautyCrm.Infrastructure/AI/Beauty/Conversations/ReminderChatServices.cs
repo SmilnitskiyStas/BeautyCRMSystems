@@ -91,9 +91,10 @@ public sealed class ReminderChoiceApplier(BeautyDbContext db, TenantContext tena
 
     private async Task<ReminderApplyResult> ApplyCoreAsync(Guid conversationId, Guid appointmentId, ReminderChoice choice, string source, string via, CancellationToken ct)
     {
-        var conv = await Db.Conversations.AsNoTracking().Where(c => c.Id == conversationId).Select(c => new { c.ClientId }).FirstOrDefaultAsync(ct);
-        if (conv is null) return new ReminderApplyResult(ReminderApplyOutcome.ConversationNotFound, ChatTemplates.Fallback);
-        if (conv.ClientId is not { } clientId) return new ReminderApplyResult(ReminderApplyOutcome.NoClient, ChatTemplates.ReminderAppointmentInactive);
+        var conv = await Db.Conversations.AsNoTracking().Where(c => c.Id == conversationId).Select(c => new { c.ClientId, c.Language }).FirstOrDefaultAsync(ct);
+        var lang = ChatLanguages.Normalize(conv?.Language);
+        if (conv is null) return new ReminderApplyResult(ReminderApplyOutcome.ConversationNotFound, ChatTemplates.Fallback(lang));
+        if (conv.ClientId is not { } clientId) return new ReminderApplyResult(ReminderApplyOutcome.NoClient, ChatTemplates.ReminderAppointmentInactive(lang));
 
         var now = clock.GetUtcNow();
         // Запис мусить належати клієнту розмови (IDOR), бути активним і майбутнім.
@@ -102,19 +103,19 @@ public sealed class ReminderChoiceApplier(BeautyDbContext db, TenantContext tena
         if (appt is null || appt.StartsAt <= now || appt.Status is not (AppointmentStatus.Pending or AppointmentStatus.Confirmed))
         {
             await ClearPromptAsync(conversationId, ct);
-            return new ReminderApplyResult(ReminderApplyOutcome.AppointmentInactive, ChatTemplates.ReminderAppointmentInactive);
+            return new ReminderApplyResult(ReminderApplyOutcome.AppointmentInactive, ChatTemplates.ReminderAppointmentInactive(lang));
         }
         if (choice.Method == ReminderMethods.Call && !await CallAvailableAsync(clientId, ct))
-            return new ReminderApplyResult(ReminderApplyOutcome.CallUnavailable, ChatTemplates.ReminderCallUnavailable);
+            return new ReminderApplyResult(ReminderApplyOutcome.CallUnavailable, ChatTemplates.ReminderCallUnavailable(lang));
 
         await UpsertPreferenceAsync(clientId, conversationId, choice, "chat", now, ct);
         if (!await replan.ReplanAppointmentAsync(appointmentId, choice.Method, choice.Offsets, now, ct))
-            return new ReminderApplyResult(ReminderApplyOutcome.AppointmentInactive, ChatTemplates.ReminderAppointmentInactive);
+            return new ReminderApplyResult(ReminderApplyOutcome.AppointmentInactive, ChatTemplates.ReminderAppointmentInactive(lang));
         await ClearPromptAsync(conversationId, ct);
         await AppendJournalAsync(conversationId, ChatJournal.ReminderChoice, $"appointment:{appointmentId}",
             new { appointmentId, method = choice.Method, offsets = choice.Offsets, source, via }, now, ct);
         Db.ChangeTracker.Clear();
-        return new ReminderApplyResult(ReminderApplyOutcome.Applied, ChatTemplates.ReminderSet(choice), choice);
+        return new ReminderApplyResult(ReminderApplyOutcome.Applied, ChatTemplates.ReminderSet(lang, choice), choice);
     }
 }
 
@@ -133,9 +134,10 @@ public sealed class ReminderStopHandler(BeautyDbContext db, TenantContext tenant
 
     private async Task<ReminderStopResult> StopCoreAsync(Guid conversationId, string via, CancellationToken ct)
     {
-        var conv = await Db.Conversations.AsNoTracking().Where(c => c.Id == conversationId).Select(c => new { c.ClientId }).FirstOrDefaultAsync(ct);
+        var conv = await Db.Conversations.AsNoTracking().Where(c => c.Id == conversationId).Select(c => new { c.ClientId, c.Language }).FirstOrDefaultAsync(ct);
+        var lang = ChatLanguages.Normalize(conv?.Language);
         var now = clock.GetUtcNow();
-        if (conv is null) return new ReminderStopResult(ChatTemplates.Stop, 0, true);
+        if (conv is null) return new ReminderStopResult(ChatTemplates.Stop(lang), 0, true);
 
         var replanned = 0;
         if (conv.ClientId is not { } clientId)
@@ -155,6 +157,6 @@ public sealed class ReminderStopHandler(BeautyDbContext db, TenantContext tenant
         await ClearPromptAsync(conversationId, ct);
         await AppendJournalAsync(conversationId, ChatJournal.ReminderStop, $"conversation:{conversationId}", new { replanned, via }, now, ct);
         Db.ChangeTracker.Clear();
-        return new ReminderStopResult(ChatTemplates.Stop, replanned, conv.ClientId is null);
+        return new ReminderStopResult(ChatTemplates.Stop(lang), replanned, conv.ClientId is null);
     }
 }

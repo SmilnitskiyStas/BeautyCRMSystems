@@ -21,6 +21,14 @@ public sealed class PublicTokenService(PublicBookingOptions options)
         return Convert.ToBase64String(mac).TrimEnd('=').Replace('+', '-').Replace('/', '_');
     }
 
+    /// <summary>ADR-026 §2.3: токен замовлення товарів = base64url(HMAC-SHA256(ключ, "product_order." + tenantId + "." + orderId)); контекст відрізняє від токена запису.</summary>
+    public string CreateForProductOrder(Guid tenantId, Guid orderId)
+    {
+        if (options.TokenKey.Length < 32) throw new InvalidOperationException("PublicBooking token key is not configured.");
+        var mac = HMACSHA256.HashData(options.TokenKey, Encoding.ASCII.GetBytes($"product_order.{tenantId:N}.{orderId:N}"));
+        return Convert.ToBase64String(mac).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+    }
+
     public static bool IsWellFormed(string? token) =>
         token is { Length: TokenLength } && token.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_');
 
@@ -98,14 +106,22 @@ public sealed partial class PublicTenantResolver(IAuthStore store)
 {
     /// <summary>
     /// Slug-и, що збігаються з першим сегментом інших публічних маршрутів `api/public/{segment}/...` (ADR-022: каталог).
-    /// Їх не можна створити як tenant (див. PlatformTenantService) і вони завжди дають 404 тут.
+    /// Їх не можна створити як tenant (див. PlatformTenantService) і вони завжди дають 404 тут. `payments` - сторінка повернення після оплати (ADR-028).
     /// </summary>
-    public static readonly IReadOnlySet<string> ReservedSlugs = new HashSet<string>(StringComparer.Ordinal) { "resolve", "locations", "integrity" };
+    public static readonly IReadOnlySet<string> ReservedSlugs = new HashSet<string>(StringComparer.Ordinal) { "resolve", "locations", "integrity", "payments" };
 
     [GeneratedRegex("^[a-z0-9][a-z0-9-]{1,62}[a-z0-9]$")]
     private static partial Regex SlugPattern();
 
     public Guid? TenantId { get; private set; }
+
+    /// <summary>Нормалізований slug визначеного tenant (ADR-028: адреса вебхука провайдера оплати).</summary>
+    public string? Slug { get; private set; }
+
+    /// <summary>Модулі визначеного tenant (для функцій, що залежать від інших модулів, напр. beauty_inventory).</summary>
+    public IReadOnlyList<string> Modules { get; private set; } = [];
+
+    public bool HasModule(string module) => Modules.Contains(module, StringComparer.OrdinalIgnoreCase);
 
     /// <summary>true, якщо slug належить призупиненому tenant (ADR-018 D2: ResolveAsync = false, відповідь 403 tenant_suspended).</summary>
     public bool IsSuspended { get; private set; }
@@ -124,6 +140,8 @@ public sealed partial class PublicTenantResolver(IAuthStore store)
             return false;
         store.UseTenant(tenant.Id);
         TenantId = tenant.Id;
+        Slug = normalized;
+        Modules = [.. tenant.Modules];
         return true;
     }
 }

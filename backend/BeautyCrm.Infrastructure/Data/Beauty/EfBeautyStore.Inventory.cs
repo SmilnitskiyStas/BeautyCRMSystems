@@ -1,4 +1,5 @@
 using BeautyCrm.Application.Features.BeautyInventory;
+using BeautyCrm.Application.Features.BeautyProductImages;
 using BeautyCrm.Infrastructure.Data.Entities;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
@@ -33,10 +34,11 @@ public sealed partial class EfBeautyStore : IInventoryStore
     private static ProductRef ToRef(Product p) =>
         new(p.Id, p.Name, EnumText<ProductUnit>.ToDb(p.Unit), EnumText<ProductPurpose>.ToDb(p.Purpose), p.Category, p.Barcode, p.IsActive);
 
-    private static ProductDto ToDto(Product p, IReadOnlyDictionary<Guid, string> suppliers, bool hasMovements) =>
+    private static ProductDto ToDto(Product p, IReadOnlyDictionary<Guid, string> suppliers, bool hasMovements, IReadOnlyDictionary<Guid, string> categoryPaths, string? imageUrl = null) =>
         new(p.Id, p.Name, p.Category, EnumText<ProductUnit>.ToDb(p.Unit), p.Barcode, EnumText<ProductPurpose>.ToDb(p.Purpose),
             p.SupplierId is { } s && suppliers.TryGetValue(s, out var sn) ? new InventoryNamedRef(s, sn) : null,
-            p.PurchasePrice, p.MinStock, p.TrackExpiry, p.IsActive, p.Note, hasMovements, p.CreatedAt, p.UpdatedAt);
+            p.PurchasePrice, p.SalePrice, p.MinStock, p.TrackExpiry, p.IsActive, p.Note, hasMovements, p.CreatedAt, p.UpdatedAt,
+            p.CategoryId, p.CategoryId is { } c && categoryPaths.TryGetValue(c, out var path) ? path : null, imageUrl);
 
     private async Task<Dictionary<Guid, string>> SupplierNamesAsync(CancellationToken ct) =>
         await db.Suppliers.AsNoTracking().ToDictionaryAsync(s => s.Id, s => s.Name, ct);
@@ -56,7 +58,9 @@ public sealed partial class EfBeautyStore : IInventoryStore
     {
         var products = await db.Products.AsNoTracking().ToListAsync(ct);
         var suppliers = await SupplierNamesAsync(ct);
-        return [.. products.Select(p => ToDto(p, suppliers, false))];
+        var paths = await CategoryPathsAsync(ct);
+        var images = await ImagesByProductAsync(null, ct); // ADR-027: прев'ю першого фото, один запит
+        return [.. products.Select(p => ToDto(p, suppliers, false, paths, FirstThumb(images, p.Id)))];
     }
 
     /// <summary>EXISTS по індексу (tenant, product, occurred_at) лише для переданих id (сторінка), без сканування всього журналу.</summary>
@@ -73,7 +77,8 @@ public sealed partial class EfBeautyStore : IInventoryStore
         var list = ids.ToList();
         var products = await db.Products.AsNoTracking().Where(p => list.Contains(p.Id)).ToListAsync(ct);
         var suppliers = await SupplierNamesAsync(ct);
-        return products.ToDictionary(p => p.Id, p => ToDto(p, suppliers, false));
+        var paths = await CategoryPathsAsync(ct);
+        return products.ToDictionary(p => p.Id, p => ToDto(p, suppliers, false, paths));
     }
 
     public async Task<ProductDetailDto?> GetProductAsync(Guid id, CancellationToken ct)
@@ -84,9 +89,11 @@ public sealed partial class EfBeautyStore : IInventoryStore
         var moved = await db.StockMovements.AsNoTracking().AnyAsync(m => m.ProductId == id, ct);
         var settings = await db.ProductLocationSettings.AsNoTracking().Where(s => s.ProductId == id).OrderBy(s => s.LocationId)
             .Select(s => new LocationSettingDto(s.LocationId, s.MinStock, s.IsEnabled, s.UpdatedAt)).ToListAsync(ct);
-        var d = ToDto(p, suppliers, moved);
-        return new ProductDetailDto(d.Id, d.Name, d.Category, d.Unit, d.Barcode, d.Purpose, d.Supplier, d.PurchasePrice, d.MinStock, d.TrackExpiry,
-            d.IsActive, d.Note, d.HasMovements, d.CreatedAt, d.UpdatedAt, settings);
+        var images = await ImagesByProductAsync([id], ct);
+        var d = ToDto(p, suppliers, moved, await CategoryPathsAsync(ct), FirstThumb(images, id));
+        return new ProductDetailDto(d.Id, d.Name, d.Category, d.Unit, d.Barcode, d.Purpose, d.Supplier, d.PurchasePrice, d.SalePrice, d.MinStock, d.TrackExpiry,
+            d.IsActive, d.Note, d.HasMovements, d.CreatedAt, d.UpdatedAt, settings, d.CategoryId, d.CategoryPath, d.ImageUrl,
+            [.. images.GetValueOrDefault(id, []).Select(r => r.ToDto(media!))]);
     }
 
     public async Task<ProductDto?> GetProductByBarcodeAsync(string code, CancellationToken ct)
@@ -96,7 +103,8 @@ public sealed partial class EfBeautyStore : IInventoryStore
     }
 
     private async Task<ProductDto> ListProductsDtoAsync(Product p, CancellationToken ct) =>
-        ToDto(p, await SupplierNamesAsync(ct), await db.StockMovements.AsNoTracking().AnyAsync(m => m.ProductId == p.Id, ct));
+        ToDto(p, await SupplierNamesAsync(ct), await db.StockMovements.AsNoTracking().AnyAsync(m => m.ProductId == p.Id, ct), await CategoryPathsAsync(ct),
+            FirstThumb(await ImagesByProductAsync([p.Id], ct), p.Id));
 
     public async Task<IReadOnlyList<string>> ListCategoriesAsync(CancellationToken ct) =>
         [.. (await db.Products.AsNoTracking().Where(p => p.Category != null && p.Category != "").Select(p => p.Category!).Distinct().ToListAsync(ct))
@@ -105,7 +113,7 @@ public sealed partial class EfBeautyStore : IInventoryStore
     private static void Apply(Product p, ProductData d)
     {
         p.Name = d.Name; p.Category = d.Category; p.Unit = EnumText<ProductUnit>.FromDb(d.Unit); p.Barcode = d.Barcode;
-        p.Purpose = EnumText<ProductPurpose>.FromDb(d.Purpose); p.SupplierId = d.SupplierId; p.PurchasePrice = d.PurchasePrice;
+        p.Purpose = EnumText<ProductPurpose>.FromDb(d.Purpose); p.SupplierId = d.SupplierId; p.PurchasePrice = d.PurchasePrice; p.SalePrice = d.SalePrice; p.CategoryId = d.CategoryId;
         p.MinStock = d.MinStock; p.TrackExpiry = d.TrackExpiry; p.IsActive = d.IsActive; p.Note = d.Note;
     }
 
@@ -116,6 +124,7 @@ public sealed partial class EfBeautyStore : IInventoryStore
         db.Products.Add(p);
         try { await db.SaveChangesAsync(ct); }
         catch (DbUpdateException ex) when (IsUnique(ex, BarcodeIndex)) { db.ChangeTracker.Clear(); return new(CatalogWriteOutcome.BarcodeTaken); }
+        catch (DbUpdateException ex) when (IsCategoryFk(ex)) { db.ChangeTracker.Clear(); return new(CatalogWriteOutcome.CategoryNotFound); }
         return new(CatalogWriteOutcome.Ok, await GetProductAsync(p.Id, ct));
     }
 
@@ -128,15 +137,24 @@ public sealed partial class EfBeautyStore : IInventoryStore
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         var p = (await db.Products.FromSqlInterpolated($"SELECT * FROM beauty_products WHERE id = {id} FOR UPDATE").ToListAsync(ct)).FirstOrDefault();
         if (p is null) { await tx.RollbackAsync(ct); db.ChangeTracker.Clear(); return new(CatalogWriteOutcome.NotFound); }
-        if (p.Unit != EnumText<ProductUnit>.FromDb(data.Unit) && await db.StockMovements.AsNoTracking().AnyAsync(m => m.ProductId == id, ct))
+        var unitChanged = p.Unit != EnumText<ProductUnit>.FromDb(data.Unit);
+        var toSale = p.Purpose != ProductPurpose.Sale && EnumText<ProductPurpose>.FromDb(data.Purpose) == ProductPurpose.Sale;
+        var inNorms = (unitChanged || toSale) && await ProductInNormsAsync(id, ct); // §32.16: unit_locked / purpose_locked (під блокуванням рядка товару)
+        if (unitChanged && (inNorms || await db.StockMovements.AsNoTracking().AnyAsync(m => m.ProductId == id, ct)))
         {
             await tx.RollbackAsync(ct); db.ChangeTracker.Clear();
             return new(CatalogWriteOutcome.UnitLocked);
+        }
+        if (toSale && inNorms)
+        {
+            await tx.RollbackAsync(ct); db.ChangeTracker.Clear();
+            return new(CatalogWriteOutcome.PurposeLocked);
         }
         Apply(p, data);
         p.UpdatedByUserId = userId;
         try { await db.SaveChangesAsync(ct); }
         catch (DbUpdateException ex) when (IsUnique(ex, BarcodeIndex)) { db.ChangeTracker.Clear(); return new(CatalogWriteOutcome.BarcodeTaken); }
+        catch (DbUpdateException ex) when (IsCategoryFk(ex)) { db.ChangeTracker.Clear(); return new(CatalogWriteOutcome.CategoryNotFound); }
         await tx.CommitAsync(ct);
         db.ChangeTracker.Clear();
         return new(CatalogWriteOutcome.Ok, await GetProductAsync(id, ct));
@@ -224,6 +242,7 @@ public sealed partial class EfBeautyStore : IInventoryStore
         public Product P = null!;
         public Guid LocationId;
         public decimal Qty;
+        public decimal Shortage;
         public decimal? SettingMin;
         public bool Enabled;
     }
@@ -240,12 +259,12 @@ public sealed partial class EfBeautyStore : IInventoryStore
         from l in lj.DefaultIfEmpty()
         join s in db.ProductLocationSettings on new { L = loc.Id, P = p.Id } equals new { L = s.LocationId, P = s.ProductId } into sj
         from s in sj.DefaultIfEmpty()
-        select new Pair { P = p, LocationId = loc.Id, Qty = l == null ? 0m : l.Quantity, SettingMin = s == null ? null : s.MinStock, Enabled = s == null || s.IsEnabled };
+        select new Pair { P = p, LocationId = loc.Id, Qty = l == null ? 0m : l.Quantity, Shortage = l == null ? 0m : l.ShortageQuantity, SettingMin = s == null ? null : s.MinStock, Enabled = s == null || s.IsEnabled };
 
     /// <summary>Спільні фільтри каталогу (категорія, призначення, пошук) і «кандидат у залишки»; null = порожній результат (невідоме призначення).</summary>
     private static IQueryable<Pair>? FilterPairs(IQueryable<Pair> q, string? category, string? purpose, string? search)
     {
-        q = q.Where(x => x.Qty > 0 || (x.P.IsActive && x.Enabled));
+        q = q.Where(x => x.Qty > 0 || x.Shortage > 0 || (x.P.IsActive && x.Enabled));
         if (category is not null) q = q.Where(x => x.P.Category == category);
         if (purpose is not null)
         {
@@ -284,7 +303,7 @@ public sealed partial class EfBeautyStore : IInventoryStore
         if (FilterPairs(Pairs([loc]), f.Category, f.Purpose, f.Search) is not { } q) return [];
         switch (f.State)
         {
-            case "low": q = q.Where(x => (x.SettingMin ?? x.P.MinStock) > 0 && x.Qty < (x.SettingMin ?? x.P.MinStock)); break;
+            case "low": q = q.Where(x => (x.SettingMin ?? x.P.MinStock) > 0 && x.Qty - x.Shortage < (x.SettingMin ?? x.P.MinStock)); break;
             case "in_stock": q = q.Where(x => x.Qty > 0); break;
             case "out_of_stock": q = q.Where(x => x.Qty <= 0); break;
         }
@@ -313,7 +332,7 @@ public sealed partial class EfBeautyStore : IInventoryStore
             var r = rows[id];
             var a = agg.GetValueOrDefault(id);
             return new StockRaw(ToRef(r.P), r.Qty, r.P.MinStock, r.SettingMin, r.Enabled, a?.Nearest, a?.Expired ?? 0, a?.Expiring ?? 0,
-                Money(a?.Value ?? 0), (a?.NoCost ?? 0) > 0);
+                Money(a?.Value ?? 0), (a?.NoCost ?? 0) > 0, r.Shortage);
         })];
     }
 
@@ -321,7 +340,7 @@ public sealed partial class EfBeautyStore : IInventoryStore
     {
         var locs = f.LocationIds;
         if (FilterPairs(Pairs(locs), f.Category, f.Purpose, f.Search) is not { } q) return [];
-        if (f.LowOnly) q = q.Where(x => (x.SettingMin ?? x.P.MinStock) > 0 && x.Qty < (x.SettingMin ?? x.P.MinStock));
+        if (f.LowOnly) q = q.Where(x => (x.SettingMin ?? x.P.MinStock) > 0 && x.Qty - x.Shortage < (x.SettingMin ?? x.P.MinStock));
 
         var keys = (await q.Select(x => new { x.P.Id, x.P.Name }).Distinct().ToListAsync(ct)).Select(k => (k.Id, k.Name));
         var ids = PageKeys(keys, after, take);
@@ -342,7 +361,7 @@ public sealed partial class EfBeautyStore : IInventoryStore
         return [.. pairs.OrderBy(r => position[r.P.Id]).ThenBy(r => order[r.LocationId]).Select(r =>
         {
             agg.TryGetValue((r.LocationId, r.P.Id), out var a);
-            return new SummaryRaw(ToRef(r.P), r.LocationId, r.Qty, r.P.MinStock, r.SettingMin, r.Enabled, Money(a?.Value ?? 0), (a?.NoCost ?? 0) > 0);
+            return new SummaryRaw(ToRef(r.P), r.LocationId, r.Qty, r.P.MinStock, r.SettingMin, r.Enabled, Money(a?.Value ?? 0), (a?.NoCost ?? 0) > 0, r.Shortage);
         })];
     }
 
@@ -422,7 +441,7 @@ public sealed partial class EfBeautyStore : IInventoryStore
             var counterpart = m.Type == StockMovementType.TransferOut ? op.ToLocationId : m.Type == StockMovementType.TransferIn ? op.LocationId : null;
             return new MovementDto(m.Id, m.OperationId, EnumText<StockOperationKind>.ToDb(op.Kind), EnumText<StockMovementType>.ToDb(m.Type), m.OccurredAt,
                 m.LocationId, ToRef(products[m.ProductId]), m.BatchId, m.Quantity, m.UnitCost,
-                op.Reason is { } r ? EnumText<WriteOffReason>.ToDb(r) : null, op.Note, counterpart, op.StocktakeId, Named(m.CreatedByUserId, users));
+                op.Reason is { } r ? EnumText<WriteOffReason>.ToDb(r) : null, op.Note, counterpart, op.StocktakeId, Named(m.CreatedByUserId, users), m.IsShortage);
         })];
     }
 
@@ -479,7 +498,7 @@ public sealed partial class EfBeautyStore : IInventoryStore
         var users = await UserNamesAsync(ops.Where(o => o.CreatedByUserId != null).Select(o => o.CreatedByUserId!.Value), ct);
         return [.. ops.Select(o => new OperationSummaryDto(o.Id, EnumText<StockOperationKind>.ToDb(o.Kind), o.LocationId, o.ToLocationId,
             o.Reason is { } r ? EnumText<WriteOffReason>.ToDb(r) : null, o.DocumentNumber, o.CreatedAt, Named(o.CreatedByUserId, users),
-            moves[o.Id].Select(m => m.ProductId).Distinct().Count(), TotalCost(moves[o.Id], o.Kind)))];
+            moves[o.Id].Select(m => m.ProductId).Distinct().Count(), TotalCost(moves[o.Id], o.Kind), o.AppointmentId, o.ProductOrderId))];
     }
 
     public async Task<OperationDto?> GetOperationAsync(Guid id, CancellationToken ct)
@@ -492,7 +511,7 @@ public sealed partial class EfBeautyStore : IInventoryStore
         return new OperationDto(o.Id, EnumText<StockOperationKind>.ToDb(o.Kind), o.LocationId, o.ToLocationId,
             o.Reason is { } r ? EnumText<WriteOffReason>.ToDb(r) : null, o.DocumentNumber, o.CreatedAt, Named(o.CreatedByUserId, users),
             moves.Select(m => m.ProductId).Distinct().Count(), TotalCost(moves, o.Kind), Named(o.SupplierId, suppliers), o.ReceivedOn, o.Note, o.StocktakeId,
-            await MapMovementsAsync(moves, ct));
+            await MapMovementsAsync(moves, ct), o.AppointmentId, o.ProductOrderId);
     }
 
     public async Task<KeyedOperation?> FindOperationByKeyAsync(string keyHash, CancellationToken ct)

@@ -1,4 +1,8 @@
 import { dateOptions, longDate, todayIn } from "../dates";
+import i18n from "@/i18n";
+
+// ці тести перевіряють українські тексти; англійські - у src/i18n/__tests__
+beforeAll(() => i18n.changeLanguage("uk"));
 
 describe("mobile dates (no localized Intl)", () => {
   it("longDate uses uk texts", () => {

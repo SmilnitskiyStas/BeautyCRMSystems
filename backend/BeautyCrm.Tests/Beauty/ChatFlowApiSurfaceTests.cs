@@ -144,7 +144,7 @@ public sealed class ChatFlowApiSurfaceTests(AuthApiFixture fx) : IClassFixture<A
         NeedDb();
         var (_, owner) = await NewTenantAsync();
         var r = await fx.Send(HttpMethod.Put, $"/api/beauty/channels/{Guid.NewGuid()}",
-            new { type = "telegram", name = "bot", isActive = true, token = "700111:BOTTOKENSECRETVALUE", webhookSecret = "whsecret", settingsJson }, owner, client: ChannelClient());
+            new { type = "telegram", name = "bot", isActive = true, token = "700111:BOTTOKENSECRETVALUE", settingsJson }, owner, client: ChannelClient());
         Assert.Equal(expected, r.StatusCode);
         if (expected == HttpStatusCode.UnprocessableEntity) Assert.Equal("invalid_settings", await Code(r));
     }
@@ -158,7 +158,7 @@ public sealed class ChatFlowApiSurfaceTests(AuthApiFixture fx) : IClassFixture<A
         var client = ChannelClient();
         var channelId = Guid.NewGuid();
         var put = await fx.Send(HttpMethod.Put, $"/api/beauty/channels/{channelId}",
-            new { type = "telegram", name = "bot", isActive = true, token = "700111:BOTTOKENSECRETVALUE", webhookSecret = "whsecret" }, owner.AccessToken, client: client);
+            new { type = "telegram", name = "bot", isActive = true, token = "700111:BOTTOKENSECRETVALUE" }, owner.AccessToken, client: client);
         Assert.Equal(HttpStatusCode.OK, put.StatusCode);
 
         Guid conv;

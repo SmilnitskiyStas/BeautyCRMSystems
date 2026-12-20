@@ -15,6 +15,7 @@ beforeEach(() => {
   paths = [];
   apiJson.mockReset().mockImplementation(async (path) => {
     paths.push(decodeURIComponent(path));
+    if (path.includes("/analytics/network/breakdown")) return { fromDate: "2026-10-01", toDate: "2026-10-24", timezone: "Europe/Kyiv", discountTotal: 100, newClients: 1, returningClients: 2, categories: [{ category: null, completed: 1, revenue: 500 }], specialists: [{ specialistId: "s", name: "М", isActive: true, topCategory: null, appointments: 1, completed: 1, cancelled: 0, noShow: 0, revenue: 500 }], sources: [], payments: [], previous: { discountTotal: 50, newClients: 0, returningClients: 1 } };
     if (path.includes("/analytics/network/series")) return { fromDate: "2026-10-01", toDate: "2026-10-24", timezone: "Europe/Kyiv", granularity: "day", points: [] };
     if (path.includes("/analytics/network")) return { ...totals, fromDate: "2026-10-01", toDate: "2026-10-24", timezone: "Europe/Kyiv", previous: { ...totals, fromDate: "2026-09-07", toDate: "2026-09-30" } };
     if (path.includes("/breakdown")) return { locationId: "L1", name: "Центр", timezone: "Europe/Kyiv", fromDate: "2026-10-01", toDate: "2026-10-24", busyMinutes: 60, availableMinutes: 0, specialists: [{ specialistId: "s", name: "М", isActive: true, appointments: 1, completed: 1, cancelled: 0, noShow: 0, revenue: 100, busyMinutes: 60, availableMinutes: 0 }], services: [] };
@@ -74,5 +75,19 @@ describe("§19: реальний клієнт - датний режим", () => 
   it("422 invalid_range від сервера пробрасується", async () => {
     apiJson.mockRejectedValueOnce(Object.assign(new Error("x"), { status: 422, code: "invalid_range" }));
     await expect(httpBeautyApi.getNetworkAnalytics({ from: "2026-10-30", to: "2026-10-01", compare: false })).rejects.toMatchObject({ code: "invalid_range" });
+  });
+});
+
+describe("network/breakdown", () => {
+  it("compare=0|1 у запиті; previous лише з compare; відсутні rebookRate/load = null", async () => {
+    const off = await httpBeautyApi.getNetworkBreakdown({ from: "2026-10-01", to: "2026-10-24", compare: false });
+    expect(paths).toEqual(["/api/beauty/analytics/network/breakdown?from=2026-10-01&to=2026-10-24&compare=0"]);
+    expect(off.previous).toBeNull();
+    expect(off.specialists[0]).toMatchObject({ rebookRate: null, load: null, topCategory: null });
+    paths = [];
+    const on = await httpBeautyApi.getNetworkBreakdown({ from: "2026-10-01", to: "2026-10-24", compare: true });
+    expect(paths[0]).toContain("&compare=1");
+    expect(on.previous).toEqual({ discountTotal: 50, newClients: 0, returningClients: 1 });
+    expect(on.categories).toEqual([{ category: null, completed: 1, revenue: 500 }]);
   });
 });

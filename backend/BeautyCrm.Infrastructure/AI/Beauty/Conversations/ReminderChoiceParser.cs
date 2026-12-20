@@ -10,6 +10,7 @@ public sealed record ReminderChoice(string Method, IReadOnlyList<short> Offsets)
 }
 
 /// <summary>Пункт меню вибору (порядок = нумерація T-reminder-offer; підписи використає TASK-753 для кнопок).</summary>
+/// <param name="Label">Ключ підпису в <see cref="ChatStrings"/> (<c>reminder.opt.N</c>), а не готовий текст: мову обирає чат.</param>
 public sealed record ReminderChoiceOption(int Number, string Label, ReminderChoice Choice);
 
 /// <summary>
@@ -32,12 +33,12 @@ public static class ReminderChoiceMenu
     {
         var list = new List<ReminderChoiceOption>
         {
-            new(1, "за 1 годину", new ReminderChoice(ReminderMethods.Telegram, [60])),
-            new(2, "за 2 години", new ReminderChoice(ReminderMethods.Telegram, [120])),
-            new(3, "за 24 години", new ReminderChoice(ReminderMethods.Telegram, [1440])),
-            new(4, "не нагадувати", ReminderChoice.None),
+            new(1, "reminder.opt.1", new ReminderChoice(ReminderMethods.Telegram, [60])),
+            new(2, "reminder.opt.2", new ReminderChoice(ReminderMethods.Telegram, [120])),
+            new(3, "reminder.opt.3", new ReminderChoice(ReminderMethods.Telegram, [1440])),
+            new(4, "reminder.opt.4", ReminderChoice.None),
         };
-        if (callAvailable) list.Add(new ReminderChoiceOption(5, "зателефонувати", ReminderChoice.Call));
+        if (callAvailable) list.Add(new ReminderChoiceOption(5, "reminder.opt.5", ReminderChoice.Call));
         return list;
     }
 }
@@ -59,11 +60,12 @@ public sealed record ReminderParseResult(ReminderParseKind Kind, ReminderChoice?
 public static class ReminderChoiceParser
 {
     private static readonly HashSet<string> NonePhrases = new(StringComparer.Ordinal)
-        { "4", "не треба", "не нагадувати", "ні", "не потрібно", "нічого", "нагадувань не треба", "не нагадуйте" };
+        { "4", "не треба", "не нагадувати", "ні", "не потрібно", "нічого", "нагадувань не треба", "не нагадуйте",
+          "no reminders", "no", "no need", "none", "dont remind me", "do not remind me" };
     private static readonly HashSet<string> CallPhrases = new(StringComparer.Ordinal)
-        { "зателефонувати", "дзвінок", "подзвоніть", "зателефонуйте" };
-    private static readonly HashSet<string> Connectors = new(StringComparer.Ordinal) { "і", "та", "й", "за", "через" };
-    private static readonly HashSet<string> Units = new(StringComparer.Ordinal) { "год", "годин", "години", "годину" };
+        { "зателефонувати", "дзвінок", "подзвоніть", "зателефонуйте", "call me", "call", "phone call" };
+    private static readonly HashSet<string> Connectors = new(StringComparer.Ordinal) { "і", "та", "й", "за", "через", "and", "before", "in" };
+    private static readonly HashSet<string> Units = new(StringComparer.Ordinal) { "год", "годин", "години", "годину", "h", "hr", "hrs", "hour", "hours" };
     private const int MaxTokens = 12;
 
     public static ReminderParseResult Parse(string? text)
@@ -97,9 +99,9 @@ public static class ReminderChoiceParser
             }
             switch (tok)
             {
-                case "годину": any = true; offsets.Add(60); break;
-                case "добу" or "день": any = true; offsets.Add(1440); break;
-                case "зателефонувати" or "дзвінок" or "подзвоніть" or "зателефонуйте": any = true; invalid = true; break; // дзвінок разом з іншим
+                case "годину" or "hour": any = true; offsets.Add(60); break;
+                case "добу" or "день" or "day": any = true; offsets.Add(1440); break;
+                case "зателефонувати" or "дзвінок" or "подзвоніть" or "зателефонуйте" or "call": any = true; invalid = true; break; // дзвінок разом з іншим
                 default: return ReminderParseResult.NotAChoice; // невідоме слово: це не відповідь на меню
             }
         }
@@ -116,14 +118,14 @@ public static class ReminderChoiceParser
 public static class ReminderCommands
 {
     private static readonly HashSet<string> StopWords = new(StringComparer.Ordinal) { "стоп", "stop" };
-    private static readonly HashSet<string> ShowWords = new(StringComparer.Ordinal) { "нагадування", "нагадати", "змінити нагадування" };
+    private static readonly HashSet<string> ShowWords = new(StringComparer.Ordinal) { "нагадування", "нагадати", "змінити нагадування", "reminders", "remind me", "change reminders" };
 
     /// <param name="promptActive">Є чинне питання: тоді «не нагадувати» - це пункт меню (none для запису), а не «Стоп».</param>
     public static bool IsStop(string? text, bool promptActive)
     {
         if (text is not null && text.TrimStart().StartsWith('/')) return false; // slash-команди (/stop) - TASK-753
         var s = ChatConfirmationText.Normalize(text);
-        return StopWords.Contains(s) || (!promptActive && s == "не нагадувати");
+        return StopWords.Contains(s) || (!promptActive && s is "не нагадувати" or "no reminders");
     }
 
     public static bool IsShowMenu(string? text) => ShowWords.Contains(ChatConfirmationText.Normalize(text));

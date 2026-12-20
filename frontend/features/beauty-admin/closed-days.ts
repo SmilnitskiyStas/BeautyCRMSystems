@@ -1,3 +1,5 @@
+import type { Translator } from "@/lib/i18n";
+import { ukT } from "@/lib/i18n/uk";
 import type { ClosedDay, LocationClosure, Weekday, WorkingHours } from "./types";
 
 /** Вихідні закладу (§17): день тижня ∈ `closedWeekdays` АБО дата в `closure`. Дата - календарна дата закладу. */
@@ -67,8 +69,8 @@ export function closedDayForMaster(date: string, locations: MasterLocationRules[
 export const canSeeClosureReason = (role: string) => role === "owner" || role === "admin";
 
 /** Підпис закритої колонки календаря. */
-export function closedDayLabel(day: ClosedDay, showReason: boolean): string {
-  return showReason && day.source === "closure" && day.reason ? `Вихідний: ${day.reason}` : "Вихідний";
+export function closedDayLabel(day: ClosedDay, showReason: boolean, t: Translator<"locations"> = ukT("locations")): string {
+  return showReason && day.source === "closure" && day.reason ? t("closed.dayOffReason", { reason: day.reason }) : t("closed.dayOff");
 }
 
 export const MAX_CLOSURE_REASON = 200;
@@ -76,11 +78,11 @@ const MAX_CLOSURE_DAYS = 366;
 
 const utc = (ymd: string) => Date.UTC(+ymd.slice(0, 4), +ymd.slice(5, 7) - 1, +ymd.slice(8, 10));
 
-export function validateClosure(input: { dateFrom: string; dateTo: string; reason?: string }): string | null {
+export function validateClosure(input: { dateFrom: string; dateTo: string; reason?: string }, t: Translator<"locations"> = ukT("locations")): string | null {
   const ISO = /^\d{4}-\d{2}-\d{2}$/;
-  if (!ISO.test(input.dateFrom) || !ISO.test(input.dateTo)) return "Вкажіть дати початку й кінця.";
-  if (input.dateTo < input.dateFrom) return "Кінець не може бути раніше за початок.";
-  if ((utc(input.dateTo) - utc(input.dateFrom)) / 86_400_000 + 1 > MAX_CLOSURE_DAYS) return "Період закриття не більше 366 днів.";
-  if ((input.reason ?? "").trim().length > MAX_CLOSURE_REASON) return "Причина не довша за 200 символів.";
+  if (!ISO.test(input.dateFrom) || !ISO.test(input.dateTo)) return t("closed.datesRequired");
+  if (input.dateTo < input.dateFrom) return t("closed.endBeforeStart");
+  if ((utc(input.dateTo) - utc(input.dateFrom)) / 86_400_000 + 1 > MAX_CLOSURE_DAYS) return t("closed.tooLong");
+  if ((input.reason ?? "").trim().length > MAX_CLOSURE_REASON) return t("closed.reasonTooLong");
   return null;
 }

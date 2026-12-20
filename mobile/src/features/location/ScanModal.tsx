@@ -3,7 +3,7 @@ import { Modal, StyleSheet, Text, View } from "react-native";
 import { CameraView, useCameraPermissions } from "expo-camera";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/ui";
-import { colors, fonts, space } from "@/theme";
+import { colors, fonts, radius, space } from "@/theme";
 
 /** Сканер QR закладу. Дозвіл камери запитується лише тут, коли користувач сам натиснув «Сканувати». */
 export function ScanModal({ visible, onClose, onData }: { visible: boolean; onClose: () => void; onData: (data: string) => void }) {
@@ -43,7 +43,7 @@ export function ScanModal({ visible, onClose, onData }: { visible: boolean; onCl
 }
 
 const s = StyleSheet.create({
-  wrap: { flex: 1, backgroundColor: "#000" },
+  wrap: { flex: 1, backgroundColor: colors.black },
   overlay: { position: "absolute", left: 0, right: 0, bottom: 0, padding: space.xl, gap: space.md },
-  hint: { color: "#fff", fontFamily: fonts.bodyMedium, fontSize: 16, textAlign: "center", backgroundColor: colors.text + "99", padding: space.md, borderRadius: 12 },
+  hint: { color: colors.white, fontFamily: fonts.bodyMedium, fontSize: 16, textAlign: "center", backgroundColor: colors.scrim, padding: space.md, borderRadius: radius.md },
 });

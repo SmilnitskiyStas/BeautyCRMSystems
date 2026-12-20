@@ -1,8 +1,10 @@
 import { useState } from "react";
+import { usePrefs } from "@/settings/prefs";
 import { Alert, View } from "react-native";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { humanizeBookingError, type CancelResult } from "@beauty/booking-core";
+import { type CancelResult } from "@beauty/booking-core";
+import { bookingErrorText } from "@/lib/bookingErrors";
 import { bookingApi, localStore } from "@/services";
 import type { AppointmentRecord } from "@/storage/tokenStore";
 import { cancellationLines, formatPrice, formatWhen } from "@/lib/format";
@@ -23,7 +25,11 @@ export default function AppointmentsScreen() {
         text: t("appointments.wipeConfirmYes"),
         style: "destructive",
         onPress: async () => {
-          await localStore.wipeAll();
+          try {
+            await localStore.wipeAll();
+          } catch {
+            return Alert.alert(t("appointments.wipeFailed"));
+          }
           qc.clear();
           await list.refetch();
           Alert.alert(t("appointments.wiped"));
@@ -44,6 +50,7 @@ export default function AppointmentsScreen() {
 
 function AppointmentCard({ record }: { record: AppointmentRecord }) {
   const { t } = useTranslation();
+  usePrefs((p) => p.timeFormat); // перемальовка при зміні формату часу
   const qc = useQueryClient();
   const [result, setResult] = useState<CancelResult | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -78,7 +85,7 @@ function AppointmentCard({ record }: { record: AppointmentRecord }) {
       setResult(r);
       void qc.invalidateQueries({ queryKey: ["appointment", record.localId] });
     } catch (e) {
-      setError(humanizeBookingError(e));
+      setError(bookingErrorText(e));
     } finally {
       setBusy(false);
     }
@@ -100,7 +107,7 @@ function AppointmentCard({ record }: { record: AppointmentRecord }) {
       {stale && !q.isLoading ? <Body muted>{t("appointments.stale")}</Body> : null}
       {result ? (
         <Body>
-          {`${t("appointments.cancelled")}. ${t("appointments.refund", { amount: result.refundAmount, percent: result.refundPercent })}`}
+          {`${t("appointments.cancelled")}. ${t("appointments.refund", { amount: formatPrice(result.refundAmount), percent: result.refundPercent })}`}
         </Body>
       ) : null}
       {error ? <ErrorText>{error}</ErrorText> : null}

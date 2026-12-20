@@ -164,7 +164,7 @@ public class TelegramContactTests
     public async Task sendMessage_sends_exact_reply_keyboard_with_request_contact_and_no_parse_mode()
     {
         var rec = new TgRecorder();
-        var layout = ChatActionLayout.ForReply(ChatReplyKeyboard.ContactRequest());
+        var layout = ChatActionLayout.ForReply(ChatReplyKeyboard.ContactRequest("uk"));
         await A(rec).SendAsync(new OutboundMessage(Guid.NewGuid(), "telegram", "42", "Потрібен номер", Actions: layout), default);
         var call = Assert.Single(rec.Of("sendMessage"));
         using var doc = JsonDocument.Parse(call.Body);
@@ -207,7 +207,7 @@ public class TelegramContactTests
 
     public static IEnumerable<object[]> InvalidLayouts()
     {
-        var ok = ChatReplyKeyboard.ContactRequest();
+        var ok = ChatReplyKeyboard.ContactRequest("uk");
         yield return ["rows + reply", new ChatActionLayout([[new("A", "i:my")]]) { Reply = ok }];
         yield return ["rows + remove", new ChatActionLayout([[new("A", "i:my")]]) { RemoveReply = true }];
         yield return ["reply + remove", new ChatActionLayout([]) { Reply = ok, RemoveReply = true }];
@@ -242,12 +242,12 @@ public class TelegramContactTests
     [Fact]
     public void reply_and_remove_layouts_round_trip_through_beauty_messages_actions_json()
     {
-        var json = ChatReplyKeyboard.ContactRequest().ToActionsJson();
+        var json = ChatReplyKeyboard.ContactRequest("uk").ToActionsJson();
         Assert.True(JsonNode.DeepEquals(JsonNode.Parse("""{"reply":{"rows":[[{"label":"📱 Поділитися контактом","requestContact":true}],[{"label":"Не треба"}]],"oneTime":true,"resize":true,"placeholder":"+380XXXXXXXXX"}}"""), JsonNode.Parse(json)));
         var parsed = ChatActionLayout.TryParse(json)!;
         Assert.True(parsed.IsValid());
         Assert.Empty(parsed.Rows);
-        Assert.Equal(ChatReplyKeyboard.ContactRequest().Rows.SelectMany(r => r).Select(b => (b.Label, b.RequestContact)),
+        Assert.Equal(ChatReplyKeyboard.ContactRequest("uk").Rows.SelectMany(r => r).Select(b => (b.Label, b.RequestContact)),
             parsed.Reply!.Rows.SelectMany(r => r).Select(b => (b.Label, b.RequestContact)));
         Assert.Equal(("+380XXXXXXXXX", true, true), (parsed.Reply.Placeholder, parsed.Reply.OneTime, parsed.Reply.Resize));
 
@@ -274,7 +274,7 @@ public class TelegramContactTests
     [Fact]
     public void inbox_labels_include_reply_keyboard_captions()
     {
-        Assert.Equal(["📱 Поділитися контактом", "Не треба"], ChatKeyboardLayout.ReadLabels(ChatReplyKeyboard.ContactRequest().ToActionsJson()));
+        Assert.Equal(["📱 Поділитися контактом", "Не треба"], ChatKeyboardLayout.ReadLabels(ChatReplyKeyboard.ContactRequest("uk").ToActionsJson()));
         Assert.Empty(ChatKeyboardLayout.ReadLabels(ChatActionLayout.RemoveReplyJson));
         Assert.Equal(["A"], ChatKeyboardLayout.ReadLabels("""{"rows":[[{"label":"A","data":"i:my"}]]}"""));
     }
@@ -283,7 +283,7 @@ public class TelegramContactTests
     public async Task instagram_and_mock_adapters_ignore_reply_and_remove_layouts()
     {
         var mock = new MockTelegramAdapter();
-        foreach (var layout in new[] { ChatActionLayout.ForReply(ChatReplyKeyboard.ContactRequest()), ChatActionLayout.ForRemoveReply() })
+        foreach (var layout in new[] { ChatActionLayout.ForReply(ChatReplyKeyboard.ContactRequest("uk")), ChatActionLayout.ForRemoveReply() })
         {
             Assert.Null((await mock.SendAsync(new OutboundMessage(Guid.NewGuid(), "telegram", "1", "t", Actions: layout), default)).ExternalMessageId);
             var rec = new TgRecorder();

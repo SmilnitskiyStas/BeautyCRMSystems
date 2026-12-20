@@ -1,3 +1,4 @@
+using BeautyCrm.Infrastructure.AI.Beauty.Conversations;
 using System.Globalization;
 using System.Text.Json;
 using BeautyCrm.Application.Features.BeautyBooking;
@@ -65,10 +66,10 @@ public sealed class ClientChatAppointments(
     BeautyDbContext db, TenantContext tenant, ChatButtonsOptions opts, CancellationService cancellation, CancellationSettingsService cancelSettings,
     IBookingStore bookings, IAiActionJournal journal, AiTenantRuntime runtime, TimeProvider clock, ILogger<ClientChatAppointments> log)
 {
-    private sealed record ConvRow(Guid? ClientId);
+    private sealed record ConvRow(Guid? ClientId, string? Language);
 
     private async Task<ConvRow?> ConversationAsync(Guid conversationId, CancellationToken ct) =>
-        await db.Conversations.AsNoTracking().Where(c => c.Id == conversationId).Select(c => new ConvRow(c.ClientId)).FirstOrDefaultAsync(ct);
+        await db.Conversations.AsNoTracking().Where(c => c.Id == conversationId).Select(c => new ConvRow(c.ClientId, c.Language)).FirstOrDefaultAsync(ct);
 
     private IQueryable<Appointment> Own(Guid clientId) => db.Appointments.AsNoTracking().Where(a => a.ClientId == clientId);
 
@@ -119,7 +120,7 @@ public sealed class ClientChatAppointments(
             return new ChatCancelResult(ChatCancelOutcome.Limit, HandoffReason: "cancel_limit");
         if (await OwnActiveAsync(clientId, appointmentId, TimeSpan.FromMinutes(opts.CancelMinLeadMinutes), ct) is not { } appt)
             return new ChatCancelResult(ChatCancelOutcome.Unavailable);
-        return new ChatCancelResult(ChatCancelOutcome.Ok, appt, await PolicyAsync(appt, ct));
+        return new ChatCancelResult(ChatCancelOutcome.Ok, appt, await PolicyAsync(conv.Language, appt, ct));
     }
 
     /// <summary>
@@ -171,7 +172,7 @@ public sealed class ClientChatAppointments(
             var c = r.Value!;
             if (reservation is null)
                 await AppendJournalAsync(ChatButtonJournal.ClientCancel, appointmentId, conversationId, new { appointmentId, conversationId, via }, ct);
-            return Logged(new ChatCancelResult(ChatCancelOutcome.Ok, appt, RefundText(c.RefundAmount, c.RefundPercent, c.FeePercent, c.RefundAmount > 0), Cancelled: true),
+            return Logged(new ChatCancelResult(ChatCancelOutcome.Ok, appt, RefundText(conv.Language, c.RefundAmount, c.RefundPercent, c.FeePercent, c.RefundAmount > 0), Cancelled: true),
                 appointmentId, conversationId, "done");
         }
         if (reservation is { } releaseId) await ReleaseReservationAsync(releaseId, ct);
@@ -234,20 +235,20 @@ public sealed class ClientChatAppointments(
             && db.Conversations.Any(c => c.Id == a.ConversationId && c.ClientId == clientId), ct);
     }
 
-    private async Task<CancelPolicyPreview> PolicyAsync(ChatAppointmentInfo appt, CancellationToken ct)
+    private async Task<CancelPolicyPreview> PolicyAsync(string? lang, ChatAppointmentInfo appt, CancellationToken ct)
     {
         var payment = await bookings.GetPaymentAsync(appt.Id, ct);
         var paid = payment is { Status: "paid" } ? payment.Amount : 0m;
         var calc = CancellationPolicy.Calculate(appt.StartsAt, clock.GetUtcNow(), paid, await cancelSettings.GetAsync(ct));
-        return RefundText(calc.Amount, calc.Percent, calc.FeePercent, paid > 0, paid);
+        return RefundText(lang, calc.Amount, calc.Percent, calc.FeePercent, paid > 0, paid);
     }
 
     /// <summary>«Оплата в закладі…» без оплати; «Повернемо X% передоплати (сума грн){, утримується комісія N%}.» з оплатою.</summary>
-    private static CancelPolicyPreview RefundText(decimal amount, int percent, int fee, bool paidOnline, decimal paid = 0m)
+    private static CancelPolicyPreview RefundText(string? lang, decimal amount, int percent, int fee, bool paidOnline, decimal paid = 0m)
     {
-        if (!paidOnline) return new CancelPolicyPreview(0m, percent, 0m, fee, "Оплата в закладі, тож нічого повертати не потрібно.");
-        var sum = amount.ToString("0.##", CultureInfo.InvariantCulture);
-        var text = $"Повернемо {percent}% передоплати ({sum} грн)" + (fee > 0 ? $", утримується комісія {fee}%." : ".");
+        if (!paidOnline) return new CancelPolicyPreview(0m, percent, 0m, fee, ChatStrings.Get(lang, "policy.in_venue"));
+        var text = ChatStrings.Format(lang, "policy.refund", percent, ChatFormat.Money(ChatLanguages.Normalize(lang), amount, "грн"))
+            + ChatStrings.Format(lang, fee > 0 ? "policy.fee" : "policy.end", fee);
         return new CancelPolicyPreview(paid, percent, amount, fee, text);
     }
 

@@ -45,14 +45,14 @@ public sealed class ChatCouponOffers(BeautyDbContext db, CouponOptions options, 
             .ExecuteUpdateAsync(s => s.SetProperty(c => c.OfferCampaignId, (Guid?)null).SetProperty(c => c.OfferCouponId, (Guid?)null)
                 .SetProperty(c => c.OfferUntil, (DateTimeOffset?)null), ct);
 
-    public async Task<OfferView> DescribeAsync(CouponCandidate coupon, Guid? locationId, CancellationToken ct)
+    public async Task<OfferView> DescribeAsync(string? lang, CouponCandidate coupon, Guid? locationId, CancellationToken ct)
     {
         var ids = coupon.Rule.ServiceIds.ToList();
         var names = ids.Count == 0 ? [] : await db.Services.AsNoTracking().Where(s => ids.Contains(s.Id)).OrderBy(s => s.Name).Select(s => s.Name).ToListAsync(ct);
         string? tz = locationId is { } lid ? await db.Locations.AsNoTracking().Where(l => l.Id == lid).Select(l => l.Timezone).FirstOrDefaultAsync(ct) : null;
         var end = coupon.Rule.EndsAt ?? clock.GetUtcNow().AddHours(options.ConversationHoldHours);
-        return new OfferView(ChatTemplates.DiscountText(coupon.Rule.DiscountType, coupon.Rule.DiscountValue, prompt.CurrencyLabel),
-            ChatTemplates.ServicesText(names), ChatTemplates.UntilDate(end, tz));
+        return new OfferView(ChatTemplates.DiscountText(lang, coupon.Rule.DiscountType, coupon.Rule.DiscountValue, prompt.CurrencyLabel),
+            ChatTemplates.ServicesText(lang, names), ChatTemplates.UntilDate(lang, end, tz));
     }
 
     /// <summary>

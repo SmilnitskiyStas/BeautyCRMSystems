@@ -1,3 +1,4 @@
+import { normalizeLang } from "../i18n";
 import { randomBytes } from "node:crypto";
 import type { PoolClient } from "pg";
 import type {
@@ -259,10 +260,10 @@ export class PgCampaigns {
          LEFT JOIN beauty_client_contact_preferences p ON p.tenant_id = cl.tenant_id AND p.client_id = cl.id WHERE cl.id = $1`, [rec.client_id])).rows[0];
       if (!cl || cl.deleted_at) return skip("client_deleted");
       // 3. telegram conversation
-      const convSql = `SELECT c.id, ch.settings FROM beauty_conversations c JOIN beauty_channels ch ON ch.tenant_id = c.tenant_id AND ch.id = c.channel_id
+      const convSql = `SELECT c.id, c.language, ch.settings FROM beauty_conversations c JOIN beauty_channels ch ON ch.tenant_id = c.tenant_id AND ch.id = c.channel_id
                        WHERE c.client_id = $1 AND ch.is_active AND lower(ch.type) = 'telegram'`;
-      let conv = cl.pref_conv ? (await c.query<{ id: string; settings: unknown }>(`${convSql} AND c.id = $2 LIMIT 1`, [rec.client_id, cl.pref_conv])).rows[0] : undefined;
-      conv ??= (await c.query<{ id: string; settings: unknown }>(`${convSql} ORDER BY c.last_message_at DESC NULLS LAST, c.created_at DESC LIMIT 1`, [rec.client_id])).rows[0];
+      let conv = cl.pref_conv ? (await c.query<{ id: string; language: string | null; settings: unknown }>(`${convSql} AND c.id = $2 LIMIT 1`, [rec.client_id, cl.pref_conv])).rows[0] : undefined;
+      conv ??= (await c.query<{ id: string; language: string | null; settings: unknown }>(`${convSql} ORDER BY c.last_message_at DESC NULLS LAST, c.created_at DESC LIMIT 1`, [rec.client_id])).rows[0];
       if (!conv) return skip("no_channel");
       // 4. consent (table beauty_marketing_consents)
       const verdict = await consentVerdict(c, rec.client_id, camp.type, camp.promotion_id, now, opts.favoriteServicesDays);
@@ -318,11 +319,11 @@ export class PgCampaigns {
          WHERE ps.promotion_id = $1 ORDER BY s.name`, [camp.promotion_id])).rows.map((x) => x.name) : [];
       const withButtons = channelButtonsOn(conv.settings);
       const token = randomBytes(16).toString("base64url"); // 128-bit CSPRNG -> 22 chars
-      const kb = withButtons ? buildCampaignKeyboard(token, !!code) : null;
+      const kb = withButtons ? buildCampaignKeyboard(token, !!code, conv.language) : null;
       const text = renderCampaignText({
         template: camp.template, type: camp.type, clientName: cl.full_name, currencyLabel: opts.currencyLabel, serviceNames: names, timeZone: tz,
         ...(camp.discount_type ? { discountType: camp.discount_type, discountValue: Number(camp.discount_value) } : {}),
-        validFrom, validTo, ...(code ? { code } : {}), buttons: withButtons,
+        validFrom, validTo, ...(code ? { code } : {}), buttons: withButtons, lang: normalizeLang(conv.language),
       });
       const msg = await c.query<{ id: string }>(
         `INSERT INTO beauty_messages (tenant_id, conversation_id, direction, sender_type, body, status, idempotency_key, sent_at, created_at, actions)

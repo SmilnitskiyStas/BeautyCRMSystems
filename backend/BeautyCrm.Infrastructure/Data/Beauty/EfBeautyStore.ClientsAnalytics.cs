@@ -332,6 +332,140 @@ public sealed partial class EfBeautyStore : IAnalyticsDetailsStore
             .OrderByDescending(r => r.Revenue).ThenBy(r => r.Name, StringComparer.Ordinal).ThenBy(r => r.ServiceId).Take(take).ToList();
     }
 
+    // ---------- розріз мережі (§19.7) ----------
+
+    internal sealed class ClientMixEntity
+    {
+        public decimal DiscountTotal { get; set; }
+        public int ReturningClients { get; set; }
+    }
+
+    internal sealed class CategoryEntity
+    {
+        public string? Category { get; set; }
+        public int Completed { get; set; }
+        public decimal Revenue { get; set; }
+    }
+
+    internal sealed class SpecialistCategoryEntity
+    {
+        public Guid SpecialistId { get; set; }
+        public string? Category { get; set; }
+        public decimal Revenue { get; set; }
+    }
+
+    internal sealed class RebookEntity
+    {
+        public Guid SpecialistId { get; set; }
+        public int Clients { get; set; }
+        public int Rebooked { get; set; }
+    }
+
+    internal sealed class SourceEntity
+    {
+        public string Source { get; set; } = "";
+        public int Appointments { get; set; }
+        public decimal Revenue { get; set; }
+    }
+
+    internal sealed class PaymentEntity
+    {
+        public string Method { get; set; } = "";
+        public int Completed { get; set; }
+        public decimal Revenue { get; set; }
+    }
+
+    public async Task<ClientMixRow> ClientMixAsync(DateOnly from, DateOnly to, CancellationToken ct)
+    {
+        var (wf, wt) = UtcWindow(from, to);
+        // «до початку періоду»: локальна дата попереднього completed (зона його закладу) < from; UTC-межа from+14 год покриває будь-яку зону
+        var priorBefore = new DateTimeOffset(from.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc)).AddHours(14);
+        var row = (await db.Database.SqlQuery<ClientMixEntity>($"""
+            WITH cur AS (
+                SELECT a.client_id, a.price_original, a.price_final
+                FROM beauty_appointments a
+                JOIN beauty_locations l ON l.tenant_id = a.tenant_id AND l.id = a.location_id
+                WHERE a.starts_at >= {wf} AND a.starts_at < {wt} AND a.status = 'completed'
+                  AND (a.starts_at AT TIME ZONE l.timezone)::date BETWEEN {from} AND {to})
+            SELECT COALESCE(sum(c.price_original - c.price_final), 0) AS "discount_total",
+                   (SELECT count(DISTINCT c2.client_id) FROM cur c2
+                    WHERE EXISTS (SELECT 1 FROM beauty_appointments p
+                                  JOIN beauty_locations pl ON pl.tenant_id = p.tenant_id AND pl.id = p.location_id
+                                  WHERE p.client_id = c2.client_id AND p.status = 'completed' AND p.starts_at < {priorBefore}
+                                    AND (p.starts_at AT TIME ZONE pl.timezone)::date < {from}))::int AS "returning_clients"
+            FROM cur c
+            """).ToListAsync(ct)).Single();
+        return new ClientMixRow(row.DiscountTotal, row.ReturningClients);
+    }
+
+    public async Task<NetworkBreakdownRows> NetworkBreakdownAsync(DateOnly from, DateOnly to, CancellationToken ct)
+    {
+        var (wf, wt) = UtcWindow(from, to);
+        var categories = await db.Database.SqlQuery<CategoryEntity>($"""
+            SELECT NULLIF(btrim(sv.category), '') AS "category", count(*)::int AS "completed", COALESCE(sum(a.price_final), 0) AS "revenue"
+            FROM beauty_appointments a
+            JOIN beauty_locations l ON l.tenant_id = a.tenant_id AND l.id = a.location_id
+            JOIN beauty_services sv ON sv.tenant_id = a.tenant_id AND sv.id = a.service_id
+            WHERE a.starts_at >= {wf} AND a.starts_at < {wt} AND a.status = 'completed'
+              AND (a.starts_at AT TIME ZONE l.timezone)::date BETWEEN {from} AND {to}
+            GROUP BY NULLIF(btrim(sv.category), '')
+            """).ToListAsync(ct);
+        var specialists = await db.Database.SqlQuery<SpecialistStatEntity>($"""
+            SELECT a.specialist_id AS "specialist_id", s.full_name AS "name", s.is_active AS "is_active", a.status AS "status",
+                   count(*)::int AS "count",
+                   COALESCE(sum(CASE WHEN a.status = 'completed' THEN a.price_final ELSE 0 END), 0) AS "revenue"
+            FROM beauty_appointments a
+            JOIN beauty_locations l ON l.tenant_id = a.tenant_id AND l.id = a.location_id
+            JOIN beauty_specialists s ON s.tenant_id = a.tenant_id AND s.id = a.specialist_id
+            WHERE a.starts_at >= {wf} AND a.starts_at < {wt}
+              AND (a.starts_at AT TIME ZONE l.timezone)::date BETWEEN {from} AND {to}
+            GROUP BY a.specialist_id, s.full_name, s.is_active, a.status
+            """).ToListAsync(ct);
+        var specCategories = await db.Database.SqlQuery<SpecialistCategoryEntity>($"""
+            SELECT a.specialist_id AS "specialist_id", NULLIF(btrim(sv.category), '') AS "category", COALESCE(sum(a.price_final), 0) AS "revenue"
+            FROM beauty_appointments a
+            JOIN beauty_locations l ON l.tenant_id = a.tenant_id AND l.id = a.location_id
+            JOIN beauty_services sv ON sv.tenant_id = a.tenant_id AND sv.id = a.service_id
+            WHERE a.starts_at >= {wf} AND a.starts_at < {wt} AND a.status = 'completed'
+              AND (a.starts_at AT TIME ZONE l.timezone)::date BETWEEN {from} AND {to}
+            GROUP BY a.specialist_id, NULLIF(btrim(sv.category), '')
+            """).ToListAsync(ct);
+        var rebook = await db.Database.SqlQuery<RebookEntity>($"""
+            SELECT x.specialist_id AS "specialist_id", count(*)::int AS "clients", (count(*) FILTER (WHERE x.n >= 2))::int AS "rebooked"
+            FROM (SELECT a.specialist_id, a.client_id, count(*) AS n
+                  FROM beauty_appointments a
+                  JOIN beauty_locations l ON l.tenant_id = a.tenant_id AND l.id = a.location_id
+                  WHERE a.starts_at >= {wf} AND a.starts_at < {wt} AND a.status = 'completed'
+                    AND (a.starts_at AT TIME ZONE l.timezone)::date BETWEEN {from} AND {to}
+                  GROUP BY a.specialist_id, a.client_id) x
+            GROUP BY x.specialist_id
+            """).ToListAsync(ct);
+        var sources = await db.Database.SqlQuery<SourceEntity>($"""
+            SELECT a.source AS "source", count(*)::int AS "appointments",
+                   COALESCE(sum(CASE WHEN a.status = 'completed' THEN a.price_final ELSE 0 END), 0) AS "revenue"
+            FROM beauty_appointments a
+            JOIN beauty_locations l ON l.tenant_id = a.tenant_id AND l.id = a.location_id
+            WHERE a.starts_at >= {wf} AND a.starts_at < {wt}
+              AND (a.starts_at AT TIME ZONE l.timezone)::date BETWEEN {from} AND {to}
+            GROUP BY a.source
+            """).ToListAsync(ct);
+        var payments = await db.Database.SqlQuery<PaymentEntity>($"""
+            SELECT a.payment_method AS "method", count(*)::int AS "completed", COALESCE(sum(a.price_final), 0) AS "revenue"
+            FROM beauty_appointments a
+            JOIN beauty_locations l ON l.tenant_id = a.tenant_id AND l.id = a.location_id
+            WHERE a.starts_at >= {wf} AND a.starts_at < {wt} AND a.status = 'completed' AND a.payment_method IS NOT NULL
+              AND (a.starts_at AT TIME ZONE l.timezone)::date BETWEEN {from} AND {to}
+            GROUP BY a.payment_method
+            """).ToListAsync(ct);
+        return new NetworkBreakdownRows(
+            categories.Select(r => new CategoryRow(r.Category, r.Completed, r.Revenue)).ToList(),
+            specialists.Select(r => new SpecialistStatRow(r.SpecialistId, r.Name, r.IsActive, r.Status, r.Count, r.Revenue)).ToList(),
+            specCategories.Select(r => new SpecialistCategoryRow(r.SpecialistId, r.Category, r.Revenue)).ToList(),
+            rebook.Select(r => new SpecialistRebookRow(r.SpecialistId, r.Clients, r.Rebooked)).ToList(),
+            sources.Select(r => new SourceRow(r.Source, r.Appointments, r.Revenue)).ToList(),
+            payments.Select(r => new PaymentRow(r.Method, r.Completed, r.Revenue)).ToList());
+    }
+
     // ---------- деталі періоду (§24.6.3) ----------
 
     internal sealed class DetailsLocationEntity

@@ -1,5 +1,6 @@
 import type { CancellationTerms } from "@beauty/booking-core";
-import { uk } from "@/i18n/uk";
+import { list, tr } from "@/i18n";
+import { clockLabel } from "@/lib/clock";
 
 /**
  * Форматування БЕЗ Intl (ризик Hermes Intl/uk-UA): `startsAt` - ISO зі зсувом закладу
@@ -8,11 +9,12 @@ import { uk } from "@/i18n/uk";
 export function formatWhen(iso: string): string {
   const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(iso);
   if (!m) return iso;
-  const month = uk.months[Number(m[2]) - 1] ?? "";
-  return `${Number(m[3])} ${month}, ${m[4]}:${m[5]}`;
+  const month = list("months")[Number(m[2]) - 1] ?? "";
+  return tr("dates.dayMonthTime", { day: Number(m[3]), month, time: clockLabel(Number(m[4]), Number(m[5])) });
 }
 
-export const formatPrice = (n: number): string => `${Number.isInteger(n) ? n : n.toFixed(2)} ${uk.common.currency}`;
+/** «900 ₴» (uk) / «₴900» (en); копійки лише коли вони є. */
+export const formatPrice = (n: number): string => tr("common.price", { amount: Number.isInteger(n) ? n : n.toFixed(2) });
 
 type T = (key: string, opts?: Record<string, unknown>) => string;
 

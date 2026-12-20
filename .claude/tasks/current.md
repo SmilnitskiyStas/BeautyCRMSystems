@@ -109,7 +109,7 @@
 | TASK-813 | qa-engineer | planned | ADR-017: таблиця відповідності сценаріїв, регресія booking/public/chat/analytics, ручний smoke «будь-який майстер» | .claude/logs/tasks/TASK-813.md |
 | TASK-814 | security-reviewer | planned | ADR-017: рев'ю прав (admin/owner, IDOR, RLS), відсутності витоку собівартості, публічного каталогу й ШІ (ціна лише з БД) | .claude/logs/tasks/TASK-814.md |
 | TASK-815 | project-architect | in_progress | ADR-018: контракт beauty-contracts.md §27 написано (control plane, invite, feedback, тіло заявки, підпис v1, modules, 403 tenant_suspended; ендпоінт лідів ShelfGuard — Q4 відкрито). Тестовий вектор: вхідні дані + генератор `.ai/artifacts/contracts/ADR-018-hmac-test-vector.py`; хеші/підписи ще null — запустити `python -I` генератор, тоді review | .claude/logs/tasks/TASK-815.md |
-| TASK-816 | database-engineer | planned | ADR-018: міграції external_ref+unique, suspended_*, owner state invited/password_hash NULL, platform_owner_invites, platform_audit_log, control_plane_nonces, beauty_platform_feedback (FORCE RLS), schema.sql, тести | .claude/logs/tasks/TASK-816.md |
+| TASK-816 | database-engineer | review | ADR-018: міграції external_ref+unique, suspended_*, owner state invited/password_hash NULL, platform_owner_invites, platform_audit_log, control_plane_nonces, beauty_platform_feedback (FORCE RLS), schema.sql, тести | .claude/logs/tasks/TASK-816.md |
 | TASK-817 | backend-developer | review | ADR-018: схема ControlPlaneHmac (canonical v1, вікно 300 с, nonce, kid-ротація, fail closed), rate limit, Auth:PlatformKeyEnabled, тестовий вектор, тести | .claude/logs/tasks/TASK-817.md |
 | TASK-818 | backend-developer | review | ADR-018: /api/control/v1/tenants (create ідемпотентно, get, suspend, resume, owner-invite) на спільних доменних операціях, аудит з актором, тести | .claude/logs/tasks/TASK-818.md |
 | TASK-819 | backend-developer | review | ADR-018: /api/auth/invite/inspect і /accept (хеш токена, одноразово, атомарно, 410 invite_invalid, rate limit, аудит), тести | .claude/logs/tasks/TASK-819.md |
@@ -128,6 +128,22 @@
 | TASK-832 | integrations-developer | planned | ADR-018 D4 [репозиторій ShelfGuard]: метод клієнта Beauty setModules (підпис v1, actor), тести | .claude/logs/tasks/TASK-832.md |
 | TASK-833 | frontend-developer | planned | ADR-018 D4 [репозиторій ShelfGuard]: UI модулів tenant у картці підприємства (перемикачі, підтвердження, помилки) | .claude/logs/tasks/TASK-833.md |
 | TASK-834 | frontend-developer | review | ADR-018 D2: публічний запис і віджет — екран «Запис тимчасово призупинено» на 403 tenant_suspended, mock, тести | .claude/logs/tasks/TASK-834.md |
+| TASK-859 | project-architect | done | ADR-024: контракт beauty-contracts.md §31 (login 2 кроки, select, memberships, switch, password, коди, ліміти, BFF-cookie); дельта §27 і запрошень. Надає API-CONTRACT-IDENTITY-V1 | контракт §31 v0.34.1 (лог TASK-859 не створено) |
+| TASK-860 | security-reviewer | done | ADR-024: threat-model §31 і §2.3 (функції SECURITY DEFINER, енумерація, квиток, IDOR перемикання, скидання, злиття). Звіт docs/reviews/identity-threat-model.md (approved-with-notes, без critical). Висновки внесено 2026-11-17: §31 v0.34.1 (§31.16 — вимоги до БД для 862, §31.15 п.19–31) і errata ADR-024 §9 | docs/reviews/identity-threat-model.md (лог TASK-860 не створено) |
+| TASK-861 | database-engineer | review | ADR-024 фаза 0: preflight-скрипт лише для читання, інструкція для ops, прогін на локальній копії; звіт про дублікати для людини. Надає ARTIFACT-IDENTITY-PREFLIGHT-V1. Готово: deploy/staging/db/preflight-identity-duplicates.sql, перевірено локально на синтетичних даних; на staging НЕ запускався (потрібен окремий дозвіл) | .claude/logs/tasks/TASK-861.md |
+| TASK-862 | database-engineer | review | **Готово до рев'ю 2026-11-17; відкрите питання про compat-тригер INSERT users (див. лог).** Міграція 20261117140201_auth_global_identities, гранти, ролі, DbRoleGuard, schema.sql, тести міграції. Початковий обсяг: ADR-024 фаза 1: міграція auth_global_identities (роль beautycrm_identity, identities/auth_login_tickets/auth_password_resets, функції, deny-all RLS, тригер пошти, users.identity_id + backfill з GUC-gate злиття, Down з відмовою), гранти, EF, schema.sql, тести БД. Надає ARTIFACT-IDENTITY-SCHEMA-V1 | .claude/logs/tasks/TASK-862.md |
+| TASK-863 | backend-developer | review | ADR-024: логін у 2 кроки, login/select, IIdentityStore, блокування на ідентичність, LoginEmailThrottle, refresh, memberships, switch (новий DI-scope), legacy tenant, тести | .claude/logs/tasks/TASK-863.md |
+| TASK-864 | backend-developer | review | ADR-024: email_in_use для запрошень і прийняття, InviteEmailCheckThrottle, квота 20/добу (429), owner_email_in_use у control plane і /api/platform/tenants, activate_pending, метрики identity_created/invite_email_in_use, тест SQL-запитів middleware. Gate перед мерджем: Q8 (погодити owner_email_in_use з ShelfGuard) | .claude/logs/tasks/TASK-864.md |
+| TASK-865 | backend-developer + integrations-developer | review | ADR-024 фаза 2: скидання пароля (forgot/reset), ліміти, outbox з затиранням payload, лист, purge_expired у воркері. Gate: відправник Q7 | .claude/logs/tasks/TASK-865.md |
+| TASK-866 | frontend-developer | review | ADR-024: форма входу без коду бізнесу, екран вибору бізнесу, перемикач у шапці, BFF (дві форми, cookie квитка, select, switch, password), «Забули пароль», тексти email_in_use. Старт на mock після 859 | .claude/logs/tasks/TASK-866.md |
+| TASK-867 | qa-engineer | planned | ADR-024: матриця 0/1/N членств, legacy tenant, енумерація, блокування, квиток, перемикання, запрошення з гонками, скидання, міграція на дублікатах, e2e вхід→вибір→перемикання | .claude/logs/tasks/TASK-867.md |
+| TASK-868 | security-reviewer | planned | ADR-024: рев'ю реалізації §2.3–2.8 (функції, гранти, RLS, ліміти, BFF-cookie, скидання). Звіт у docs/reviews/ | .claude/logs/tasks/TASK-868.md |
+| TASK-869 | documentation-writer | review | ADR-024: api.md, database.md, domain-model.md, runbook (preflight, GUC злиття, застосування, відкат), примітки «уточнено ADR-024» в ADR-002/006/018, CLAUDE.md | .claude/logs/tasks/TASK-869.md |
+| TASK-870 | database-engineer + backend-developer | planned | ADR-024 фаза 3 (відкладено): видалення users.password_hash/лічильників, tenants_login_lookup, legacy tenant. Після Sunset і стабілізації; human gate | .claude/logs/tasks/TASK-870.md |
+| TASK-871 | devops-engineer | review | ADR-024 errata E-14 (TASK-860 F-1, high): справжній IP клієнта за BFF — статична адреса web у beauty_staging (compose + .env.compose), Beauty__TrustedProxies = шлюз + web, nginx перезаписує XFF, порт web лише на 127.0.0.1, bootstrap-env/README/runbook, smoke двох клієнтських IP і підробленого XFF (§31.9, §31.15 п.19). Блокує реліз TASK-866 / фази 2 на staging; деплой — human gate | .claude/logs/tasks/TASK-871.md |
+| TASK-872 | backend-developer + integrations-developer | review | ADR-024 errata E-10 (TASK-860 F-10): лист «Пароль змінено» після reset — kind changed_notice у claim_delivery воркера, шаблон без назви бізнесу з посиланням на /forgot-password з PublicAppUrl, повтори до 24 год, метрика без пошти, тести (§31.7.3, §31.15 п.28). Gate: текст листа погоджує людина | .claude/logs/tasks/TASK-872.md |
+| TASK-873 | frontend-developer | review | Рев'ю identity (docs/reviews/identity-implementation-review.md): R-1 — кеш React Query скидається в beforeActivate switchBusiness до збереження токена (тест §31.15 п.29), R-5 — no-referrer + no-store для /reset-password. Лише frontend | .claude/logs/tasks/TASK-873.md |
+| TASK-874 | backend-developer | review | Рев'ю identity (docs/reviews/identity-implementation-review.md), backend: R-2 (DbRoleGuard: колонкові гранти app/worker, членство ролей ідентичності, політики лише для ролей ідентичності), R-3 (нова міграція `20261118080034_auth_users_identity_id_immutable`: тригер забороняє зміну users.identity_id; schema.sql воркера), R-4 (ValidateIdentityOptions: 60 ≤ window ≤ 86400, MaxFailedAttempts ≥ 1), R-6 (SelectAsync гасить квиток і при порожньому tenantId), R-8 (SwitchAsync відхиляє refresh, виданий до sessions_valid_after), тест §31.15 п.19 (ліміт auth за XFF від довіреного проксі). R-5/R-7 не входять | .claude/logs/tasks/TASK-874.md |
 | TASK-875 | project-architect | done | Склад (beauty_inventory) етап 1: ADR-025 (proposed, приймає людина) + контракт §32 v0.35 (модуль, права inventory.*, API, DTO, коди, FEFO, переміщення, інвентаризація) | .claude/logs/tasks/TASK-875.md |
 | TASK-876 | database-engineer | done | Склад етап 1: міграція beauty_inventory, RLS FORCE, CHECK, append-only рухи, GRANT (setup-db.ps1 + grants.sql), schema.sql, EF, тести БД | .claude/logs/tasks/TASK-876.md |
 | TASK-877 | backend-developer | review | Склад етап 1: Features/BeautyInventory, FEFO/переміщення/інвентаризація, InventoryController, PermissionKeys inventory.* + backfill + Version, RequireModule, тести | .claude/logs/tasks/TASK-877.md |
@@ -135,6 +151,24 @@
 | TASK-879 | qa-engineer | review | QA складу етап 1: таблиця відповідності ADR-025, RLS крос-tenant, FEFO, атомарність переміщень, інвентаризація, гонки, права/модуль | .claude/logs/tasks/TASK-879.md |
 | TASK-880 | security-reviewer | planned | Рев'ю безпеки складу етап 1: RLS/IDOR, межа inventory.costs, append-only журнал, синхронність GRANT, PII; звіт у docs/reviews/ | .claude/logs/tasks/TASK-880.md |
 | TASK-881 | documentation-writer | planned | Документація складу етап 1: §32 статус, database.md, runbook (модуль, backfill, відкат), known-issues | .claude/logs/tasks/TASK-881.md |
+| TASK-882 | project-architect | review (gate схеми D3) | Склад етап 2a: ADR-025 §11 (D1–D4) + контракт §32.15–§32.25 v0.36 (норми, дефіцит, автосписання, сповіщення, воркер), розбиття 883…894 | .claude/logs/tasks/TASK-882.md |
+| TASK-883 | database-engineer | review | Склад 2a: міграція — набори/рядки норм, shortage_quantity, is_shortage + CHECK, appointment_id + UNIQUE, expected_shortage, beauty_staff_alerts, RLS, GRANT воркера, schema.sql, тести | .claude/logs/tasks/TASK-883.md |
+| TASK-884 | backend-developer | review | Склад 2a: API норм матеріалів (§32.16), unit_locked/purpose_locked, тести | .claude/logs/tasks/TASK-884.md |
+| TASK-885 | backend-developer | review (merge — human gate) | Склад 2a: автосписання в CompleteWithCostSnapshotAsync (SAVEPOINT, ідемпотентність за appointment_id), погашення дефіциту (надходження/переміщення/інвентаризація), розширення DTO, тести | .claude/logs/tasks/TASK-885.md |
+| TASK-886 | backend-developer | review | Склад 2a: API сповіщень /alerts (список, read, read-all, unread-count), scope, тести | .claude/logs/tasks/TASK-886.md |
+| TASK-887 | backend-developer | review | Склад 2a: воркер pollInventory (beauty.inventory-alerts щогодини, добовий гейт, 30/14/7/0, розв'язання, WORKER_INVENTORY_ENABLED), тести | .claude/logs/tasks/TASK-887.md |
+| TASK-888 | frontend-developer | review | Склад 2a: норми в картці послуги, екран і бейдж сповіщень, дефіцит/сальдо в залишках, рух і інвентаризація; mock → http | .claude/logs/tasks/TASK-888.md |
+| TASK-889 | project-architect | review (gate G1: схема 2b, 2b-Q1…Q4) | Склад 2b: ADR-025 §12 + контракт §32.24 v0.37 (прив'язка чату owner, guard вхідних, службова черга, прапори, приватність, API, UI) | .claude/logs/tasks/TASK-889.md |
+| TASK-890 | integrations-developer | review | Склад 2b: IStaffChatGate у InboundIngestCore, команди бота (/start inv_, /stop, /status, iy/in), токени, API /inventory/telegram/link, прапори, хук деактивації | .claude/logs/tasks/TASK-890.md |
+| TASK-891 | frontend-developer | review | Склад 2b: картка «Сповіщення складу в Telegram» у /beauty/settings/notifications (owner), mock → http | .claude/logs/tasks/TASK-891.md |
+| TASK-892 | qa-engineer | review | QA складу 2a: таблиця відповідності §32.15–§32.22, наскрізні сценарії, ручний чекліст | .claude/logs/tasks/TASK-892.md |
+| TASK-893 | security-reviewer | review | Рев'ю безпеки складу 2a: RLS/IDOR норм і алертів, append-only, GRANT воркера, ПД у алертах, транзакція завершення візиту | .claude/logs/tasks/TASK-893.md |
+| TASK-894 | documentation-writer | review | Документація складу 2a: ADR-025 §10.5, контракт §32.18 (v0.36.1) + §32.26, database.md, runbook §2c, known-issues KI-015…018 | .claude/logs/tasks/TASK-894.md |
+| TASK-895 | database-engineer | review | Склад 2b: міграція — beauty_staff_telegram_links, _link_events (append-only), beauty_staff_notifications, _notification_alerts; RLS FORCE, CHECK/UNIQUE, GRANT воркера | .claude/logs/tasks/TASK-895.md |
+| TASK-896 | backend-developer | review | Склад 2b: воркер pollInventoryTelegram (відбір, тихі години, дайджест, sendTelegramText, 403/429, прибирання), env, тексти | .claude/logs/tasks/TASK-896.md |
+| TASK-897 | qa-engineer | review (2 дефекти: QA-1, QA-2) | QA складу 2b: відповідність §32.24, наскрізний сценарій у dev-боті, ручний чекліст | .claude/logs/tasks/TASK-897.md |
+| TASK-898 | security-reviewer | review (звіт `docs/reviews/security-review-inventory-stage2b-2026-11.md`: 0 critical/high, M1, M2, L1–L5) | Рев'ю безпеки 2b: токен/replay/brute-force, guard fail-closed, RLS/GRANT, шифрування chat_id, логи, тексти без ПД | .claude/logs/tasks/TASK-898.md |
+| TASK-899 | documentation-writer | in progress | Документація 2b: ADR-025 §10.6/§12, контракт §32.24 (вирівняно, §32.24.13), database.md, runbook §2d, known-issues KI-019…021 | .claude/logs/tasks/TASK-899.md |
 
 ## ADR-017: індивідуальна ціна й тривалість майстра (TASK-804…814)
 
@@ -411,6 +445,43 @@ ADR: `.claude/docs/adr/ADR-018-shelfguard-control-plane-integration.md` (propose
     - `npm test`, `tsc`, `lint`, `build` зелені;
     - a11y (оголошення стану).
 
+## ADR-024: глобальна ідентичність і вибір бізнесу (TASK-859…870)
+
+Оновлено: 2026-11-17. ADR: `.claude/docs/adr/ADR-024-global-identity-and-business-selection.md` (accepted 2026-11-17; Q1–Q13 погоджено з рекомендаціями). Деталі задач — ADR §6; тут лише DAG, gates і відкладене.
+
+**DAG:** 859 → 860 → 862 → {863 ∥ 864} → 865 → 872 → 867 → 868 → 869 → merge-gate (`integrate/*`). 861 (read-only preflight) стартує одразу, на 862 впливає лише як артефакт. 866 mock після 859, інтеграція після 863/864 (скидання після 865). 871 (devops, F-1) стартує одразу й незалежно; реліз 866 / фази 2 на staging — лише після 871 зі smoke. 870 після Sunset (Q12, 30 днів після фази 2).
+
+**TASK-860 закрито (2026-11-17).** Висновки внесено: `beauty-contracts.md` §31 v0.34.1, errata ADR-024 §9. Що це означає для задач:
+- **862** бере схему й функції з §31.16: `auth_login_attempts`, без лічильників в `identities`, `users.sessions_valid_after`, матриця `EXECUTE`, чекліст F-8, allowlist злиття, `auth_identity_release`, колонки черги без сирого токена, `notice_status`.
+- **863**: блокування через `auth_login_attempts` і pepper (§31.2.1), `sessions_valid_after` у middleware й refresh (§31.6), TOCTOU у `switch` (§31.5).
+- **864**: квота й аудит `identity.created` (§31.8.2–31.8.4).
+- **865**: `202` до БД і in-process черга, токен у воркері (§31.7).
+- **866**: очищення кешів після `switch` (§31.11).
+- **861**: доповнити preflight підрахунком bcrypt cost (F-13, лише кількості). Це невелика правка в межах задачі, що зараз у `review`.
+- **868** перевіряє реалізацію за §31.15 і звітом `docs/reviews/identity-threat-model.md`.
+- Q-C1, F-2, F-4 вирішено людиною.
+
+**Конфлікти з чинними задачами (обов'язково перед стартом 862):**
+- ADR-018 торкається тих самих файлів і таблиці `users`: TASK-816 (CHECK `invited` без `password_hash`, який ADR-024 замінює у фазі 3), TASK-818 і TASK-819 (`ControlPlaneService`, `EfControlPlaneStore`, `/api/auth/invite/accept`, `OwnerInviteController`), TASK-831. ADR-024 TASK-864 і 866 змінюють ті самі місця. Порядок: 816/818/819 мають бути в `integrate/*` до 862, або один власник на всі зміни `users` і owner-invite.
+- ADR-023 (TASK-851): `AuthController`, auth store, `UserAdminService`. Перетин з 863 і 864. ADR-024 §2.2 каже, що ADR-023 не змінюється, але файли спільні. Порядок і статус TASK-846…858 у `current.md` не записано (див. звіт).
+- Worker: TASK-865 і ADR-018 TASK-821 мають спільні файли воркера (`schema.sql`).
+- Один database-engineer на 861, 862, 870 і міграції ADR-017/ADR-018. Нумерація міграцій послідовна, тож 862 не запускати паралельно з іншими міграціями.
+
+**Human gates:**
+1. ADR-024 accepted: пройдено 2026-11-17.
+2. Preflight на staging (861): читання staging лише з окремого дозволу користувача. Локальна копія без обмежень.
+3. Розв'язання 2 дублікатів пошти (Q4): перевірка з власниками акаунтів до застосування 862. Злиття з `beautycrm.identity_merge` і будь-який запис на staging або деплой лише з окремого дозволу користувача.
+4. Q8: погодження `owner_email_in_use` з ShelfGuard до старту 864 (ShelfGuard-команда, не ця сесія).
+5. Q7: адреса відправника для листа скидання до 865.
+6. Мердж `integrate/*` після 868 (`integration-steward`).
+7. Фаза 3 (870) і будь-який `Down` 862 на staging/prod.
+8. Застосування 871 на staging (compose, nginx, `api.env`) і реліз 866 / фази 2 лише після smoke F-1.
+9. Текст листа «Пароль змінено» (872), як Q7.
+10. Будь-який виклик `auth_identity_release` (звільнення пошти оператором) на staging/prod.
+
+**Відкладено (фаза 3):** TASK-870 (рядок у таблиці, статус planned, не стартувати до Sunset). Mobile-developer окремої задачі немає: входу персоналу в mobile немає (ADR-021).
+
+**Паралельність:** 859 ∥ 861 одразу. 860 ∥ 861. 863 ∥ 864 лише за розділеними регіонами `EfAuthStore` (ADR §2.10 і TASK-864) через `integration-steward`. 866 mock паралельно з усім бекендом.
 ## Склад beauty_inventory, етап 1 (TASK-875…881)
 
 План: `C:\Users\stass\.claude\plans\twinkly-exploring-axolotl.md` (етап 1 з 3). Класифікація: feature, risk high, оновлено 2026-11-18. Номери (звірено 2026-11-18): ADR — **ADR-025** (ADR-019 зайнятий `ADR-019-beauty-production-deployment` у main-checkout, ADR-024 — `global-identity` у гілці mobile, не злито); контракт — **§32** (§31 зайнятий global identity у гілці mobile); TASK-ID — з 875 (максимум у всіх worktrees — 874).
@@ -426,3 +497,31 @@ ADR: `.claude/docs/adr/ADR-018-shelfguard-control-plane-integration.md` (propose
 - **TASK-879 (qa-engineer).** Залежності: TASK-877, TASK-878. Критерії: таблиця відповідності ADR-025; сценарії FEFO, атомарне переміщення, інвентаризація, нестача (для етапу 1 — лише від'ємний залишок заборонено/422 за рішенням ADR), гонки, 403 `module_disabled`/`forbidden_role`; тести без залежності від реального годинника.
 - **TASK-880 (security-reviewer).** Залежності: TASK-879. Критерії: звіт у `docs/reviews/`; RLS і IDOR за `locationId`; межа `inventory.costs`; append-only журнал; синхронність GRANT (setup-db / grants.sql / staging-grants-sync тест); відсутність ПД і собівартості у відповідях для прав без `costs`.
 - **TASK-881 (documentation-writer).** Залежності: TASK-880. Критерії: §32 позначено статусом, `database.md` (нові таблиці, міграція), runbook (модуль, backfill, відкат, gate), `known-issues.md` за потреби; тригери workflow.
+
+## Склад beauty_inventory, етап 2a (TASK-882…888, 892…894) і 2b (TASK-889…899)
+
+Джерело: ADR-025 §11 (рішення власника D1–D4, 2026-11-19), контракт §32.15–§32.25 v0.36 (`API-CONTRACT-INVENTORY-V2`). Гілка `feature/inventory-stage2a`. Класифікація: feature, risk high (фінансово критичний потік завершення візиту, зміна CHECK append-only таблиці).
+
+**Human gates:** (1) схема 2a (D3: `shortage_quantity`, заміна `ck_beauty_stock_movements_batch`, нові таблиці) — до старту TASK-883; (2) мердж TASK-885 (зміна `CompleteWithCostSnapshotAsync`) — після TASK-893; (3) міграція 2a на staging/prod і `WORKER_INVENTORY_ENABLED=true` поза dev; (4) 2b — gates G1–G4 (див. «Етап 2b» нижче; L3 блокує лише прод-вмикання, G3), окремий PR; (5) мердж `integrate/*`.
+
+**DAG:** 882 → [gate 1] → 883 → {884 ∥ 885 ∥ 886 ∥ 887} → 892 → 893 → 894. 888: mock після 882, http після 884+885+886. 2b: [gate L3] ∧ 2a прийнято → 889 → {890 ∥ 891}.
+
+- **TASK-882 (project-architect).** Залежності: none. Критерії: ADR-025 §11 (D1–D4, альтернативи); контракт §32.15–§32.25 (норми, дефіцит з інваріантами, алгоритм автосписання, алерти, воркер, коди, тести, задачі); заглушка 2b; task log.
+- **TASK-883 (database-engineer, `beauty-schema`).** Залежності: TASK-882, gate 1. Артефакт: `ARTIFACT-INVENTORY-SCHEMA-V2`. Критерії: одна міграція за §32.16/§32.17/§32.19; RLS ENABLE+FORCE+`tenant_isolation` і `DO`-блок на 3 нових таблицях; CHECK і UNIQUE дослівно з контракту; тригери append-only не зачеплено; `Down` відмовляє за рухів `is_shortage` або операцій з `appointment_id`; GRANT воркера синхронно в `setup-db.ps1` і `grants.sql`; `schema.sql` (без BOM, LF); EF-сутності; тести §32.22 п.1; Up→Down→Up на копії.
+- **TASK-884 (backend-developer, `beauty-booking-api`).** Залежності: TASK-883. Артефакт: `ARTIFACT-INVENTORY-MATERIALS-API`. Критерії: 4 маршрути §32.16 (новий `EfBeautyStore.Materials.cs`), `[ReminderRoles(owner, admin)]` + `inventory.manage = all` на запис; scope override для `own`; `unit_locked`/`purpose_locked`; throttle; коди §32.21; тести §32.22 п.2 + рядки `AuthzBaselineMatrixTests`.
+- **TASK-885 (backend-developer).** Залежності: TASK-883 (HTTP-сценарії — після 884). Артефакт: `ARTIFACT-INVENTORY-CONSUMPTION`. Критерії: алгоритм §32.18 п.0–10 у транзакції `CompleteWithCostSnapshotAsync` (SAVEPOINT, ON CONFLICT за `appointment_id`, FEFO без прострочених, порядок блокувань, алерт `shortage`); `InventoryModuleGate`; `Inventory:AutoConsumptionEnabled`; погашення дефіциту в надходженні, нозі призначення переміщення й інвентаризації (§32.17); розширення DTO; тести §32.22 п.3–5 на реальній БД з `FakeTimeProvider`; `cost_snapshot` без змін; `dotnet test` зелений з `BEAUTY_TEST_REQUIRE_DB=1`. Мердж — gate 2.
+- **TASK-886 (backend-developer).** Залежності: TASK-883. Артефакт: `ARTIFACT-INVENTORY-ALERTS-API`. Критерії: 4 маршрути §32.19; scope закладів; `404 alert_not_found`; DTO без ПД клієнтів (тест серіалізації); throttle; тести §32.22 п.6.
+- **TASK-887 (backend-developer, `beauty-worker-jobs`).** Залежності: TASK-883 (`schema.sql`). Критерії: `pollInventory` за §32.20; `isInventoryEnabled` (порт, pg-адаптер, фейк); `main.ts` (щогодини), `.env.worker.example`; валідація env; тести §32.22 п.7; `npm.cmd test`, `npm run build` зелені.
+- **TASK-888 (frontend-developer, `beauty-admin-ui`).** Залежності: TASK-882 (mock), TASK-884/885/886 (http). Критерії: розділ «Матеріали» в картці послуги (видно за модулем і `inventory.view`, редагування owner/admin з `inventory.manage = all`; вибір лише `salon_use|both`); екран `/beauty/inventory/alerts` і бейдж (опитування 30 с, «99+», прочитати/усі); сальдо й дефіцит у залишках, ярлики рухів нестачі, «Списання на послугу», `expectedShortage` в інвентаризації; mock + http; коди в `errors.ts`; vitest §32.22 п.8; `tsc`, `lint`, `test`, a11y.
+- **Етап 2b (уточнено TASK-889, ADR-025 §12, контракт §32.24 v0.37).** L3 блокує лише вмикання поза dev; реалізація за прапорами. **Gates 2b:** G1 — схема 2b + 2b-Q1…Q4 (до TASK-895); G2 — перша прив'язка реального акаунта поза локальним dev / прапор на staging (після TASK-898); G3 — прод-вмикання лише після закриття L3 (чекліст §32.24.7); G4 — мердж `integrate/*`. **DAG 2b:** 889 → [G1] → 895 → {890 ∥ 896}; 891 mock після G1, http після 890 → 897 → 898 → 899.
+- **TASK-889 (project-architect).** Залежності: прийняття 2a. Критерії: ADR-025 §12; контракт §32.24 (схема 4 таблиць, потік прив'язки, guard, службова черга, прапори, приватність і чекліст L3, API/коди, UI, тест-вимоги, задачі, 2b-Q1…Q15); task log. Статус: review, gate G1.
+- **TASK-895 (database-engineer, `beauty-schema`).** Залежності: TASK-889, G1. Артефакт: `ARTIFACT-INVENTORY-SCHEMA-V3`. Критерії: §32.24.2 дослівно (CHECK форми стану, часткові UNIQUE, append-only журнал, композитні FK, RLS FORCE); GRANT воркера колонкові й синхронні (`setup-db.ps1`, `grants.sql`); `schema.sql`; EF; тести §32.24.10 п.1; Up→Down→Up.
+- **TASK-890 (integrations-developer, `channels-integrations`).** Залежності: TASK-895. Артефакт: `ARTIFACT-INVENTORY-TG-LINK-API`. Критерії: `IStaffChatGate` у `InboundIngestCore.IngestAsync` (fail-closed, незалежно від прапора); обробник `/start inv_`, `iy|in`, `/stop`, `/status`, підказка; дієслова `iy|in` у `TelegramAdapter.StateCallbackData`; токени (CSPRNG 32 байти, SHA-256, TTL 15 хв, умовний UPDATE); шифрування/HMAC `chat_id`; API §32.24.8 (owner-фільтр до тіла, ліміт 5/год, `no-store`); `getMe` з кешем; прапори й `TelegramL3Approved`; відкликання в `UserAdminService` (деактивація, зміна ролі); логи без chat id/токена; тести §32.24.10 п.2–4 + `AuthzBaselineMatrixTests`.
+- **TASK-896 (backend-developer, `beauty-worker-jobs`).** Залежності: TASK-895. Критерії: `pollInventoryTelegram` за §32.24.5; `sendTelegramText` винесено з `HttpChannelSender` без зміни клієнтської поведінки; тексти §32.24.5; env §32.24.6 з валідацією; порт/pg-адаптер/фейк; тести §32.24.10 п.5; `npm.cmd test`, `npm run build`.
+- **TASK-891 (frontend-developer, `beauty-admin-ui`).** Залежності: G1 (mock), TASK-890 (http). Критерії: §32.24.9; коди в `errors.ts`; vitest; `tsc`, `lint`, `test`, a11y.
+- **TASK-897 (qa-engineer, `beauty-qa`).** Залежності: 890, 891, 896. Критерії: таблиця відповідності §32.24.10 → тести; наскрізний сценарій у dev-боті (прив'язка → алерт → `/stop`); ручний чекліст.
+- **TASK-898 (security-reviewer, `beauty-security`).** Залежності: 897. Критерії: звіт у `docs/reviews/`; токен (ентропія, хеш, replay, TTL, перебір); guard fail-closed і відсутність службових повідомлень у `beauty_messages`; RLS/IDOR; GRANT колонкові; шифрування й HMAC; логи й тексти без ПД клієнтів/цін/chat id.
+- **TASK-899 (documentation-writer, `beauty-docs`).** Залежності: 898. Критерії: `database.md`, runbook (прапори, G2/G3, відкат міграції 2b), known-issues, ADR-025 §10.
+- **TASK-892 (qa-engineer, `beauty-qa`).** Залежності: TASK-884…888. Критерії: таблиця відповідності ADR-025 §11 / §32.15–§32.22 → тести; інваріанти §32.17 у randomized-тесті; ручний чекліст mock; без реального годинника.
+- **TASK-893 (security-reviewer, `beauty-security`).** Залежності: TASK-892. Критерії: звіт у `docs/reviews/`; RLS/IDOR норм і алертів; append-only після зміни CHECK; GRANT воркера мінімальні й синхронні; відсутність ПД у алертах і логах; поведінка SAVEPOINT і відсутність подвійного списання.
+- **TASK-894 (documentation-writer, `beauty-docs`).** Залежності: TASK-893. Критерії: статус §32 v0.36, `database.md` (нові таблиці й колонки), runbook (прапори, gate, відкат міграції 2a), known-issues, ADR-025 §10.

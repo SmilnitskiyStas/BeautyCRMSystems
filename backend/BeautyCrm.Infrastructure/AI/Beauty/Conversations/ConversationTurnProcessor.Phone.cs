@@ -82,7 +82,7 @@ public sealed partial class ConversationTurnProcessor
         await TemplateGateAsync(t, true, ct) switch
         {
             TemplateGate.Allow => new CommitSpec([new Reply(body, MessageSenderType.System)]),
-            TemplateGate.Notice => new CommitSpec([new Reply(ChatTemplates.RateLimited, MessageSenderType.System)]),
+            TemplateGate.Notice => new CommitSpec([new Reply(ChatTemplates.RateLimited(t.Lang), MessageSenderType.System)]),
             _ => new CommitSpec([]) { InboundStatus = Skipped },
         };
 
@@ -103,24 +103,24 @@ public sealed partial class ConversationTurnProcessor
         if (conv.ClientId is not { } clientId)
         {
             LogPhone(conv, "-", "no_client");
-            return await GatedTemplateAsync(t, ChatTemplates.PhoneNoClient, ct);
+            return await GatedTemplateAsync(t, ChatTemplates.PhoneNoClient(t.Lang), ct);
         }
         if (!(await ReminderContext.GetSettingsAsync(ct)).CallEnabled)
         {
             LogPhone(conv, "-", "disabled");
-            return await GatedTemplateAsync(t, ChatTemplates.CallDisabled, ct);
+            return await GatedTemplateAsync(t, ChatTemplates.CallDisabled(t.Lang), ct);
         }
         switch (await PhoneService.GetRequestStateAsync(_tenantId, clientId, ct))
         {
             case PhoneRequestState.ClientNotFound:
-                return await GatedTemplateAsync(t, ChatTemplates.PhoneNoClient, ct);
+                return await GatedTemplateAsync(t, ChatTemplates.PhoneNoClient(t.Lang), ct);
             case PhoneRequestState.HasPhone:
                 if (!explicitTrigger) return null;
                 appointmentId = null; // «змінити номер» за наявного: лише номер, дзвінок не переобираємо
                 break;
             case PhoneRequestState.Cooldown when !explicitTrigger:
                 LogPhone(conv, "call_choice", "cooldown");
-                return await GatedTemplateAsync(t, ChatTemplates.ReminderCallUnavailablePhone, ct);
+                return await GatedTemplateAsync(t, ChatTemplates.ReminderCallUnavailablePhone(t.Lang), ct);
             default:
                 if (explicitTrigger) appointmentId = await NearestAppointmentAsync(clientId, t.Now, ct);
                 break;
@@ -133,7 +133,7 @@ public sealed partial class ConversationTurnProcessor
     {
         var conv = t.Conv;
         var gate = await TemplateGateAsync(t, true, ct);
-        if (gate == TemplateGate.Notice) return new CommitSpec([new Reply(ChatTemplates.RateLimited, MessageSenderType.System)]);
+        if (gate == TemplateGate.Notice) return new CommitSpec([new Reply(ChatTemplates.RateLimited(t.Lang), MessageSenderType.System)]);
         if (gate == TemplateGate.Silent) return new CommitSpec([]) { InboundStatus = Skipped };
 
         var expires = t.Now.AddHours(PhoneOpts.PromptTtlHours);
@@ -146,8 +146,8 @@ public sealed partial class ConversationTurnProcessor
         }
 
         var buttons = ReplyKeyboardSupported;
-        var reply = new Reply(ChatTemplates.PhoneRequest(appointmentId is not null, buttons), MessageSenderType.System,
-            ActionsJson: buttons ? ChatReplyKeyboard.ContactRequest().ToActionsJson() : null);
+        var reply = new Reply(ChatTemplates.PhoneRequest(t.Lang, appointmentId is not null, buttons), MessageSenderType.System,
+            ActionsJson: buttons ? ChatReplyKeyboard.ContactRequest(t.Lang).ToActionsJson() : null);
 
         if (PhonePromptActive(conv, t.Now))
         {
@@ -225,11 +225,11 @@ public sealed partial class ConversationTurnProcessor
                     break;
                 case ContactVerdicts.Foreign:
                     LogPhone(conv, "-", "foreign");
-                    await CommitManyAsync(t, AnswerSpec(t, ChatTemplates.PhoneForeign, msg), ct);
+                    await CommitManyAsync(t, AnswerSpec(t, ChatTemplates.PhoneForeign(t.Lang), msg), ct);
                     break;
                 default:
                     LogPhone(conv, "-", "invalid");
-                    await CommitManyAsync(t, AnswerSpec(t, ChatTemplates.PhoneInvalid, msg), ct);
+                    await CommitManyAsync(t, AnswerSpec(t, ChatTemplates.PhoneInvalid(t.Lang), msg), ct);
                     break;
             }
             return true;
@@ -243,7 +243,7 @@ public sealed partial class ConversationTurnProcessor
                 return true;
             case PhoneParseKind.Invalid:
                 LogPhone(conv, "-", "invalid");
-                await CommitManyAsync(t, AnswerSpec(t, ChatTemplates.PhoneInvalid, msg, redact: true), ct);
+                await CommitManyAsync(t, AnswerSpec(t, ChatTemplates.PhoneInvalid(t.Lang), msg, redact: true), ct);
                 return true;
             case PhoneParseKind.Decline:
                 await CommitDeclineAsync(t, msg, clientId, ct);
@@ -285,9 +285,9 @@ public sealed partial class ConversationTurnProcessor
                 }
                 phone = null;
                 LogPhone(conv, "-", "unexpected");
-                if (!t.AutoReplies || await RecentTemplateAsync(conv.Id, ChatTemplates.ContactUnexpected, ContactUnexpectedThrottle, t.Now, c) || !AnswerAllowed(t))
+                if (!t.AutoReplies || await RecentTemplateAsync(conv.Id, ChatTemplates.ContactUnexpected(t.Lang), ContactUnexpectedThrottle, t.Now, c) || !AnswerAllowed(t))
                     return new ComposedReplies([]);
-                return new ComposedReplies([new Reply(ChatTemplates.ContactUnexpected, MessageSenderType.System)]);
+                return new ComposedReplies([new Reply(ChatTemplates.ContactUnexpected(t.Lang), MessageSenderType.System)]);
             },
         };
     }
@@ -311,7 +311,7 @@ public sealed partial class ConversationTurnProcessor
                 if (phone is null)
                 {
                     LogPhone(conv, "-", "invalid"); // номер недоступний (обнулений sweeper-ом / повторна обробка): питання лишається
-                    return new ComposedReplies(allowed ? [new Reply(ChatTemplates.PhoneInvalid, MessageSenderType.System)] : []);
+                    return new ComposedReplies(allowed ? [new Reply(ChatTemplates.PhoneInvalid(t.Lang), MessageSenderType.System)] : []);
                 }
                 var saved = await PhoneService.SavePhoneAsync(_tenantId, clientId, phone, source, consent: true, conv.Id, c);
                 phone = null;
@@ -319,13 +319,13 @@ public sealed partial class ConversationTurnProcessor
                 if (saved.Outcome == PhoneSaveOutcome.InvalidPhone)
                 {
                     LogPhone(conv, "-", "invalid");
-                    return new ComposedReplies(allowed ? [new Reply(ChatTemplates.PhoneInvalid, MessageSenderType.System)] : []);
+                    return new ComposedReplies(allowed ? [new Reply(ChatTemplates.PhoneInvalid(t.Lang), MessageSenderType.System)] : []);
                 }
                 if (!saved.IsSuccess)
                 {
                     LogPhone(conv, "-", "no_client");
                     await ClearPendingPromptAsync(conv.Id, c);
-                    return new ComposedReplies(allowed ? [new Reply(ChatTemplates.PhoneNoClient, MessageSenderType.System, ActionsJson: ChatActionLayout.RemoveReplyJson)] : []);
+                    return new ComposedReplies(allowed ? [new Reply(ChatTemplates.PhoneNoClient(t.Lang), MessageSenderType.System, ActionsJson: ChatActionLayout.RemoveReplyJson)] : []);
                 }
 
                 var result = saved.Outcome switch
@@ -353,8 +353,8 @@ public sealed partial class ConversationTurnProcessor
                 await journal.AppendAsync(PhoneJournal(t, ChatJournal.PhoneSaved,
                     new { result, source, via, appointmentId, duplicateLinked = saved.DuplicateLinked }), c);
 
-                var body = saved.Outcome == PhoneSaveOutcome.PendingConflict ? ChatTemplates.PhonePending
-                    : callFor is { } call ? ChatTemplates.PhoneSavedCall(call.StartsAt, call.Timezone) : ChatTemplates.PhoneSaved;
+                var body = saved.Outcome == PhoneSaveOutcome.PendingConflict ? ChatTemplates.PhonePending(t.Lang)
+                    : callFor is { } call ? ChatTemplates.PhoneSavedCall(t.Lang, call.StartsAt, call.Timezone) : ChatTemplates.PhoneSaved(t.Lang);
                 return new ComposedReplies(allowed ? [new Reply(body, MessageSenderType.System, ActionsJson: ChatActionLayout.RemoveReplyJson)] : []);
             },
         }, ct);
@@ -378,7 +378,7 @@ public sealed partial class ConversationTurnProcessor
                     await ClearPendingPromptAsync(conv.Id, c);
                     return new ComposedReplies([]);
                 }
-                var replies = new List<Reply> { new(ChatTemplates.PhoneDeclined, MessageSenderType.System, ActionsJson: ChatActionLayout.RemoveReplyJson) };
+                var replies = new List<Reply> { new(ChatTemplates.PhoneDeclined(t.Lang), MessageSenderType.System, ActionsJson: ChatActionLayout.RemoveReplyJson) };
                 PromptState? next = null;
                 if (appointmentId is { } aid)
                 {
@@ -392,8 +392,8 @@ public sealed partial class ConversationTurnProcessor
                         var options = ReminderChoiceMenu.Options(CallOffer.Disabled);
                         next = NewPrompt(aid, appt.StartsAt, t.Now);
                         var buttons = ButtonsAvailable(conv);
-                        replies.Add(new Reply(ChatTemplates.ReminderOffer(options, buttons), MessageSenderType.System,
-                            Keyboard: buttons ? KeyboardBuilder.ReminderChoice(aid, options, next.ExpiresAt) : null, KeySuffix: ":rc"));
+                        replies.Add(new Reply(ChatTemplates.ReminderOffer(t.Lang, options, buttons), MessageSenderType.System,
+                            Keyboard: buttons ? KeyboardBuilder.ReminderChoice(t.Lang, aid, options, next.ExpiresAt) : null, KeySuffix: ":rc"));
                     }
                 }
                 if (next is null) await ClearPendingPromptAsync(conv.Id, c);

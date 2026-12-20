@@ -215,3 +215,33 @@ describe("аналітика узгоджена з календарем", () => 
     expect(net.totals.appointments).toBeLessThanOrEqual(inCalendars);
   });
 });
+
+describe("network/breakdown", () => {
+  const q = { from: "2026-09-15", to: T, compare: true };
+
+  it("суми розрізів збігаються з totals і series тих самих записів", async () => {
+    const [net, bd, series] = await Promise.all([mockBeautyApi.getNetworkAnalytics(q), mockBeautyApi.getNetworkBreakdown(q), mockBeautyApi.getNetworkSeries(q)]);
+    const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
+    expect(sum(bd.categories.map((c) => c.revenue))).toBe(net.totals.revenue);
+    expect(sum(bd.categories.map((c) => c.completed))).toBe(net.totals.completed);
+    expect(sum(bd.sources.map((s) => s.appointments))).toBe(net.totals.appointments);
+    expect(sum(bd.payments.map((p) => p.revenue))).toBe(net.totals.revenue);
+    expect(sum(bd.payments.map((p) => p.completed))).toBe(net.totals.completed);
+    expect(sum(bd.specialists.map((s) => s.revenue))).toBe(net.totals.revenue);
+    expect(sum(series.points.map((p) => p.revenue))).toBe(net.totals.revenue);
+    expect(bd.newClients).toBe(net.totals.newClients);
+    expect(bd.discountTotal).toBeGreaterThanOrEqual(0);
+    expect(bd.previous).toMatchObject({ newClients: net.previous!.newClients });
+  });
+
+  it("без compare previous = null; спеціалісти лише зі штату; частки в межах 0..1; 422 на неправильний діапазон", async () => {
+    const bd = await mockBeautyApi.getNetworkBreakdown({ ...q, compare: false });
+    expect(bd.previous).toBeNull();
+    const ids = new Set((await mockBeautyApi.getStaff()).map((m) => m.id));
+    for (const s of bd.specialists) {
+      expect(ids.has(s.specialistId)).toBe(true);
+      for (const v of [s.rebookRate, s.load]) if (v !== null) expect(v >= 0 && v <= 1).toBe(true);
+    }
+    await expect(mockBeautyApi.getNetworkBreakdown({ from: T, to: "2026-01-01", compare: false })).rejects.toMatchObject({ status: 422, code: "invalid_range" });
+  });
+});

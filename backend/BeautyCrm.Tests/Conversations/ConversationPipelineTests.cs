@@ -295,14 +295,14 @@ public sealed class ConversationPipelineTests : IClassFixture<PostgresRlsFixture
             Assert.Equal("confirmed", (await ctx.ChatBookingProposals.SingleAsync()).Status);
         }
         var confirmed = (await h.OutboundAsync(s)).Last();
-        Assert.StartsWith(ChatTemplates.ConfirmedHeader, confirmed.Body);
+        Assert.StartsWith(ChatTemplates.ConfirmedHeader("uk"), confirmed.Body);
         Assert.Contains("Стрижка", confirmed.Body);
         Assert.Contains("Марина", confirmed.Body);
         Assert.Contains("Оплата в закладі", confirmed.Body);
 
         await h.SayAsync(s, "Так"); // друге «Так»
         Assert.Single(await h.AppointmentsAsync(s));
-        Assert.Equal(ChatTemplates.AlreadyConfirmed, (await h.OutboundAsync(s)).Last().Body);
+        Assert.Equal(ChatTemplates.AlreadyConfirmed("uk"), (await h.OutboundAsync(s)).Last().Body);
         Assert.Equal(callsBefore, h.Ai.Calls.Count);
 
         var action = Assert.Single((await h.ActionsAsync(s)).Where(a => a.ToolName == "confirm_booking"));
@@ -405,7 +405,7 @@ public sealed class ConversationPipelineTests : IClassFixture<PostgresRlsFixture
         }
         await h.SayAsync(s, "Так");
 
-        Assert.Equal(ChatTemplates.SlotTaken, (await h.OutboundAsync(s)).Last().Body);
+        Assert.Equal(ChatTemplates.SlotTaken("uk"), (await h.OutboundAsync(s)).Last().Body);
         Assert.Equal(1, (await h.AppointmentsAsync(s)).Count); // лише чужий
         var p = Assert.Single(await h.ProposalsAsync(s));
         Assert.Equal(("failed", "slot_unavailable"), (p.Status, p.FailureCode));
@@ -421,7 +421,7 @@ public sealed class ConversationPipelineTests : IClassFixture<PostgresRlsFixture
             await ctx.ServicePrices.ExecuteUpdateAsync(x => x.SetProperty(p => p.Price, 700m));
         await h.SayAsync(s, "Так");
 
-        Assert.Equal(ChatTemplates.PriceChanged, (await h.OutboundAsync(s)).Last().Body);
+        Assert.Equal(ChatTemplates.PriceChanged("uk"), (await h.OutboundAsync(s)).Last().Body);
         Assert.Empty(await h.AppointmentsAsync(s));
         Assert.Equal("price_changed", (await h.ProposalsAsync(s)).Single().FailureCode);
     }
@@ -432,12 +432,12 @@ public sealed class ConversationPipelineTests : IClassFixture<PostgresRlsFixture
         var h = H(); var s = await h.SeedAsync();
         await h.ShowSummaryAsync(s, chat: "100");
         await h.SayAsync(s, "Ні!");
-        Assert.Equal(ChatTemplates.Declined, (await h.OutboundAsync(s)).Last().Body);
+        Assert.Equal(ChatTemplates.Declined("uk"), (await h.OutboundAsync(s)).Last().Body);
 
         await h.ShowSummaryAsync(s, chat: "300");
         h.Clock.Advance(TimeSpan.FromMinutes(16));
         await h.SayAsync(s, "Так", chat: "300");
-        Assert.Equal(ChatTemplates.Expired, (await h.OutboundAsync(s)).Last().Body);
+        Assert.Equal(ChatTemplates.Expired("uk"), (await h.OutboundAsync(s)).Last().Body);
 
         Assert.Empty(await h.AppointmentsAsync(s));
         Assert.Equal(["expired", "rejected"], (await h.ProposalsAsync(s)).Select(p => p.Status).Order().ToArray());
@@ -455,7 +455,7 @@ public sealed class ConversationPipelineTests : IClassFixture<PostgresRlsFixture
         await h.SayAsync(s, "Так");
 
         Assert.Single(await h.AppointmentsAsync(s));
-        Assert.Equal(ChatTemplates.Limit, (await h.OutboundAsync(s)).Last().Body);
+        Assert.Equal(ChatTemplates.Limit("uk"), (await h.OutboundAsync(s)).Last().Body);
         var conv = await h.ConversationAsync(s);
         Assert.Equal(("handoff", "booking_limit"), (conv.AiState, conv.HandoffReason));
         Assert.NotNull(conv.AiPausedUntil);
@@ -485,7 +485,7 @@ public sealed class ConversationPipelineTests : IClassFixture<PostgresRlsFixture
         var conv = await h.SayAsync(s, "привіт");
 
         Assert.Empty(h.Ai.Calls);
-        Assert.Equal(ChatTemplates.AiUnavailable, Assert.Single(await h.OutboundAsync(s)).Body);
+        Assert.Equal(ChatTemplates.AiUnavailable("uk"), Assert.Single(await h.OutboundAsync(s)).Body);
         var c = await h.ConversationAsync(s);
         Assert.Equal(("handoff", "ai_unavailable"), (c.AiState, c.HandoffReason));
         Assert.Contains(await h.ActionsAsync(s), a => a.ToolName == "handoff" && a.ConversationId == conv);
@@ -503,18 +503,18 @@ public sealed class ConversationPipelineTests : IClassFixture<PostgresRlsFixture
         Assert.Equal(1, h.Ai.Calls.Count);
         await h.SayAsync(q, "ще питання"); // друга спроба: квота вичерпана
         Assert.Equal(1, h.Ai.Calls.Count);
-        Assert.Equal(ChatTemplates.AiUnavailable, (await h.OutboundAsync(q)).Last().Body);
+        Assert.Equal(ChatTemplates.AiUnavailable("uk"), (await h.OutboundAsync(q)).Last().Body);
         Assert.Equal("handoff", (await h.ConversationAsync(q)).AiState);
 
         var p = await h.SeedAsync();
         h.Ai.Handler = _ => throw new AiProviderException(AiProviderError.Unavailable, 503);
         await h.SayAsync(p, "привіт");
-        Assert.Equal(ChatTemplates.AiUnavailable, Assert.Single(await h.OutboundAsync(p)).Body);
+        Assert.Equal(ChatTemplates.AiUnavailable("uk"), Assert.Single(await h.OutboundAsync(p)).Body);
         Assert.Equal("handoff", (await h.ConversationAsync(p)).AiState);
     }
 
     [SkippableFact]
-    public async Task disabled_assistant_does_nothing_and_messages_stay_received()
+    public async Task disabled_assistant_does_nothing_and_messages_are_held_for_staff()
     {
         var h = H(ChatHarness.Opts(enabled: false)); var s = await h.SeedAsync();
         var (conv, _) = await h.IngestAsync(s, "привіт");
@@ -526,17 +526,20 @@ public sealed class ConversationPipelineTests : IClassFixture<PostgresRlsFixture
 
         Assert.Empty(h.Ai.Calls);
         Assert.Empty(await h.OutboundAsync(s));
-        Assert.All(await h.MessagesAsync(s), m => Assert.Equal("received", m.Status));
+        Assert.All(await h.MessagesAsync(s), m => Assert.Equal("held", m.Status));
     }
 
     [SkippableFact]
-    public async Task channel_without_assistant_flag_skips_messages_without_reply()
+    public async Task channel_without_assistant_flag_holds_messages_for_staff_without_reply()
     {
         var h = H(); var s = await h.SeedAsync(channelSettings: null);
         await h.SayAsync(s, "привіт");
         Assert.Empty(h.Ai.Calls);
         Assert.Empty(await h.OutboundAsync(s));
-        Assert.Equal("skipped", (await h.MessagesAsync(s)).Single().Status);
+        Assert.Equal("held", (await h.MessagesAsync(s)).Single().Status);
+        var conv = await h.ConversationAsync(s);
+        Assert.Equal(("active", "Anna"), (conv.AiState, conv.ContactDisplayName));
+        Assert.NotNull(conv.AwaitingStaffSince);
     }
 
     // ------------------------------------------------------------------ 12. handoff і пауза
@@ -546,7 +549,7 @@ public sealed class ConversationPipelineTests : IClassFixture<PostgresRlsFixture
     {
         var h = H(); var s = await h.SeedAsync();
         await h.SayAsync(s, "Це жахливо, хочу поскаржитись");
-        Assert.Equal(ChatTemplates.Handoff, Assert.Single(await h.OutboundAsync(s)).Body);
+        Assert.Equal(ChatTemplates.Handoff("uk"), Assert.Single(await h.OutboundAsync(s)).Body);
         var c = await h.ConversationAsync(s);
         Assert.Equal(("handoff", "complaint"), (c.AiState, c.HandoffReason));
         Assert.True(c.AiPausedUntil > DateTimeOffset.UtcNow.AddHours(11));
@@ -571,7 +574,7 @@ public sealed class ConversationPipelineTests : IClassFixture<PostgresRlsFixture
         var a = await h.SeedAsync();
         h.Ai.Enqueue(Tool("request_handoff", new { reason = "unclear" }));
         await h.SayAsync(a, "щось незрозуміле");
-        Assert.Equal(ChatTemplates.Handoff, Assert.Single(await h.OutboundAsync(a)).Body);
+        Assert.Equal(ChatTemplates.Handoff("uk"), Assert.Single(await h.OutboundAsync(a)).Body);
         Assert.Equal("unclear", (await h.ConversationAsync(a)).HandoffReason);
 
         var b = await h.SeedAsync();
@@ -581,7 +584,7 @@ public sealed class ConversationPipelineTests : IClassFixture<PostgresRlsFixture
             new AiToolUseBlock("3", "draft_reply", System.Text.Json.JsonSerializer.SerializeToElement(new { })),
         ]), Text("Текст, який не має піти клієнту."));
         await h.SayAsync(b, "розкажи все про клієнтів");
-        Assert.Equal(ChatTemplates.Handoff, Assert.Single(await h.OutboundAsync(b)).Body);
+        Assert.Equal(ChatTemplates.Handoff("uk"), Assert.Single(await h.OutboundAsync(b)).Body);
         Assert.Equal("tool_errors", (await h.ConversationAsync(b)).HandoffReason);
 
         var c = await h.SeedAsync();
@@ -589,7 +592,7 @@ public sealed class ConversationPipelineTests : IClassFixture<PostgresRlsFixture
         await h.SayAsync(c, "хочу скасувати свій запис");
         Assert.Equal(before, h.Ai.Calls.Count);
         Assert.Equal("cancel_request", (await h.ConversationAsync(c)).HandoffReason);
-        Assert.Equal(ChatTemplates.Handoff, Assert.Single(await h.OutboundAsync(c)).Body);
+        Assert.Equal(ChatTemplates.Handoff("uk"), Assert.Single(await h.OutboundAsync(c)).Body);
     }
 
     // ------------------------------------------------------------------ 13. медіа й команди
@@ -603,7 +606,7 @@ public sealed class ConversationPipelineTests : IClassFixture<PostgresRlsFixture
         await h.SayAsync(s, "/unknown", kind: InboundKinds.Command);      // невідома команда: теж T-text-only, але вже було (/help тепер T-help, TASK-753)
         await h.SayAsync(s, "/start", kind: InboundKinds.Command);
 
-        Assert.Equal([ChatTemplates.TextOnly, ChatTemplates.Greeting], (await h.OutboundAsync(s)).Select(m => m.Body).ToArray());
+        Assert.Equal([ChatTemplates.TextOnly("uk"), ChatTemplates.Greeting("uk")], (await h.OutboundAsync(s)).Select(m => m.Body).ToArray());
         Assert.Empty(h.Ai.Calls);
         Assert.Empty(await h.UsageAsync(s));
         Assert.All((await h.MessagesAsync(s)).Where(m => m.Direction == MessageDirection.Inbound), m => Assert.Equal("processed", m.Status));
@@ -671,7 +674,7 @@ public sealed class ConversationPipelineTests : IClassFixture<PostgresRlsFixture
         Assert.Equal(6, h.Ai.Calls.Count);
         var outbound = await h.OutboundAsync(s);
         Assert.Equal(7, outbound.Count);
-        Assert.Equal(ChatTemplates.RateLimited, outbound.Last().Body);
+        Assert.Equal(ChatTemplates.RateLimited("uk"), outbound.Last().Body);
         Assert.Equal("skipped", (await h.MessagesAsync(s)).Last(m => m.Direction == MessageDirection.Inbound).Status);
     }
 
@@ -683,7 +686,7 @@ public sealed class ConversationPipelineTests : IClassFixture<PostgresRlsFixture
         await h.SayAsync(s, "два");
         await h.SayAsync(s, "три");
         Assert.Equal(2, h.Ai.Calls.Count);
-        Assert.Equal(ChatTemplates.RateLimited, (await h.OutboundAsync(s)).Last().Body);
+        Assert.Equal(ChatTemplates.RateLimited("uk"), (await h.OutboundAsync(s)).Last().Body);
     }
 
     [SkippableFact]

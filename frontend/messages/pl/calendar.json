@@ -1,0 +1,192 @@
+{
+  "duration": {
+    "h": "{h} godz.",
+    "m": "{m} min"
+  },
+  "title": "Kalendarz specjalisty",
+  "week": "Tydzień {range}",
+  "weekShort": "Tydzień",
+  "masterProfile": "Profil specjalisty",
+  "masterGroup": "Specjalista",
+  "inactive": "nieaktywny",
+  "kind": {
+    "visit": "Zwykła wizyta",
+    "promo": "Wizyta z promocją",
+    "new": "Nowy klient",
+    "online": "Rezerwacja online klienta",
+    "break": "Przerwa / zamknięte"
+  },
+  "legend": {
+    "title": "Legenda",
+    "closedDay": "Dzień wolny salonu",
+    "absence": "Nieobecność specjalisty",
+    "masterOff": "Nie pracuje (poza grafikiem specjalisty)",
+    "hoursOff": "Salon zamknięty (poza godzinami salonu)",
+    "outOfHours": "Wizyta poza dostępnym czasem"
+  },
+  "location": {
+    "group": "Salon",
+    "label": "Salon:",
+    "otherCount": "Wizyty w innym salonie w tym tygodniu: {count}"
+  },
+  "availabilityWarning": "Nie udało się pobrać dni wolnych i zamknięć salonu. Kalendarz może pokazywać dni zamknięte jako robocze.",
+  "showCancelled": "Pokaż odwołane",
+  "inactiveTitle": "{name} — konto nieaktywne.",
+  "inactiveMove": "Są wizyty do przełożenia ({count}).",
+  "inactiveNone": "Brak nowych wizyt.",
+  "shade": {
+    "locationOff": "Salon nie pracuje",
+    "locationOffNote": "poza godzinami salonu",
+    "masterOff": "Nie pracuje",
+    "masterOffNote": "dzień wolny wg grafiku",
+    "closed": "Salon zamknięty"
+  },
+  "day": {
+    "closed": "Dzień wolny",
+    "closedReason": "Dzień wolny: {reason}",
+    "slotsUnavailable": "{label}, terminy niedostępne",
+    "unavailable": "terminy niedostępne",
+    "pending": "czeka na potwierdzenie",
+    "request": "Wniosek: {type}",
+    "ariaLocationOff": "{day}. Salon nie pracuje, terminy niedostępne",
+    "ariaMasterOff": "{day}. Specjalista nie pracuje, terminy niedostępne",
+    "ariaFree": "{day}. Dostępne: {ranges}"
+  },
+  "absenceType": {
+    "sick": "Zwolnienie lekarskie",
+    "vacation": "Urlop",
+    "day_off": "Dzień wolny",
+    "other": "Inne"
+  },
+  "status": {
+    "completed": "Zakończona",
+    "in_progress": "W trakcie",
+    "confirmed": "Potwierdzona",
+    "pending": "Czeka na potwierdzenie",
+    "cancelled": "Odwołana",
+    "no_show": "Nieobecność klienta"
+  },
+  "notice": {
+    "confirmed": "Wizyta potwierdzona.",
+    "completed": "Wizyta zakończona. Cena i koszt własny zapisane w raporcie.",
+    "no_show": "Wizytę oznaczono jako „Nieobecność klienta”.",
+    "moved": "Wizytę przełożono na {date}.",
+    "cancelled": "Wizyta odwołana. Kwota zwrotu: {amount}."
+  },
+  "ask": {
+    "completedTitle": "Zakończyć wizytę?",
+    "noShowTitle": "Oznaczyć jako „Nieobecność klienta”?",
+    "completedText": "Ta operacja zapisuje cenę wizyty{price} i dzisiejszy koszt własny usługi: trafią do raportu i już się nie zmienią. Po zakończeniu wizyty nie można przełożyć ani odwołać.",
+    "future": "Wizyta jest zaplanowana na {date} i jeszcze się nie odbyła. Zakończ ją wcześniej tylko, jeśli usługa została już wykonana.",
+    "noShowText": "Klient nie przyszedł na wizytę. Wizyta zostanie zamknięta i nie będzie można jej zmienić, przełożyć ani odwołać.",
+    "yesCompleted": "Tak, zakończ",
+    "yesNoShow": "Tak, klient nie przyszedł",
+    "back": "Wstecz"
+  },
+  "saving": "Zapisywanie…",
+  "panel": {
+    "title": "Wizyta",
+    "empty": "Wybierz wizytę w kalendarzu, aby zobaczyć szczegóły.",
+    "reason": "Powód: {reason}",
+    "outOfHours": "Wizyta przypada na czas, gdy specjalista lub salon są niedostępni (poza grafikiem, godzinami salonu, dzień wolny lub nieobecność). Można ją przełożyć.",
+    "clientProfile": "Profil klienta",
+    "promo": "Promocja: {name}",
+    "online": "Utworzona przez klienta online",
+    "confirm": "Potwierdź wizytę",
+    "confirming": "Potwierdzanie…",
+    "complete": "Zakończ wizytę",
+    "noShow": "Nie przyszedł",
+    "move": "Przełóż wizytę",
+    "cancel": "Odwołaj wizytę",
+    "promoFallback": "Promocja"
+  },
+  "move": {
+    "label": "Nowy termin wizyty",
+    "save": "Zapisz termin",
+    "saving": "Przekładanie…",
+    "keep": "Nie przekładaj",
+    "problemClosed": "W tym dniu salon nie pracuje.",
+    "problemAbsent": "W tym dniu specjalista jest nieobecny.",
+    "problemHours": "Ten termin jest poza grafikiem specjalisty lub godzinami salonu."
+  },
+  "cancelForm": {
+    "reason": "Powód (opcjonalnie)",
+    "yes": "Tak, odwołaj",
+    "busy": "Odwoływanie…",
+    "keep": "Zostaw",
+    "terms": "Jeśli do wizyty zostało {hours} godz. lub mniej, zwracane jest {inside}% kwoty, wcześniej — {outside}%{fee}.",
+    "fee": ", z potrąceniem prowizji {percent}%",
+    "fallback": "Kwotę zwrotu obliczy system zgodnie z zasadami odwoływania wizyt."
+  },
+  "errors": {
+    "alreadyClosed": "Wizyta jest już zamknięta (zakończona, odwołana lub oznaczona jako nieobecność klienta), więc nie można jej zmienić. Dane odświeżono.",
+    "status": "Nie udało się zmienić statusu wizyty. Spróbuj ponownie.",
+    "cancel": "Nie udało się odwołać wizyty. Spróbuj ponownie.",
+    "move": "Nie udało się przełożyć wizyty. Spróbuj ponownie."
+  },
+  "block": {
+    "cancelled": ", odwołana. {by}",
+    "confirmed": ", klient potwierdził wizytę",
+    "warn": ", poza dostępnym czasem",
+    "warnTitle": "Poza dostępnym czasem",
+    "confirmedTitle": "Klient potwierdził wizytę",
+    "confirmedSr": "klient potwierdził wizytę"
+  },
+  "confirmedAt": "Klient potwierdził wizytę {date}",
+  "stats": {
+    "title": "Tydzień specjalisty",
+    "visits": "Wizyty",
+    "promo": "W tym z promocją",
+    "load": "Obłożenie"
+  },
+  "cancelledBy": {
+    "none": "Odwołana",
+    "client": "Odwołane przez: klienta",
+    "system": "Odwołane przez: system",
+    "staff": "Odwołane przez: administratora",
+    "staffNamed": "Odwołane przez: administratora ({name})",
+    "clientTelegram": "Odwołane przez klienta w Telegramie"
+  },
+  "reminders": {
+    "title": "Przypomnienia",
+    "call": "Telefon {offset}",
+    "message": "Wiadomość {offset}",
+    "noPoints": "Brak przypomnień: czas wysłania już minął.",
+    "unknownReason": "nieznany powód",
+    "status": {
+      "scheduled": "zaplanowane",
+      "sent": "wysłane",
+      "failed": "niedostarczone",
+      "skipped": "pominięte",
+      "cancelled": "anulowane",
+      "open": "czeka na telefon",
+      "done": "wykonane"
+    },
+    "skip": {
+      "quiet_hours": "godziny ciszy",
+      "merged": "połączone z sąsiednim przypomnieniem",
+      "no_channel": "brak kanału wysyłki",
+      "no_phone": "brak telefonu",
+      "call_disabled": "telefony wyłączone",
+      "telegram_disabled": "Telegram wyłączony",
+      "appointment_inactive": "wizyta nieaktywna",
+      "replanned": "przeplanowane",
+      "too_late": "zbyt późno",
+      "stopped": "klient zrezygnował",
+      "bot_blocked": "klient zablokował bota",
+      "chat_not_found": "nie znaleziono czatu",
+      "channel_inactive": "kanał wyłączony"
+    }
+  },
+  "offset": {
+    "hours": "{hours} godz. przed",
+    "minutes": "{minutes} min przed",
+    "and": "{head} i {last}"
+  },
+  "line": {
+    "none": "Nie przypominaj",
+    "telegram": "Telegram: {offsets}",
+    "call": "Telefon: {offsets}",
+    "auto": "Automatycznie: {offsets}"
+  }
+}

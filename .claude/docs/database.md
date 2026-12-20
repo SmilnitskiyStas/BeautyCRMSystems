@@ -589,6 +589,8 @@ specialist_id   UUID (nullable, FK beauty_specialists, composite FK (tenant_id, 
 is_active       BOOLEAN DEFAULT true
 password_hash   VARCHAR NULL (bcrypt, workfactor 12; NULL only while state='invited')
 state           VARCHAR NOT NULL DEFAULT 'active' (CHECK IN ('active','invited'))
+identity_id     UUID NOT NULL (FK identities(id) ON DELETE RESTRICT; ADR-024; UNIQUE (tenant_id, identity_id) — одне членство на людину в бізнесі)
+sessions_valid_after TIMESTAMPTZ NULL (ADR-024 E-5: токени з iat раніше за цей момент → 401 session_revoked; ставлять скидання пароля, злиття, звільнення пошти)
 created_at      TIMESTAMPTZ NOT NULL
 updated_at      TIMESTAMPTZ NOT NULL
 
@@ -676,6 +678,42 @@ created_at      TIMESTAMPTZ NOT NULL
 **RLS Policy:** `tenant_isolation` (user_id FK to users already filtered).
 
 ---
+
+### Global identity (ADR-024, міграція `20261117140201_auth_global_identities`, TASK-862)
+
+Перша глобальна (не-tenant) група таблиць з ПІІ й хешами. Виняток з ADR-002, компенсований deny-all RLS і функціями `SECURITY DEFINER`. Ідентичність — людина; членство — рядок `users` (без змін, `users.id` і 30 FK лишаються).
+
+#### identities
+```sql
+id                  UUID PRIMARY KEY DEFAULT gen_random_uuid()
+email               VARCHAR(320) NOT NULL  -- нормалізована lower(btrim()); CHECK (email = lower(email)); UNIQUE (ux_identities_email)
+password_hash       VARCHAR(255) NULL      -- bcrypt; NULL лише у pending
+state               VARCHAR(16) NOT NULL   -- 'pending' (запрошений власник без пароля) | 'active'
+last_login_at       TIMESTAMPTZ NULL
+password_changed_at TIMESTAMPTZ NULL
+created_at, updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+CHECK ((state = 'active') = (password_hash IS NOT NULL))
+```
+Лічильники блокування тут **немає** (E-2): блокування в `auth_login_attempts`.
+
+#### auth_login_attempts (E-2)
+Ключ `login_key = HMAC-SHA256(Auth:LoginAttemptKeyPepper, email_norm)` (сира пошта не зберігається). Лічильник невдач у вікні `Auth:LoginAttemptWindowSeconds` (900), блокування `Auth:LockoutMinutes`. Однаково для наявної, невідомої і pending пошти. Спливлі рядки видаляє `auth_identity_purge_expired`.
+
+#### auth_login_tickets
+`token_hash` (sha256 від 32 байтів; UNIQUE), `identity_id`, `expires_at` (TTL 180 с), `consumed_at`. Одноразовий, нова видача гасить попередній квиток ідентичності.
+
+#### auth_password_resets
+`token_hash` (sha256, NULL до першої спроби доставки), `identity_id`, `login_key`, `expires_at` (30 хв), `consumed_at`, `superseded_at`; черга доставки: `delivery_status`, `attempts`, `next_attempt_at`, `last_error` (код без токена й пошти); `notice_status` (`none | pending | sent | failed`) для листа «Пароль змінено» (TASK-872). **Сирого токена немає ніде** (E-4): його генерує воркер.
+
+**Гранти й RLS (чекліст E-8, §31.16):**
+- Роль `beautycrm_identity` (NOLOGIN NOSUPERUSER NOBYPASSRLS NOINHERIT) — власник функцій. Роль `beautycrm_identity_release` (NOLOGIN, та сама конфігурація) — лише для `auth_identity_release`. Мігратор має бути членом обох `WITH INHERIT FALSE, SET TRUE`.
+- Чотири таблиці: `ENABLE + FORCE RLS`, політики лише `TO beautycrm_identity` (і `TO beautycrm_identity_release` для звільнення). Для `beautycrm_app` і воркера — deny-all. `REVOKE ALL` на цих таблицях робить `deploy/staging/db/grants.sql` і `scripts/dev/setup-db.ps1` **після** `GRANT ON ALL TABLES` (порядок важливий).
+- Колонкові гранти власнику функцій: `users` (SELECT `id, tenant_id, identity_id, role, is_active, state, access_version`; UPDATE `password_hash` — до фази 3), `tenants` (SELECT `id, name, slug, status`), `refresh_tokens` (SELECT `tenant_id, user_id, revoked_at`; UPDATE `revoked_at`).
+- Функції `public.auth_*` (20 шт., `SECURITY DEFINER`, `search_path = pg_catalog, pg_temp`, `REVOKE ALL FROM PUBLIC`, явний `GRANT EXECUTE` лише `beautycrm_app`, воркеру — `claim/attach_token/mark/purge`, `auth_identity_release` — лише `beautycrm_identity_release`/ops). Жодна не повертає список пошт чи хеші інакше, ніж за точною поштою.
+- Тригер узгодженості: `users.email` = `identities.email` для того самого `identity_id` (SECURITY DEFINER, `23514`). Зміна пошти — лише разом в обох таблицях.
+- Стартова перевірка ізоляції API: `DbRoleGuard` (фейлить, якщо app-роль має доступ до глобальних таблиць).
+
+**Міграція:** `auth_global_identities` — backfill однієї ідентичності на `lower(btrim(email))`; групи з кількома членствами зливаються **лише** за allowlist `beautycrm.identity_merge_allowlist` (8-hex `email_key` з preflight; синонім `beautycrm.identity_merge_allow`; різні значення → помилка). Без allowlist при дублікатах — `RAISE EXCEPTION`. Групи з invited-власником або без активного членства з паролем — `RAISE` (вручну до міграції). `users.password_hash` не змінює. У злитій групі в тій самій транзакції відкликаються refresh-токени всіх членств і ставиться `sessions_valid_after = now`. `Down` відмовляє, якщо є активне членство з `users.password_hash IS NULL`. Процедура — runbook §2b.
 
 ## 3. Row-Level Security (RLS)
 
@@ -833,6 +871,17 @@ Adds beauty_specialists.practice_start_year, bio (+ CHECKs). Creates beauty_spec
 
 ---
 
+### 17. `20261117140201_auth_global_identities` (TASK-862, ADR-024; написана вручну, Designer прибрано)
+- Ролі `beautycrm_identity`, `beautycrm_identity_release` (створюються або падають з інструкцією для ops; `init-catalog-role.sql`).
+- Таблиці `identities`, `auth_login_attempts`, `auth_login_tickets`, `auth_password_resets` (deny-all RLS); `users.identity_id` (NULL → backfill → NOT NULL, UNIQUE (tenant_id, identity_id), FK RESTRICT), `users.sessions_valid_after`; тригер пошти; CHECK `platform_audit_log` (дії `identity.*`, `actor_type = identity`).
+- 20 функцій `auth_*` за матрицею §31.16; backfill за allowlist злиття (див. розділ «Global identity» вище).
+- **Down (human gate):** `RAISE`, якщо є активні членства з `users.password_hash IS NULL`; інакше прибирає колонки, таблиці, функції, політики, гранти (роль не видаляє).
+- **Застосування на staging/prod:** runbook §2b.
+
+### 18. `20261118080034_auth_users_identity_id_immutable` (TASK-874, review R-3; Up написано вручну, Designer прибрано)
+- Тригер `users_identity_id_immutable` (BEFORE UPDATE OF identity_id ON users) + функція `users_identity_id_immutable_guard()` (SECURITY INVOKER, без звернень до таблиць, `search_path` зафіксовано, REVOKE FROM PUBLIC): зміна `users.identity_id` на інше значення → `23514`. Роль runtime має UPDATE на users, а тригер пошти перевіряє лише пошту. Окрема функція, бо `users_identity_email_guard` належить `beautycrm_identity`.
+- Down: прибирає тригер і функцію, даних не змінює. Нових прав і ролей немає.
+
 ## 5. Runtime Roles & GRANTs
 
 **Design:** App runs under non-superuser role (e.g. `beautycrm_app`).
@@ -902,6 +951,14 @@ GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO beautycrm_app;
 - GRANT-и: `grants.sql` / `setup-db.ps1`: `REVOKE UPDATE, DELETE ON user_access_audit FROM beautycrm_app`; `REVOKE ALL ON FUNCTION public.purge_user_access_audit(timestamptz) FROM PUBLIC`; `GRANT EXECUTE ... TO beautycrm_worker`. `user_permissions` для app: повний набір DML. Воркер і control plane до `user_permissions` і `user_access_audit` доступу не мають.
 - Тригер append-only, а не лише GRANT, захищає журнал (defense in depth).
 
+### Roles `beautycrm_identity` і `beautycrm_identity_release` (ADR-024)
+
+- Обидві: `NOLOGIN NOSUPERUSER NOBYPASSRLS NOINHERIT`, кластерні (створює ops, не застосунок). Мігратор має бути членом `WITH INHERIT FALSE, SET TRUE`.
+- `beautycrm_identity` — власник `auth_*`-функцій (без `EXECUTE` для app до `GRANT`); `beautycrm_identity_release` — лише `auth_identity_release`.
+- `beautycrm_app` і `beautycrm_worker`: `REVOKE ALL` на `identities`, `auth_login_attempts`, `auth_login_tickets`, `auth_password_resets`; `EXECUTE` на `auth_*` — явно за матрицею. Права на `auth_identity_release` немає в app і worker.
+- `REVOKE CREATE ON SCHEMA public` для нових ролей (без `CREATE` на `public`, E-8).
+- Тестова схема воркера (`worker/src/testing/schema.sql`) перегенерована; тести БД перевіряють deny-all і вихід функцій (`AuthGlobalIdentitiesMigrationTests`, `IdentityIsolationGuardTests`).
+
 ## 6. Local Setup
 
 See `.claude/docs/runbook.md` for detailed PostgreSQL setup, role creation, and migration commands.
@@ -933,6 +990,66 @@ Tests: `TenantIsolationTests.cs`, `CancellationHistoryRlsTests.cs`, `StaffHarden
 
 ---
 
+### Склад, етап 2a (`beauty_inventory`, ADR-025 §11, контракт §32.15–§32.25)
+
+Міграція `beauty_inventory_stage2a` (TASK-883, адитивна; `Down` відмовляє, якщо є рух `is_shortage` або операція з `appointment_id`). FORCE RLS на всіх нових таблицях (`DO`-блок міграції падає без нього).
+
+- **Норми:** `beauty_service_material_sets` (набір на мережу або заклад; `NULLS NOT DISTINCT` за закладом; порожній набір = «без списання в закладі») і `beauty_service_materials` (рядки: товар, `quantity`; лише товари `salon_use|both`).
+- **`beauty_stock_levels`:** + `shortage_quantity numeric(14,3) NOT NULL DEFAULT 0` CHECK `>= 0`. `quantity >= 0` лишається.
+- **`beauty_stock_movements`:** + `is_shortage boolean NOT NULL DEFAULT false`; CHECK `(batch_id IS NULL) = is_shortage` (замість попереднього `ck_beauty_stock_movements_batch`); `ck_beauty_stock_movements_shortage` (рядок нестачі — лише `service_consumption`, або додатна нога погашення `receipt|transfer_in|stocktake_adjust`).
+- **`beauty_stock_operations`:** + `appointment_id uuid NULL` (композитний FK `(tenant_id, appointment_id)` → `beauty_appointments` RESTRICT); CHECK `(kind = 'service_consumption') = (appointment_id IS NOT NULL)`; UNIQUE `ux_beauty_stock_operations_appointment (tenant_id, appointment_id) WHERE appointment_id IS NOT NULL` — ідемпотентність автосписання за візитом.
+- **`beauty_stocktake_lines`:** + `expected_shortage numeric(14,3) NULL` CHECK `>= 0`.
+- **`beauty_staff_alerts`** (нова): `kind` `low_stock|expiring|shortage`; `location_id`, `product_id`, `batch_id NULL`, `operation_id NULL`; CHECK `(kind = 'expiring') = (batch_id IS NOT NULL)`, `(kind = 'shortage') = (operation_id IS NOT NULL)`; знімок `quantity`, `threshold`, `expires_on`, `days_bucket 0..365`; `dedupe_key varchar(200)`, UNIQUE `(tenant_id, dedupe_key)`; `status` `open|read|resolved` з CHECK на `resolved_at`/`read_at`; без ПД клієнтів.
+
+**Інваріанти (для кожної пари заклад×товар, після кожної транзакції):**
+1. `level.quantity = Σ batches.quantity = Σ movements.quantity WHERE NOT is_shortage` (≥ 0);
+2. `level.shortage_quantity = −Σ movements.quantity WHERE is_shortage` (≥ 0);
+3. `Σ movements.quantity = quantity − shortage_quantity` (сальдо, може бути < 0).
+
+Журнали `beauty_stock_movements` і `beauty_stock_operations` — append-only (тригери + `REVOKE UPDATE, DELETE` для app-ролі). Погашення дефіциту — нові рухи, не `UPDATE`.
+
+**GRANT (синхронно `deploy/staging/db/grants.sql` і `scripts/dev/setup-db.ps1`; тест `staging-grants-sync`):**
+- app-роль: DML на нові таблиці через наявний `GRANT … ON ALL TABLES`; REVOKE append-only з етапу 1 без змін.
+- роль воркера (`beautycrm_worker`): `SELECT` на `beauty_stock_levels`, `beauty_stock_batches`, `beauty_products`, `beauty_product_location_settings`, `beauty_locations`; `SELECT, INSERT, UPDATE` на `beauty_staff_alerts`; без `DELETE`. Звуження за звітом security (L4): `UPDATE (status, resolved_at, updated_at)`, колонковий `SELECT` на `beauty_products` без `purchase_price` — у роботі.
+
+**Схема для тестів:** `worker/src/testing/schema.sql` перегенеровано після міграції (без BOM, LF); інакше падає `schema-drift.test.ts`.
+
+**Тест-вимоги:** див. контракт §32.22; RLS крос-tenant для нових таблиць; Up → Down → Up на копії.
+
+### Склад, етап 2b — Telegram власнику (`beauty_inventory`, ADR-025 §12, контракт §32.24)
+
+Міграція `20261119142456_beauty_inventory_stage2b` (TASK-895, адитивна). Чотири нові таблиці: RLS ENABLE + FORCE + `tenant_isolation`; FK композитні `(tenant_id, …)`.
+
+- **`beauty_staff_telegram_links`** — прив'язка й одноразовий токен; один рядок = одна спроба. Стани `issued | claimed | active | revoked`. `token_hash` — SHA-256 від 32 байт (`octet_length = 32`), TTL 15 хв. `chat_id_encrypted` — AES-GCM (ключ каналів), `chat_id_hash` — HMAC для пошуку. Згода: `consent_version` (`^inv-tg-v[0-9]+$`), `consent_at`. Часткові UNIQUE: `user_open` (один незакритий рядок на користувача), `chat_open` (один користувач на чат у боті tenant), `token`. CHECK форми стану (`issued`: є токен, немає чату; `claimed`: є токен і чат; `active`: токена немає, є чат; `revoked`: токена і чату немає). `revoked` не видаляється — стирається лише чат. Індекс для прибирання прострочених `issued|claimed`.
+- **`beauty_staff_telegram_link_events`** — append-only журнал (`issued | claimed | activated | declined | revoked | rejected`; `actor = user|bot|system`). Без `chat_id`, хешу, токена, username. `REVOKE UPDATE, DELETE, TRUNCATE` для app- і worker-ролей + тригер. Фактично `declined` не пишеться: відмова — `revoked` з `reason = declined` (§32.24.13).
+- **`beauty_staff_notifications`** — службова черга (outbox, ADR-003): `kind alert|digest`, `status pending|sending|sent|failed|cancelled`, `attempts 0..10`, `next_attempt_at`, `dedupe_key` (UNIQUE `(tenant_id, dedupe_key)`), `body` 1..4096. Без `chat_id` (адреса береться з прив'язки в момент відправки). Фінальні рядки старше 30 днів видаляє воркер.
+- **`beauty_staff_notification_alerts`** — зв'язок адресат × алерт: PK `(tenant_id, notification_id, alert_id)`, UNIQUE `(tenant_id, link_id, alert_id)` — кожен алерт кожному адресату не більше одного разу. FK `notification` CASCADE, `alert` і `link` RESTRICT.
+
+**Інваріанти:** `(chat_id_encrypted IS NULL) = (chat_id_hash IS NULL)`; `(revoke_reason IS NULL) = (status <> 'revoked')`; `(status = 'sent') = (sent_at IS NOT NULL)`; один активний чат на користувача, один користувач на чат у боті tenant. Відв'язка стирає `chat_id_*` і `token_hash` в тому самому `UPDATE`.
+
+**GRANT (синхронно `scripts/dev/setup-db.ps1`, `deploy/staging/db/grants.sql`; тест `staging-grants-sync`):**
+- app-роль: DML на (a), (c), (d) через `ON ALL TABLES`; на журнал (b) — `SELECT, INSERT`.
+- роль воркера (`beautycrm_worker`): (a) колонковий `SELECT (id, tenant_id, user_id, channel_id, status, chat_id_encrypted, token_expires_at, activated_at)` і колонковий `UPDATE (status, token_hash, chat_id_encrypted, chat_id_hash, revoked_at, revoke_reason, last_delivery_at, updated_at)`; (b) `INSERT`; (c) `SELECT, INSERT, UPDATE, DELETE`; (d) `SELECT, INSERT`; `users` — колонковий `SELECT (id, tenant_id, role, is_active, state)`; `beauty_products` — `name, unit` (без `purchase_price`).
+
+**Відкат:** `Down` відмовляє (`inventory stage2b history exists`), якщо є прив'язка не в `issued` або рядок журналу. Видалення історії — лише ручно власником БД з `ALTER TABLE … DISABLE TRIGGER` (human gate, runbook §2d). Схема тестів `worker/src/testing/schema.sql` перегенерована.
+
+---
+
+### Зображення товарів (`beauty_product_images`, ADR-027, контракт §33.22)
+
+Міграція `20261121110933_beauty_product_images` (TASK-911, адитивна). Одна таблиця: байти зберігаються на диску (том), у БД лише метадані варіантів.
+
+- Колонки: `id`, `tenant_id` (FK `tenants` RESTRICT), `product_id` (композитний FK `(tenant_id, product_id)` → `beauty_products` **ON DELETE CASCADE**), `storage_key char(32)`, `mime` (CHECK `= 'image/webp'`), `size_bytes` (CHECK `1..10485760`, сума варіантів), `width`/`height` (CHECK `1..1600`, варіант 1600), `sort_order` (CHECK `0..99`), `created_by_user_id` (FK `users` RESTRICT), `created_at`.
+- **Ключі:** `ck_beauty_product_images_storage_key` — `^[0-9a-f]{32}$`; `ux_beauty_product_images_storage_key` UNIQUE **глобально** (простір URL спільний для всіх tenant-ів, без tenant-id в URL).
+- **Порядок:** `ux_beauty_product_images_order (tenant_id, product_id, sort_order)` **DEFERRABLE INITIALLY DEFERRED**, щоб переставлення йшло одним `UPDATE`. Сирий SQL: EF цього не створює.
+- **Індекс:** `ix_beauty_product_images_product (tenant_id, product_id, sort_order)`. Додатково `ix_beauty_product_images_created_by` (аудит).
+- **RLS:** ENABLE + FORCE + `tenant_isolation` (патерн `20261120122321`), `DO`-блок перевірки FORCE. Нових політик і `SECURITY DEFINER`-функцій немає. Публічна роздача файлів не читає БД.
+- **GRANT (синхронно `scripts/dev/setup-db.ps1` і `deploy/staging/db/grants.sql`):** app-роль — `SELECT, INSERT, DELETE` і `UPDATE (sort_order)`; `REVOKE UPDATE` на таблицю. Воркер і `beautycrm_catalog` — нічого.
+- **Down:** `RAISE EXCEPTION`, якщо є хоч один рядок; інакше `DROP TABLE`. Файли на томі Down не чіпає.
+- `worker/src/testing/schema.sql` перегенеровано з цією міграцією.
+
+---
+
 ## 9. Known Constraints
 
 - No composite primary keys across tenants (all PKs include tenant_id as first column or via UNIQUE constraint).
@@ -953,3 +1070,27 @@ pg_dump -U postgres beautycrm --blobs --roles > beautycrm.sql
 psql -U postgres < beautycrm.sql
 # Recreate roles: CREATE ROLE beautycrm_app NOSUPERUSER NOBYPASSRLS; GRANT ...
 ```
+
+### Склад: роздрібна ціна (ADR-025, контракт §32.26)
+
+- `beauty_products.sale_price numeric(12,2) NULL` + CHECK `ck_beauty_products_sale_price` (`IS NULL OR BETWEEN 0 AND 1000000`). NULL для `salon_use` і старих продажних товарів. Міграція `20261120084056_beauty_inventory_sale_price`: ADD COLUMN NULL без перезапису; Down = DROP COLUMN (ціни втрачаються). GRANT-и без змін (табличні покривають колонку; воркер читає колонково без `sale_price`).
+
+### Склад: дерево категорій товарів (ADR-025, контракт §32.27)
+
+- `beauty_product_categories`: `id`, `tenant_id`, `parent_id NULL` (композитний FK `(tenant_id, parent_id)` на ту ж таблицю, `RESTRICT`), `name varchar(100)` (CHECK `btrim` 1..100), `sort_order int DEFAULT 0`, `is_archived bool DEFAULT false`, `created_at`/`updated_at`; CHECK `parent_id <> id`; унікальний `ux_beauty_product_categories_name (tenant_id, COALESCE(parent_id, nil-uuid), lower(name))`; `ix_beauty_product_categories_parent (tenant_id, parent_id)`. RLS ENABLE+FORCE+`tenant_isolation` (як решта таблиць складу). Глибина (≤ 3), цикли й ліміт 500 — у сервісі під advisory-блокуванням tenant.
+- `beauty_products.category_id uuid NULL` + композитний FK `(tenant_id, category_id)` → категорії (`RESTRICT`) + частковий індекс `ix_beauty_products_category`. Стара `category` (текст) лишається, дерево стартує порожнім.
+- Міграція `20261120085617_beauty_inventory_product_categories`: ADD TABLE + ADD COLUMN NULL; Down = DROP (дані дерева втрачаються), але відмовляє `RAISE EXCEPTION 'product categories exist'`, якщо є рядки. GRANT: app-роль — `ALL TABLES`; воркеру доступ не потрібен.
+
+### Послуги: кольори категорій (контракт §34)
+
+- `beauty_service_categories`: `id`, `tenant_id`, `name varchar(100)` (CHECK `btrim` 1..100), `color varchar(16)` (CHECK на палітру `hair|nails|face|brows|spa|blue|rose|olive|slate`), `created_at`/`updated_at`. Унікальний індекс `ux_beauty_service_categories_name` на `(tenant_id, lower(name))` (лише в SQL міграції). Без FK: `beauty_services.category` лишається вільним текстом, таблиця зіставляє назву з кольором. RLS ENABLE+FORCE `tenant_isolation`.
+- Міграція `20261124195020_beauty_service_categories`: CREATE TABLE + RLS; Down = DROP. GRANT: app-роль — `ALL TABLES`; воркеру не потрібна.
+
+### Канали: прив'язка зовнішнього акаунта (ADR-029, контракт §36.2)
+
+- `beauty_channels`: `external_account_id varchar(128)` (CHECK `^[0-9A-Za-z_.:-]{1,128}$`), `external_account_label varchar(100)`, `external_account_verified_at`, `last_inbound_at`, `last_error varchar(64)` (CHECK `^[a-z0-9_]{1,64}$`), `last_error_at`; CHECK `(last_error IS NULL) = (last_error_at IS NULL)`. Усі NULL.
+- `ux_beauty_channels_type_external_account (type, external_account_id) WHERE external_account_id IS NOT NULL` — UNIQUE **глобально**, без `tenant_id`.
+- RLS: permissive SELECT-політика `channel_external_lookup` — рядок видно лише за точним збігом транзакційних `app.channel_lookup_type` і `app.channel_lookup_external_id` (ставить тільки `ChannelDirectory`); запис вона не відкриває.
+- `beauty_conversations.contact_display_name varchar(100)` (CHECK 1..60 символів).
+- `ix_beauty_messages_last_inbound (tenant_id, conversation_id, sent_at DESC) WHERE direction = 'inbound'`.
+- Міграція `20261202120400_beauty_channel_connections`: адитивна, без backfill; Down прибирає політику, індекси й колонки (прив'язки акаунтів втрачаються). Нових GRANT немає. `worker/src/testing/schema.sql` перегенеровано.

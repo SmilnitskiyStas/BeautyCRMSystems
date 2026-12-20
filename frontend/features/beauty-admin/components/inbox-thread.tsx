@@ -1,13 +1,15 @@
 "use client";
 
-import { Fragment, useEffect, useId, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
-import { BeautyApiError, humanizeError, humanizeResolveError } from "@/features/beauty-auth/errors";
-import { dateTimeLabel } from "../format";
+import { Fragment, useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
+import { BeautyApiError } from "@/features/beauty-auth/errors";
+import { useErrorText } from "@/features/beauty-auth/use-error-text";
+import { useFormat, useT } from "@/lib/i18n";
 import { maskCouponCodes } from "../marketing/logic";
 import { safeMask } from "../phone";
 import {
   aiStateView,
   buttonLabels,
+  channelLabel,
   clockOf,
   contactChip,
   dayHeading,
@@ -16,16 +18,16 @@ import {
   hasControlChars,
   marketingChip,
   maskLabel,
-  MAX_REPLY,
+  measureReply,
   pressedText,
-  REPLY_BLOCKED_TEXT,
-  replyLength,
+  replyBlockedText,
+  replyWindowHint,
   senderOf,
 } from "../inbox-logic";
-import { useConversation, useMarkConversationRead, useReplyToConversation, useResolveConversation, useResumeAi } from "../hooks/use-inbox";
+import { useAiChannel, useConversation, useMarkConversationRead, useReplyToConversation, useResolveConversation, useResumeAi } from "../hooks/use-inbox";
 import { useLocations } from "../hooks/use-beauty-admin";
 import { reminderLine } from "../reminders";
-import type { ConversationMessage } from "../types";
+import type { ConversationDetail, ConversationMessage, ConversationSummary } from "../types";
 import { AiActionsMenu } from "./ai-actions-menu";
 import { AiConfirmDialog } from "./ai-confirm-dialog";
 import { ConfirmedBadge } from "./client-confirmed-badge";
@@ -37,13 +39,39 @@ const subscribeVisibility = (cb: () => void) => {
 };
 const isVisible = () => document.visibilityState !== "hidden";
 
+/** §36.7: значок каналу в списку й заголовку; власну назву каналу показуємо, якщо вона відрізняється від типу. */
+export function ChannelTag({ channel }: { channel: ConversationSummary["channel"] }) {
+  const t = useT("inbox");
+  const label = channelLabel(channel.type, t);
+  return (
+    <>
+      <span data-testid="channel-tag" className="rounded-md border border-(--line-strong) px-1.5 py-0.5 text-xs font-semibold text-(--ink)">
+        <span className="sr-only">{t("channel.tag")}</span>
+        {label}
+      </span>
+      {channel.name && channel.name !== label ? <span>{channel.name}</span> : null}
+    </>
+  );
+}
+
+/** Поточний час із кроком 30 с: підказка про вікно відповіді оновлюється навіть без нових даних. */
+function useNow(): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 30_000);
+    return () => clearInterval(timer);
+  }, []);
+  return now;
+}
+
 /** Бульбашка повідомлення: напрямок, відправник, час у зоні закладу, статус доставки / очікування. */
 function Bubble({ m, timezone }: { m: ConversationMessage; timezone?: string }) {
   const inbound = m.direction === "inbound";
   const system = m.senderType === "system";
-  const mk = marketingChip(m);
-  const pressed = mk ? null : pressedText(m);
-  const chip = contactChip(m) ?? mk;
+  const t = useT("inbox");
+  const mk = marketingChip(m, t);
+  const pressed = mk ? null : pressedText(m, t);
+  const chip = contactChip(m, t) ?? mk;
   const labels = buttonLabels(m);
   const tone = system
     ? "bg-white text-(--muted)"
@@ -62,7 +90,7 @@ function Bubble({ m, timezone }: { m: ConversationMessage; timezone?: string }) 
       {labels.length > 0 ? (
         <ul
           data-testid="client-buttons"
-          aria-label="Кнопки, які бачить клієнт (неактивні)"
+          aria-label={t("bubble.buttonsLabel")}
           className="m-0 flex max-w-[92%] list-none flex-wrap gap-1.5 p-0 sm:max-w-[80%]"
         >
           {labels.map((label, i) => (
@@ -77,26 +105,30 @@ function Bubble({ m, timezone }: { m: ConversationMessage; timezone?: string }) 
         </ul>
       ) : null}
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-(--muted)">
-        <span className="font-semibold">{senderOf(m)}</span>
+        <span className="font-semibold">{senderOf(m, t)}</span>
         <time dateTime={m.createdAt}>{clockOf(m.createdAt, timezone)}</time>
         {m.status === "held" ? (
           <Badge tone="wait" className="!px-2 !py-0.5 !text-xs">
-            очікує відповіді людини
+            {t("bubble.held")}
           </Badge>
         ) : null}
         {m.status === "draft" ? (
           <Badge tone="neutral" className="!px-2 !py-0.5 !text-xs">
-            чернетка, не надіслано клієнту
+            {t("bubble.draft")}
           </Badge>
         ) : null}
-        {m.status === "sending" || m.status === "pending" ? <span>надсилається…</span> : null}
-        {m.status === "failed" ? <span className="font-semibold text-[#8A1F1F]">{failureLabel(m.failureCode)}</span> : null}
+        {m.status === "sending" || m.status === "pending" ? <span>{t("bubble.sending")}</span> : null}
+        {m.status === "failed" ? <span className="font-semibold text-[#8A1F1F]">{failureLabel(m.failureCode, t)}</span> : null}
       </div>
     </li>
   );
 }
 
-function ReplyBox({ id, canReply, blockedReason }: { id: string; canReply: boolean; blockedReason?: string }) {
+function ReplyBox({ id, conv }: { id: string; conv: ConversationDetail["conversation"] }) {
+  const { canReply, replyBlockedReason: blockedReason, textLimit } = conv;
+  const t = useT("inbox");
+  const errors = useErrorText();
+  const windowHint = replyWindowHint(conv.replyWindowEndsAt, useNow(), t);
   const reply = useReplyToConversation(id);
   const [text, setText] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -105,9 +137,21 @@ function ReplyBox({ id, canReply, blockedReason }: { id: string; canReply: boole
   const attempt = useRef<{ text: string; key: string } | null>(null);
   const areaId = useId();
   const counterId = useId();
-  const len = replyLength(text);
-  const tooLong = len > MAX_REPLY;
-  const invalid = len === 0 || tooLong || hasControlChars(text);
+  const hintId = useId();
+  const controlId = useId();
+  const { used: len, max, bytes, tooLong } = measureReply(text, textLimit);
+  const control = hasControlChars(text);
+  const invalid = len === 0 || tooLong || control;
+  const blockedBox = useRef<HTMLDivElement>(null);
+  /** Форма зникла разом із фокусом (вікно закрилось, канал вимкнули): переносимо фокус на пояснення. */
+  const refocus = useRef(false);
+  const formRef = useCallback((node: HTMLFormElement) => () => {
+    if (node.contains(document.activeElement)) refocus.current = true;
+  }, []);
+  useEffect(() => {
+    if (!canReply && refocus.current) blockedBox.current?.focus();
+    refocus.current = false;
+  }, [canReply]);
 
   function send() {
     const body = text.trim();
@@ -124,11 +168,14 @@ function ReplyBox({ id, canReply, blockedReason }: { id: string; canReply: boole
         },
         onError: (e) => {
           // Постійні відмови не повторюємо тим самим ключем; мережа / 429 / 5xx - повтор безпечний (ідемпотентно).
-          if (e instanceof BeautyApiError && ["idempotency_conflict", "invalid_text", "channel_inactive", "channel_unsupported"].includes(e.code)) {
+          if (e instanceof BeautyApiError && ["idempotency_conflict", "invalid_text", "invalid_length", "channel_inactive", "channel_unsupported", "reply_window_closed"].includes(e.code)) {
             attempt.current = null;
+            // Кнопка «Надіслати» на час запиту вимкнена, тож фокус із форми вже міг перейти на body.
+            if (document.activeElement === document.body) refocus.current = true;
           }
-          const wait = e instanceof BeautyApiError && e.status === 429 && e.retryAfterSeconds ? ` Спробуйте через ${e.retryAfterSeconds} с.` : "";
-          setError(`${humanizeError(e, "Не вдалося надіслати відповідь. Спробуйте ще раз.")}${wait}`);
+          const message = errors.error(e, t("reply.failed"));
+          const seconds = e instanceof BeautyApiError && e.status === 429 ? e.retryAfterSeconds : undefined;
+          setError(seconds ? t("reply.retryIn", { error: message, seconds }) : message);
         },
       },
     );
@@ -140,57 +187,82 @@ function ReplyBox({ id, canReply, blockedReason }: { id: string; canReply: boole
     }
   };
 
-  if (!canReply) {
-    return (
-      <p role="note" data-testid="reply-blocked" className="rounded-xl bg-(--page) px-3.5 py-3 text-sm">
-        {REPLY_BLOCKED_TEXT[blockedReason ?? ""] ?? "Відповісти з вебу в цій розмові зараз не можна."}
-      </p>
-    );
-  }
   return (
-    <form
-      className="flex flex-col gap-2"
-      onSubmit={(e) => {
-        e.preventDefault();
-        send();
-      }}
-    >
-      <label htmlFor={areaId} className={FIELD_LABEL}>
-        Відповідь клієнту в Telegram
-      </label>
-      <textarea
-        ref={area}
-        id={areaId}
-        value={text}
-        rows={3}
-        onChange={(e) => setText(e.target.value)}
-        onKeyDown={onKeyDown}
-        aria-describedby={counterId}
-        aria-invalid={tooLong || undefined}
-        placeholder="Напишіть відповідь. Ctrl+Enter — надіслати"
-        className="min-h-24 w-full rounded-xl border border-(--line-strong) bg-white px-3.5 py-2.5 text-[15px] text-(--ink) aria-[invalid=true]:border-[#8A1F1F]"
-      />
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <span id={counterId} className={`text-[13px] ${tooLong ? "font-semibold text-[#8A1F1F]" : "text-(--muted)"}`}>
-          {len} / {MAX_REPLY}
-          {tooLong ? " — задовго" : ""}. Звичайний текст, без форматування.
-        </span>
-        <PrimaryButton type="submit" disabled={invalid || reply.isPending}>
-          {reply.isPending ? "Надсилаємо…" : "Надіслати"}
-        </PrimaryButton>
+    <div>
+      <div role="status" ref={blockedBox} tabIndex={-1}>
+        {canReply ? null : (
+          <p
+            data-testid="reply-blocked"
+            className={`rounded-xl px-3.5 py-3 text-sm ${blockedReason === "reply_window_closed" ? "bg-[#FFF1CC] text-[#5C3900]" : "bg-(--page)"}`}
+          >
+            {replyBlockedText(blockedReason, t)}
+          </p>
+        )}
       </div>
-      {error ? (
-        <p role="alert" className="rounded-xl bg-[#FBE4E4] px-3.5 py-2.5 text-sm text-[#8A1F1F]">
-          {error}
-        </p>
+      {canReply ? (
+        <form
+          ref={formRef}
+          className="flex flex-col gap-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            send();
+          }}
+        >
+          <label htmlFor={areaId} className={FIELD_LABEL}>
+            {t("reply.label", { channel: channelLabel(conv.channel.type, t) })}
+          </label>
+          {windowHint ? (
+            <p id={hintId} data-testid="reply-window" className="m-0 text-[13px] font-semibold text-[#5C3900]">
+              {t("window.label", { hint: windowHint })}
+            </p>
+          ) : null}
+          <textarea
+            ref={area}
+            id={areaId}
+            value={text}
+            rows={3}
+            onChange={(e) => setText(e.target.value)}
+            onKeyDown={onKeyDown}
+            aria-describedby={[windowHint ? hintId : "", counterId, control ? controlId : ""].filter(Boolean).join(" ")}
+            aria-invalid={tooLong || control || undefined}
+            placeholder={t("reply.placeholder")}
+            className="min-h-24 w-full rounded-xl border border-(--line-strong) bg-white px-3.5 py-2.5 text-[15px] text-(--ink) aria-[invalid=true]:border-[#8A1F1F]"
+          />
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <span id={counterId} className={`text-[13px] ${tooLong ? "font-semibold text-[#8A1F1F]" : "text-(--muted)"}`}>
+              {t(tooLong ? (bytes ? "reply.counterBytesLong" : "reply.counterLong") : bytes ? "reply.counterBytes" : "reply.counter", { used: String(len), max: String(max) })}
+            </span>
+            <PrimaryButton type="submit" disabled={invalid || reply.isPending}>
+              {reply.isPending ? t("reply.sendingBtn") : t("reply.send")}
+            </PrimaryButton>
+          </div>
+          <span role="status" data-testid="reply-limit-status" className="sr-only">
+            {tooLong ? t("reply.overLimit") : ""}
+          </span>
+          {control ? (
+            <p id={controlId} className="m-0 text-[13px] font-semibold text-[#8A1F1F]">
+              {t("reply.control")}
+            </p>
+          ) : null}
+          {error ? (
+            <p role="alert" className="rounded-xl bg-[#FBE4E4] px-3.5 py-2.5 text-sm text-[#8A1F1F]">
+              {error}
+            </p>
+          ) : null}
+        </form>
       ) : null}
-    </form>
+    </div>
   );
 }
 
 export function ConversationThread({ id, onBack }: { id: string; onBack: () => void }) {
+  const t = useT("inbox");
+  const tCal = useT("calendar");
+  const f = useFormat();
+  const errors = useErrorText();
   const q = useConversation(id);
   const locations = useLocations();
+  const aiChannel = useAiChannel();
   const resume = useResumeAi(id);
   const resolve = useResolveConversation(id);
   const markRead = useMarkConversationRead(id);
@@ -220,8 +292,8 @@ export function ConversationThread({ id, onBack }: { id: string; onBack: () => v
   }
   const dividerId = divider.id;
   const rows = messages.map((m, i) => {
-    const day = dayHeading(m.createdAt, timezone);
-    return { m, day, head: i === 0 || day !== dayHeading(messages[i - 1].createdAt, timezone) };
+    const day = dayHeading(m.createdAt, timezone, undefined, t, f);
+    return { m, day, head: i === 0 || day !== dayHeading(messages[i - 1].createdAt, timezone, undefined, t, f) };
   });
 
   // Фокус на заголовок розмови при відкритті (клавіатура / скрінрідер).
@@ -249,10 +321,11 @@ export function ConversationThread({ id, onBack }: { id: string; onBack: () => v
     if (el) el.scrollTop = el.scrollHeight;
   }, [messages.length]);
 
-  const state = conv ? aiStateView(conv, timezone) : null;
-  const canResume = !!conv && (conv.aiState === "handoff" || !!conv.awaitingStaffSince);
+  const ai = !!conv && aiChannel(conv.channel.type);
+  const state = conv ? aiStateView(conv, timezone, undefined, ai, t, f) : null;
+  const canResume = ai && (conv?.aiState === "handoff" || !!conv?.awaitingStaffSince);
   /** Розмова в стані очікування (needsReply / held / handoff): її можна закрити без відповіді. */
-  const canResolve = canResume || messages.some((m) => m.status === "held");
+  const canResolve = canResume || !!conv?.awaitingStaffSince || messages.some((m) => m.status === "held");
   function markResolved() {
     setResumed(false);
     resolve.mutate(undefined, {
@@ -274,27 +347,27 @@ export function ConversationThread({ id, onBack }: { id: string; onBack: () => v
                 onClick={onBack}
                 className="min-h-11 cursor-pointer self-start border-0 bg-transparent p-0 text-sm font-semibold text-(--accent) underline lg:hidden"
               >
-                ← До списку розмов
+                {t("thread.back")}
               </button>
               <h2 ref={heading} tabIndex={-1} className="beauty-display text-xl font-semibold outline-none">
                 {conv.title}
               </h2>
-              <p className="text-sm text-(--muted)">
-                {conv.channel.name}
-                {conv.location ? ` · ${conv.location.name}` : ""}
+              <p className="flex flex-wrap items-center gap-x-1 text-sm text-(--muted)">
+                <ChannelTag channel={conv.channel} />
+                {conv.location ? <span>· {conv.location.name}</span> : null}
               </p>
               {safeMask(conv.client?.phoneMasked) ? (
-                <p data-testid="phone-masked" aria-label={maskLabel(safeMask(conv.client?.phoneMasked)!)} className="m-0 text-sm text-(--muted)">
-                  Телефон: <span aria-hidden="true">{safeMask(conv.client?.phoneMasked)}</span>
+                <p data-testid="phone-masked" aria-label={maskLabel(safeMask(conv.client?.phoneMasked)!, t)} className="m-0 text-sm text-(--muted)">
+                  {t("phone.label")}<span aria-hidden="true">{safeMask(conv.client?.phoneMasked)}</span>
                 </p>
               ) : null}
               {conv.client?.phonePending ? (
                 <div data-testid="phone-pending-badge" className="flex flex-wrap items-center gap-2">
-                  <Badge tone="wait">Надано інший номер</Badge>
-                  <TextLink href={`/beauty/clients/${conv.client.id}`}>Вирішити в картці клієнта</TextLink>
+                  <Badge tone="wait">{t("phone.pending")}</Badge>
+                  <TextLink href={`/beauty/clients/${conv.client.id}`}>{t("phone.resolve")}</TextLink>
                 </div>
               ) : null}
-              {conv.client ? <TextLink href={`/beauty/clients/${conv.client.id}`}>Профіль клієнта</TextLink> : null}
+              {conv.client ? <TextLink href={`/beauty/clients/${conv.client.id}`}>{t("thread.profile")}</TextLink> : null}
             </div>
 
             {state ? (
@@ -310,21 +383,21 @@ export function ConversationThread({ id, onBack }: { id: string; onBack: () => v
                     buttonRef={resumeBtn}
                     busy={resolve.isPending}
                     actions={[
-                      {
+                      ...(ai ? [{
                         key: "resume",
-                        label: "Повернути ШІ",
-                        hint: canResume ? "ШІ знову відповідає клієнту; повідомлення, що чекали людини, не відновлюються" : "Недоступно: ШІ вже відповідає",
+                        label: t("actions.resume"),
+                        hint: canResume ? t("actions.resumeHint") : t("actions.resumeDisabled"),
                         disabled: !canResume,
                         onSelect: () => {
                           setResumed(false);
                           setResolved(false);
                           setConfirming(true);
                         },
-                      },
+                      }] : []),
                       {
                         key: "resolve",
-                        label: "Опрацьовано",
-                        hint: "Закрити без відповіді: прибрати з «Потрібна відповідь», позначити прочитаною, ШІ знову відповідає",
+                        label: t("actions.resolve"),
+                        hint: ai ? t("actions.resolveHintAi") : t("actions.resolveHint"),
                         onSelect: markResolved,
                       },
                     ]}
@@ -334,8 +407,8 @@ export function ConversationThread({ id, onBack }: { id: string; onBack: () => v
             ) : null}
             {confirming ? (
               <AiConfirmDialog
-                title="Повернути розмову ШІ?"
-                confirmLabel="Повернути ШІ"
+                title={t("resume.title")}
+                confirmLabel={t("actions.resume")}
                 busy={resume.isPending}
                 onCancel={() => setConfirming(false)}
                 onConfirm={() =>
@@ -347,40 +420,40 @@ export function ConversationThread({ id, onBack }: { id: string; onBack: () => v
                   })
                 }
               >
-                <p>ШІ знову відповідатиме клієнту в цій розмові. На повідомлення, що очікували відповіді людини, він не відповідатиме.</p>
-                {conv.handoffReason ? <p>Причина передачі: {handoffReasonLabel(conv.handoffReason)}.</p> : null}
+                <p>{t("resume.text")}</p>
+                {conv.handoffReason ? <p>{t("resume.reason", { reason: handoffReasonLabel(conv.handoffReason, t) })}</p> : null}
                 {resume.isError ? (
                   <p role="alert" className="font-semibold">
-                    {humanizeError(resume.error, "Не вдалося повернути ШІ. Спробуйте ще раз.")}
+                    {errors.error(resume.error, t("resume.error"))}
                   </p>
                 ) : null}
               </AiConfirmDialog>
             ) : null}
             <div role="status" data-testid="resolve-status">
-              {resolved ? <p className="rounded-xl bg-[#DDF3E6] px-3.5 py-2.5 text-sm text-[#145A32]">Розмову позначено опрацьованою</p> : null}
+              {resolved ? <p className="rounded-xl bg-[#DDF3E6] px-3.5 py-2.5 text-sm text-[#145A32]">{t("resolvedDone")}</p> : null}
             </div>
             {resolve.isError ? (
               <p role="alert" data-testid="resolve-error" className="rounded-xl bg-[#FBE4E4] px-3.5 py-2.5 text-sm text-[#8A1F1F]">
-                {humanizeResolveError(resolve.error)}
+                {errors.resolve(resolve.error)}
               </p>
             ) : null}
             {resumed ? (
               <p role="status" className="rounded-xl bg-[#DDF3E6] px-3.5 py-2.5 text-sm text-[#145A32]">
-                ШІ знову відповідає в цій розмові.
+                {t("resume.done")}
               </p>
             ) : null}
 
             {data && data.upcomingAppointments.length > 0 ? (
               <div className="flex flex-col gap-1.5">
-                <h3 className="text-sm font-semibold">Найближчі записи клієнта</h3>
+                <h3 className="text-sm font-semibold">{t("thread.upcoming")}</h3>
                 <ul className="m-0 flex list-none flex-col gap-1.5 p-0 text-[13px]">
                   {data.upcomingAppointments.map((a) => (
                     <li key={a.id} className="rounded-xl border border-(--line) px-3 py-2">
                       <span className="font-semibold">
-                        {dateTimeLabel(a.startsAt, locations.data?.find((l) => l.name === a.locationName)?.timezone ?? timezone)}
+                        {f.dateTime(a.startsAt, locations.data?.find((l) => l.name === a.locationName)?.timezone ?? timezone)}
                       </span>
                       {` · ${a.serviceName} · ${a.locationName}`}
-                      <div className="text-(--muted)">Нагадування: {reminderLine(a.reminders.method, a.reminders.offsetsMinutes)}</div>
+                      <div className="text-(--muted)">{t("thread.reminder", { line: reminderLine(a.reminders.method, a.reminders.offsetsMinutes, tCal) })}</div>
                       {a.clientConfirmedAt ? (
                         <div className="mt-1">
                           <ConfirmedBadge at={a.clientConfirmedAt} timezone={locations.data?.find((l) => l.name === a.locationName)?.timezone ?? timezone} />
@@ -393,14 +466,14 @@ export function ConversationThread({ id, onBack }: { id: string; onBack: () => v
             ) : null}
 
             {messages.length === 0 ? (
-              <p className="text-sm text-(--muted)">У розмові ще немає повідомлень.</p>
+              <p className="text-sm text-(--muted)">{t("thread.noMessages")}</p>
             ) : (
               <ul
                 ref={log}
                 role="log"
                 aria-live="polite"
                 aria-relevant="additions"
-                aria-label="Повідомлення розмови"
+                aria-label={t("thread.messagesLabel")}
                 tabIndex={0}
                 className="m-0 flex max-h-[50vh] min-h-40 list-none flex-col gap-3 overflow-y-auto rounded-xl bg-(--page) p-3"
               >
@@ -411,7 +484,7 @@ export function ConversationThread({ id, onBack }: { id: string; onBack: () => v
                       {m.id === dividerId ? (
                         <li data-testid="unread-divider" className="flex items-center gap-2 text-xs font-semibold text-(--accent)">
                           <span aria-hidden="true" className="h-px flex-1 bg-(--accent)" />
-                          Нові повідомлення
+                          {t("thread.newMessages")}
                           <span aria-hidden="true" className="h-px flex-1 bg-(--accent)" />
                         </li>
                       ) : null}
@@ -422,7 +495,7 @@ export function ConversationThread({ id, onBack }: { id: string; onBack: () => v
               </ul>
             )}
 
-            <ReplyBox id={id} canReply={conv.canReply} blockedReason={conv.replyBlockedReason} />
+            <ReplyBox id={id} conv={conv} />
           </>
         ) : null}
       </QueryState>

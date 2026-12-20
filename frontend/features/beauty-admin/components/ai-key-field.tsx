@@ -2,8 +2,10 @@
 
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { BeautyApiError } from "@/features/beauty-auth/errors";
+import { useT } from "@/lib/i18n";
 import { useAiKeyActions } from "../hooks/use-beauty-admin";
-import { aiErrorText, dmy, testReasonText } from "../ai-settings/messages";
+import { dmy, testReasonText } from "../ai-settings/messages";
+import { useAiErrorText } from "../use-i18n-helpers";
 import type { AiKeyInfo, AiKeySource, AiRoleId } from "../types";
 import { AiConfirmDialog } from "./ai-confirm-dialog";
 import { FIELD_INPUT, FIELD_LABEL, PrimaryButton, SecondaryButton } from "./ui";
@@ -40,6 +42,8 @@ export function AiKeyField({
   /** Інший сценарій у чернетці стоїть на тому самому провайдері. */
   otherDraftSameProvider: boolean;
 }) {
+  const t = useT("aiSettings");
+  const aiError = useAiErrorText();
   const id = useId();
   const actions = useAiKeyActions();
   const [value, setValue] = useState("");
@@ -65,12 +69,12 @@ export function AiKeyField({
     if (focusInput > 0) input.current?.focus();
   }, [focusInput, showInput]);
 
-  const names = (roles: AiRoleId[]) => roles.map((r) => `«${roleLabels[r]}»`).join(", ");
+  const names = (roles: AiRoleId[]) => roles.map((r) => t("key.quoted", { name: roleLabels[r] })).join(", ");
 
   async function submit(acknowledge: boolean) {
     const key = value.trim();
     if (!key) {
-      setError("Введіть ключ API.");
+      setError(t("key.enter"));
       setFocusInput((n) => n + 1);
       return;
     }
@@ -82,7 +86,7 @@ export function AiKeyField({
       setEditing(false);
       setAck(false);
       setPending(null);
-      setNotice("Ключ збережено.");
+      setNotice(t("key.saved"));
     } catch (e) {
       if (isConflict(e)) {
         setPending({ kind: "save", roles: toRoles(e.affectedRoles, ["chat", "analytics"]) });
@@ -90,7 +94,7 @@ export function AiKeyField({
       }
       setValue("");
       setPending(null);
-      setError(aiErrorText(e, "Не вдалося зберегти ключ. Спробуйте ще раз."));
+      setError(aiError(e, t("key.saveFailed")));
       setFocusInput((n) => n + 1);
     }
   }
@@ -103,7 +107,7 @@ export function AiKeyField({
       setPending(null);
       setEditing(false);
       setAck(false);
-      setNotice("Ключ видалено.");
+      setNotice(t("key.deleted"));
       setFocusInput((n) => n + 1);
     } catch (e) {
       if (isConflict(e)) {
@@ -111,7 +115,7 @@ export function AiKeyField({
         return;
       }
       setPending(null);
-      setError(aiErrorText(e, "Не вдалося видалити ключ. Спробуйте ще раз."));
+      setError(aiError(e, t("key.deleteFailed")));
     }
   }
 
@@ -121,10 +125,10 @@ export function AiKeyField({
     const candidate = value.trim();
     try {
       const r = await actions.test(providerId, candidate || undefined);
-      if (r.ok) setNotice("Ключ прийнято провайдером.");
-      else setError(testReasonText(r.reason));
+      if (r.ok) setNotice(t("key.accepted"));
+      else setError(testReasonText(r.reason, t));
     } catch (e) {
-      setError(aiErrorText(e, "Не вдалося перевірити ключ. Спробуйте ще раз."));
+      setError(aiError(e, t("key.checkFailed")));
     }
   }
 
@@ -155,12 +159,11 @@ export function AiKeyField({
     return (
       <div className="flex flex-col gap-1.5 rounded-xl bg-(--page) p-3.5">
         <label htmlFor={inputId} className={FIELD_LABEL}>
-          Ключ API {providerLabel}
+          {t("key.label", { provider: providerLabel })}
         </label>
         <input id={inputId} type="password" autoComplete="off" spellCheck={false} autoCapitalize="off" disabled aria-describedby={`${id}-hint`} value="" readOnly className={`${FIELD_INPUT} disabled:bg-white disabled:text-(--muted)`} />
         <p id={`${id}-hint`} className="text-[13px] text-(--muted)">
-          Використовується ключ платформи.
-          {hasKey && info?.last4 ? ` Ваш власний ключ ${providerLabel} …${info.last4} збережено, але зараз не використовується.` : ""}
+          {hasKey && info?.last4 ? t("key.platformOwn", { provider: providerLabel, last4: info.last4 }) : t("key.platform")}
         </p>
       </div>
     );
@@ -168,11 +171,8 @@ export function AiKeyField({
 
   const dialogText = (p: Pending) => {
     const who = names(p.roles);
-    if (p.kind === "delete")
-      return p.roles.length > 0
-        ? `Цей ключ також використовує ${who}. Після видалення обидва сценарії перестануть працювати, доки ви не додасте ключ.`
-        : `Після видалення сценарій «${roleLabel}» перестане працювати, доки ви не додасте ключ.`;
-    return `Цей ключ також використовує ${who}. Після заміни зміна торкнеться обох сценаріїв.`;
+    if (p.kind === "delete") return p.roles.length > 0 ? t("key.deleteShared", { who }) : t("key.deleteOwn", { role: roleLabel });
+    return t("key.replaceShared", { who });
   };
 
   return (
@@ -180,7 +180,7 @@ export function AiKeyField({
       {showInput ? (
         <>
           <label htmlFor={inputId} className={FIELD_LABEL}>
-            Ключ API {providerLabel}
+            {t("key.label", { provider: providerLabel })}
           </label>
           <input
             id={inputId}
@@ -203,16 +203,16 @@ export function AiKeyField({
             className={`${FIELD_INPUT} aria-[invalid=true]:border-[#8A1F1F]`}
           />
           <p id={`${id}-hint`} className="text-[13px] text-(--muted)">
-            Ключ зберігається зашифрованим і більше не показується; після збереження видно лише останні 4 символи.
-            {!hasKey && otherDraftSameProvider ? ` Цей ключ буде використано й для «${other}».` : ""}
-            {ack && editing ? ` Заміна торкнеться й «${other}».` : ""}
+            {t("key.hint")}
+            {!hasKey && otherDraftSameProvider ? ` ${t("key.alsoFor", { other })}` : ""}
+            {ack && editing ? ` ${t("key.alsoReplace", { other })}` : ""}
           </p>
           <div className="flex flex-wrap gap-2">
             <SecondaryButton disabled={actions.busy || (!value.trim() && !hasKey)} onClick={() => void check()}>
-              Перевірити
+              {t("key.check")}
             </SecondaryButton>
             <PrimaryButton ref={saveBtn} disabled={actions.busy || !value.trim()} onClick={() => void submit(ack)}>
-              {actions.busy ? "Зачекайте…" : "Зберегти ключ"}
+              {actions.busy ? t("key.wait") : t("key.save")}
             </PrimaryButton>
             {hasKey && editing ? (
               <SecondaryButton
@@ -225,7 +225,7 @@ export function AiKeyField({
                   queueMicrotask(() => replaceBtn.current?.focus());
                 }}
               >
-                Скасувати заміну
+                {t("key.cancelReplace")}
               </SecondaryButton>
             ) : null}
           </div>
@@ -234,18 +234,20 @@ export function AiKeyField({
         <>
           <p id={`${id}-hint`} className="text-sm">
             {sharedWith.length > 0
-              ? `Використовується той самий ключ ${providerLabel} …${info?.last4 ?? ""} (спільний із ${names(sharedWith)})`
-              : `Ключ збережено: …${info?.last4 ?? ""}${info?.updatedAt ? ` · змінено ${dmy(info.updatedAt)}` : ""}`}
+              ? t("key.shared", { provider: providerLabel, last4: info?.last4 ?? "", who: names(sharedWith) })
+              : info?.updatedAt
+                ? t("key.storedAt", { last4: info.last4 ?? "", date: dmy(info.updatedAt) })
+                : t("key.stored", { last4: info?.last4 ?? "" })}
           </p>
           <div className="flex flex-wrap gap-2">
             <SecondaryButton ref={replaceBtn} disabled={actions.busy} onClick={onReplace}>
-              Замінити
+              {t("key.replace")}
             </SecondaryButton>
             <SecondaryButton ref={deleteBtn} disabled={actions.busy} onClick={() => setPending({ kind: "delete", roles: sharedWith })}>
-              Видалити
+              {t("key.delete")}
             </SecondaryButton>
             <SecondaryButton disabled={actions.busy} onClick={() => void check()}>
-              Перевірити
+              {t("key.check")}
             </SecondaryButton>
           </div>
         </>
@@ -253,8 +255,8 @@ export function AiKeyField({
 
       {pending ? (
         <AiConfirmDialog
-          title={pending.kind === "delete" ? "Видалити ключ?" : "Ключ використовується ще одним сценарієм"}
-          confirmLabel={pending.kind === "delete" ? "Так, видалити ключ" : pending.kind === "save" ? "Так, замінити ключ" : "Так, замінити"}
+          title={pending.kind === "delete" ? t("key.deleteTitle") : t("key.usedTitle")}
+          confirmLabel={t(pending.kind === "delete" ? "key.confirmDelete" : pending.kind === "save" ? "key.confirmSave" : "key.confirmReplace")}
           danger={pending.kind === "delete"}
           busy={actions.busy}
           onCancel={cancelDialog}

@@ -63,7 +63,7 @@ public sealed class InboxApiTests(AuthApiFixture fx) : IClassFixture<AuthApiFixt
         var spec = await fx.InviteAndLoginAsync(t, owner.AccessToken, Roles.Specialist, seed.SpecialistA);
         var channelId = Guid.NewGuid();
         var put = await fx.Send(HttpMethod.Put, $"/api/beauty/channels/{channelId}",
-            new { type = "telegram", name = "bot", locationId = seed.LocationId, isActive = true, token = "700111:BOTTOKENSECRETVALUE", webhookSecret = "whsecret" },
+            new { type = "telegram", name = "bot", locationId = seed.LocationId, isActive = true, token = "700111:BOTTOKENSECRETVALUE" },
             owner.AccessToken, client: e.Client);
         Assert.Equal(HttpStatusCode.OK, put.StatusCode);
 

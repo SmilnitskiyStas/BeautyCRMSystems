@@ -67,7 +67,7 @@ async function seed(o: Opts) {
   };
   if (o.telegram) {
     const ch = await addChannel("telegram", true);
-    await q("INSERT INTO beauty_conversations (id, tenant_id, channel_id, client_id, external_chat_id, last_message_at) VALUES ($1,$2,$3,$4,'777000111', now())", [randomUUID(), tenantId, ch, client]);
+    await q("INSERT INTO beauty_conversations (language, id, tenant_id, channel_id, client_id, external_chat_id, last_message_at) VALUES ('uk', $1,$2,$3,$4,'777000111', now())", [randomUUID(), tenantId, ch, client]);
   }
   if (o.emailChannel !== false) await addChannel("email", o.emailChannelActive ?? true);
   if (o.legacy24h) {

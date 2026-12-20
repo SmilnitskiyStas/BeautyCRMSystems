@@ -1,14 +1,15 @@
 "use client";
 
+import { useT } from "@/lib/i18n";
 import { useQueryClient } from "@tanstack/react-query";
 import { usePathname, useRouter } from "next/navigation";
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { BeautyApiError } from "../errors";
-import Link from "next/link";
 import { ROLE_PRESETS, accessOf, type Access } from "../access";
 import { canOpen, homeFor } from "../permissions";
 import { clearSession, logout as apiLogout, onSessionEnd, onUserChange, refreshSession, reloadMe, reloadMeSoon } from "../session";
 import { USE_MOCK, type Role, type SessionUser } from "../types";
+import { SecondaryButton } from "@/features/beauty-admin/components/ui";
 
 interface AuthValue {
   user: SessionUser;
@@ -19,6 +20,7 @@ const AuthContext = createContext<AuthValue | null>(null);
 
 export function useAuth(): AuthValue {
   const v = useContext(AuthContext);
+  // eslint-disable-next-line no-restricted-syntax -- повідомлення для розробника
   if (!v) throw new Error("useAuth має викликатися всередині AuthGate");
   return v;
 }
@@ -39,7 +41,7 @@ function mockUser(): SessionUser {
     permissions: { ...ROLE_PRESETS[role] },
     id: "mock-user",
     email: "demo@beauty.test",
-    fullName: "Демо користувач",
+    fullName: "Демо користувач", // eslint-disable-line no-restricted-syntax -- mock-дані демо-режиму
     role,
     specialistId: role === "specialist" ? "m" : null,
   };
@@ -55,13 +57,12 @@ function Splash({ text }: { text: string }) {
 
 /** Відкрита сторінка без доступу (§30.8): права могли змінитися, поки вкладка була відкрита. */
 export function AccessChanged({ home }: { home: string }) {
+  const t = useT("auth");
   return (
     <div role="alert" className="flex min-h-screen flex-col items-center justify-center gap-3 px-6 text-center text-sm">
-      <h1 className="text-lg font-semibold">Доступ змінено керівником</h1>
-      <p className="max-w-sm text-(--muted)">У вас більше немає доступу до цієї сторінки. Якщо це помилка, зверніться до керівника.</p>
-      <Link href={home} className="inline-flex min-h-[44px] items-center rounded-lg border px-4 font-semibold">
-        На головну
-      </Link>
+      <h1 className="text-lg font-semibold">{t("session.changedTitle")}</h1>
+      <p className="max-w-sm text-(--muted)">{t("session.changedBody")}</p>
+      <SecondaryButton href={home}>{t("session.home")}</SecondaryButton>
     </div>
   );
 }
@@ -71,6 +72,7 @@ export function AccessChanged({ home }: { home: string }) {
  * застосовує рольові обмеження маршрутів.
  */
 export function AuthGate({ children }: { children: ReactNode }) {
+  const t = useT("auth");
   const router = useRouter();
   const pathname = usePathname();
   const qc = useQueryClient();
@@ -153,22 +155,20 @@ export function AuthGate({ children }: { children: ReactNode }) {
   if (!value && blocked) {
     return (
       <div role="alert" className="flex min-h-screen flex-col items-center justify-center gap-3 text-sm text-(--muted)">
-        <p>Не вдалося перевірити сесію. Спробуйте за хвилину.</p>
-        <button
-          type="button"
-          className="min-h-[44px] rounded-lg border px-4 font-semibold"
+        <p>{t("session.checkFailed")}</p>
+        <SecondaryButton
           onClick={() => {
             setBlocked(false);
             setAttempt((n) => n + 1);
           }}
         >
-          Повторити
-        </button>
+          {t("session.retry")}
+        </SecondaryButton>
       </div>
     );
   }
-  if (!value) return <Splash text="Перевіряємо сесію…" />;
-  if (redirectHome) return <Splash text="Перенаправляємо…" />;
+  if (!value) return <Splash text={t("session.checking")} />;
+  if (redirectHome) return <Splash text={t("session.redirecting")} />;
   if (!allowed) return <AccessChanged home={homeFor(value.user)} />;
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

@@ -1,4 +1,8 @@
 import { locationAddress, pickOption, specialistRatingText } from "../summary";
+import i18n from "@/i18n";
+
+// ці тести перевіряють українські тексти; англійські - у src/i18n/__tests__
+beforeAll(() => i18n.changeLanguage("uk"));
 import { slotLabel } from "@/lib/dates";
 import { REMINDER_OPTIONS } from "../checkoutForm";
 

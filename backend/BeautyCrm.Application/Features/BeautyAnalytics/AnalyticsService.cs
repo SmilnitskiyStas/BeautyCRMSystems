@@ -35,6 +35,8 @@ public interface IAnalyticsStore
     Task<IReadOnlyList<PromotionStatRow>> PromotionStatsAsync(DateOnly from, DateOnly to, CancellationToken ct);
     Task<IReadOnlyList<SpecialistStatRow>> SpecialistStatsAsync(DateOnly from, DateOnly to, Guid locationId, CancellationToken ct);
     Task<IReadOnlyList<ServiceStatRow>> TopServicesAsync(DateOnly from, DateOnly to, Guid locationId, int take, CancellationToken ct);
+    Task<ClientMixRow> ClientMixAsync(DateOnly from, DateOnly to, CancellationToken ct);
+    Task<NetworkBreakdownRows> NetworkBreakdownAsync(DateOnly from, DateOnly to, CancellationToken ct);
 }
 
 /// <summary>
@@ -250,6 +252,69 @@ public sealed class AnalyticsService(IAnalyticsStore store, TimeProvider clock)
             LoadOf(totalBusy, totalAvail),
             specialists.OrderByDescending(s => s.Revenue).ThenBy(s => s.Name, StringComparer.Ordinal).ThenBy(s => s.SpecialistId).ToList(),
             services.Select(s => new BreakdownService(s.ServiceId, s.Name, s.Completed, s.Revenue)).ToList());
+    }
+
+    /// <summary>Розріз мережі за період (§19.7): категорії, майстри, джерела, способи оплати, знижки, нові/повторні клієнти.</summary>
+    public async Task<Result<NetworkBreakdownReport>> NetworkBreakdownAsync(string? from, string? to, bool compare, CancellationToken ct)
+    {
+        var parsed = Parse(from, to);
+        if (parsed.Error is not null) return parsed.Error;
+        if (parsed.Value!.Legacy) return InvalidRange("The breakdown endpoint accepts only yyyy-MM-dd dates.");
+
+        var re = await ReferenceAsync(ct);
+        var range = Resolve(parsed.Value, re);
+        if (range.Error is not null) return range.Error;
+        var r = range.Value;
+
+        async Task<(ClientMixRow Mix, int NewClients)> MixAsync(DateRange p) => (await store.ClientMixAsync(p.From, p.To, ct),
+            await store.NewClientsAsync(SlotCalculator.ToOffset(p.From, TimeOnly.MinValue, re.Zone).ToUniversalTime(),
+                SlotCalculator.ToOffset(p.To.AddDays(1), TimeOnly.MinValue, re.Zone).ToUniversalTime(), ct));
+
+        var rows = await store.NetworkBreakdownAsync(r.From, r.To, ct);
+        var cur = await MixAsync(r);
+        NetworkMixPrevious? previous = null;
+        if (compare)
+        {
+            var p = await MixAsync(Previous(r));
+            previous = new NetworkMixPrevious(p.Mix.DiscountTotal, p.NewClients, p.Mix.ReturningClients);
+        }
+
+        // load: по всіх закладах майстра, як у breakdown закладу (§19.4)
+        var inputs = await LoadAvailabilityInputsAsync(r.From, r.To, null, re, ct);
+        var availBySpec = Availability(r, inputs, null).GroupBy(kv => kv.Key.Spec).ToDictionary(g => g.Key, g => g.Sum(x => x.Value));
+        var busyBySpec = (await store.BusyAsync(r.From, r.To, null, ct)).GroupBy(b => b.SpecialistId).ToDictionary(g => g.Key, g => g.Sum(b => b.Minutes));
+        var rebook = rows.Rebook.ToDictionary(x => x.SpecialistId);
+        var topCategory = rows.SpecialistCategories.Where(x => x.Category is not null).GroupBy(x => x.SpecialistId).ToDictionary(g => g.Key,
+            g => g.OrderByDescending(x => x.Revenue).ThenBy(x => x.Category, StringComparer.Ordinal).First().Category);
+
+        var specialists = new List<NetworkSpecialist>();
+        var seen = new HashSet<Guid>();
+        NetworkSpecialist Build(Guid id, string name, bool active, List<SpecialistStatRow> st)
+        {
+            int Count(string s) => st.Where(x => x.Status == s).Sum(x => x.Count);
+            var rb = rebook.GetValueOrDefault(id);
+            return new NetworkSpecialist(id, name, active, topCategory.GetValueOrDefault(id), st.Sum(x => x.Count), Count("completed"),
+                Count("cancelled"), Count("no_show"), st.Where(x => x.Status == "completed").Sum(x => x.Revenue),
+                rb is null || rb.Clients == 0 ? null : Math.Round((decimal)rb.Rebooked / rb.Clients, 4),
+                LoadOf(busyBySpec.GetValueOrDefault(id), availBySpec.GetValueOrDefault(id)));
+        }
+        foreach (var g in rows.Specialists.GroupBy(s => s.SpecialistId))
+        {
+            seen.Add(g.Key);
+            specialists.Add(Build(g.Key, g.First().Name, g.First().IsActive, g.ToList()));
+        }
+        foreach (var l in inputs.Links.Where(l => availBySpec.GetValueOrDefault(l.SpecialistId) > 0 && seen.Add(l.SpecialistId)))
+            specialists.Add(Build(l.SpecialistId, l.SpecialistName, l.SpecialistActive, []));
+
+        return new NetworkBreakdownReport(Iso(r.From), Iso(r.To), re.TimezoneId, cur.Mix.DiscountTotal, cur.NewClients, cur.Mix.ReturningClients,
+            rows.Categories.Select(c => new BreakdownCategory(c.Category, c.Completed, c.Revenue))
+                .OrderByDescending(c => c.Revenue).ThenBy(c => c.Category, StringComparer.Ordinal).ToList(),
+            specialists.OrderByDescending(s => s.Revenue).ThenBy(s => s.Name, StringComparer.Ordinal).ThenBy(s => s.SpecialistId).ToList(),
+            BookingValues.Sources.Select(s => rows.Sources.FirstOrDefault(x => x.Source == s)).Where(x => x is { Appointments: > 0 })
+                .Select(x => new BreakdownSource(x!.Source, x.Appointments, x.Revenue)).ToList(),
+            BookingValues.PaymentMethods.Select(m => rows.Payments.FirstOrDefault(x => x.Method == m)).Where(x => x is { Completed: > 0 })
+                .Select(x => new BreakdownPayment(x!.Method, x.Completed, x.Revenue)).ToList(),
+            previous);
     }
 
     private static BreakdownSpecialist ToSpecialist(Guid id, string name, bool active, List<SpecialistStatRow> rows,

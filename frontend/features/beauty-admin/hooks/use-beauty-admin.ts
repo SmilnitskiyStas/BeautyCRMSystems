@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useState } from "react";
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { beautyApi } from "../api";
 import { runCreateService, type CreateProgress, type ServiceCreatePlan } from "../service-create";
 import type {
@@ -21,6 +21,7 @@ import type {
   LocationInput,
   PromoDraft,
   PromoGoalId,
+  ServiceCategoryColor,
   AbsenceInput,
   StaffCreateInput,
   StaffUpdateInput,
@@ -32,19 +33,23 @@ export const beautyKeys = {
   managedLocations: ["beauty", "locations", "manage"] as const,
   closures: (id: LocationId, from: string, to: string) => ["beauty", "closures", id, from, to] as const,
   overview: (loc: LocationId | null) => ["beauty", "overview", loc] as const,
-  calendar: (id: string, includeCancelled = false, locationId = "") => ["beauty", "calendar", id, includeCancelled, locationId] as const,
+  // weekOffset у ключі лише коли ≠0: поточний тиждень зберігає старий ключ (інвалідація за префіксом не змінюється).
+  calendar: (id: string, includeCancelled = false, locationId = "", weekOffset = 0) =>
+    (weekOffset ? ["beauty", "calendar", id, includeCancelled, locationId, weekOffset] : ["beauty", "calendar", id, includeCancelled, locationId]) as readonly unknown[],
   upcoming: (id: string) => ["beauty", "upcoming", id] as const,
   clients: ["beauty", "clients"] as const,
   client: (id: string) => ["beauty", "client", id] as const,
   staff: ["beauty", "staff"] as const,
   staffProfile: (id: string) => ["beauty", "staff", id] as const,
   services: ["beauty", "services"] as const,
+  serviceCategories: ["beauty", "service-categories"] as const,
   staffInvites: (id: string) => ["beauty", "staff-invites", id] as const,
   absences: (from: string, to: string, specialistId?: string) => ["beauty", "absences", from, to, specialistId ?? null] as const,
   priceList: ["beauty", "price-list"] as const,
   promoPreview: (d: PromoDraft) => ["beauty", "promo-preview", d] as const,
   // §19: ключі містять from/to (і compare там, де він змінює відповідь).
   network: (q: AnalyticsQuery) => ["beauty", "analytics", "network", q.from, q.to, q.compare] as const,
+  networkBreakdown: (q: AnalyticsQuery) => ["beauty", "analytics", "breakdown-network", q.from, q.to, q.compare] as const,
   networkSeries: (q: Pick<AnalyticsQuery, "from" | "to">) => ["beauty", "analytics", "series", q.from, q.to] as const,
   locationsAnalytics: (q: AnalyticsQuery) => ["beauty", "analytics", "locations", q.from, q.to, q.compare] as const,
   locationBreakdown: (id: LocationId, q: Pick<AnalyticsQuery, "from" | "to">) => ["beauty", "analytics", "breakdown", id, q.from, q.to] as const,
@@ -61,6 +66,7 @@ export const beautyKeys = {
   inventory: {
     all: ["beauty", "inventory"] as const,
     scope: ["beauty", "inventory", "scope"] as const,
+    telegramLink: ["beauty", "inventory", "telegram-link"] as const,
     products: (q: object) => ["beauty", "inventory", "products", q] as const,
     product: (id: string) => ["beauty", "inventory", "product", id] as const,
     categories: ["beauty", "inventory", "categories"] as const,
@@ -72,6 +78,17 @@ export const beautyKeys = {
     operations: (q: object) => ["beauty", "inventory", "operations", q] as const,
     stocktakes: (q: object) => ["beauty", "inventory", "stocktakes", q] as const,
     stocktake: (id: string) => ["beauty", "inventory", "stocktake", id] as const,
+    // етап 2a: норми послуги - під префіксом складу; перелік норм і сповіщення - ПОЗА ним (операції складу
+    // `await`-ять інвалідацію K.all, тож збій фонового запиту сповіщень/переліку не повинен затримувати мутацію).
+    materials: (serviceId: string) => ["beauty", "inventory", "materials", serviceId] as const,
+    materialsList: ["beauty", "inventory-materials", "list"] as const,
+    alerts: (q: object) => ["beauty", "inventory-alerts", "list", q] as const,
+    alertsUnread: ["beauty", "inventory-alerts", "unread"] as const,
+    // ADR-026: замовлення товарів - теж поза префіксом складу (з тієї ж причини, що й сповіщення).
+    ordersAll: ["beauty", "inventory-orders"] as const,
+    orders: (q: object) => ["beauty", "inventory-orders", "list", q] as const,
+    orderCounts: ["beauty", "inventory-orders", "counts"] as const,
+    order: (id: string) => ["beauty", "inventory-orders", "order", id] as const,
   },
 };
 
@@ -98,6 +115,14 @@ export function useCreateLocation() {
 export function useUpdateLocation(id: string) {
   const invalidate = useInvalidateLocations();
   return useMutation({ mutationFn: (input: LocationInput) => beautyApi.updateLocation(id, input), onSuccess: invalidate });
+}
+
+export function useLocationLogoMutations(id: string) {
+  const invalidate = useInvalidateLocations();
+  return {
+    upload: useMutation({ mutationFn: (file: File) => beautyApi.uploadLocationLogo(id, file), onSuccess: invalidate }),
+    remove: useMutation({ mutationFn: () => beautyApi.deleteLocationLogo(id), onSuccess: invalidate }),
+  };
 }
 
 /** Закриття закладу на дати (§17); `reason` у відповіді лише для керівників. */
@@ -159,6 +184,16 @@ export const useCalendarWeek = (specialistId: string, includeCancelled = false, 
     queryKey: beautyKeys.calendar(specialistId, includeCancelled, locationId),
     queryFn: () => beautyApi.getCalendarWeek(specialistId, includeCancelled, locationId || undefined),
     placeholderData: keepPreviousData,
+  });
+
+/** Тиждень (поточний + weekOffset) по кількох майстрах (для зведеного планера на «Огляді»). */
+export const useWeekOverview = (specialistIds: string[], locationId: LocationId | null = null, weekOffset = 0) =>
+  useQueries({
+    queries: specialistIds.map((id) => ({
+      queryKey: beautyKeys.calendar(id, false, locationId ?? "", weekOffset),
+      queryFn: () => beautyApi.getCalendarWeek(id, false, locationId ?? undefined, weekOffset),
+      placeholderData: keepPreviousData,
+    })),
   });
 
 /** Скільки майбутніх pending/confirmed записів у майстра (перед деактивацією). */
@@ -257,6 +292,17 @@ export const useStaffProfile = (id: string) =>
 
 export const useServices = (enabled = true) =>
   useQuery({ queryKey: beautyKeys.services, queryFn: () => beautyApi.getServices(), enabled });
+
+export const useServiceCategories = (enabled = true) =>
+  useQuery({ queryKey: beautyKeys.serviceCategories, queryFn: () => beautyApi.getServiceCategories(), enabled });
+
+export function useSetServiceCategoryColor() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ name, color }: { name: string; color: ServiceCategoryColor | null }) => beautyApi.setServiceCategoryColor(name, color),
+    onSuccess: () => qc.invalidateQueries({ queryKey: beautyKeys.serviceCategories }),
+  });
+}
 
 /**
  * Створення послуги з ціною, цінами закладів і призначенням майстрам (кілька запитів послідовно).
@@ -369,14 +415,23 @@ export const usePromoPreview = (draft: PromoDraft) =>
     placeholderData: keepPreviousData,
   });
 
-export const useCreatePromotion = () =>
-  useMutation({ mutationFn: (draft: PromoDraft) => beautyApi.createPromotion(draft) });
+export function useCreatePromotion() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (draft: PromoDraft) => beautyApi.createPromotion(draft),
+    // Список акцій (вкладка «Акції») оновлюється після створення.
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["beauty", "marketing", "promotions"] }),
+  });
+}
 
 export const useNetworkAnalytics = (q: AnalyticsQuery) =>
   useQuery({ queryKey: beautyKeys.network(q), queryFn: () => beautyApi.getNetworkAnalytics(q) });
 
 export const useNetworkSeries = (q: Pick<AnalyticsQuery, "from" | "to">) =>
   useQuery({ queryKey: beautyKeys.networkSeries(q), queryFn: () => beautyApi.getNetworkSeries(q) });
+
+export const useNetworkBreakdown = (q: AnalyticsQuery) =>
+  useQuery({ queryKey: beautyKeys.networkBreakdown(q), queryFn: () => beautyApi.getNetworkBreakdown(q), placeholderData: keepPreviousData });
 
 export const useLocationsAnalytics = (q: AnalyticsQuery) =>
   useQuery({ queryKey: beautyKeys.locationsAnalytics(q), queryFn: () => beautyApi.getLocationsAnalytics(q) });
@@ -423,11 +478,15 @@ export function useUpdateChannel() {
   });
 }
 
-export function useConnectChannel() {
+/** `onDone` тут, а не в `mutate()`: спрацьовує й тоді, коли форма вже розмонтована. */
+export function useConnectChannel(onDone?: () => void) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (input: { id: ChannelId; secret: string }) => beautyApi.connectChannel(input),
-    onSuccess: (next) => qc.setQueryData<ChannelConfig[]>(beautyKeys.channels, (l) => replaceChannel(l, next)),
+    onSuccess: (next) => {
+      qc.setQueryData<ChannelConfig[]>(beautyKeys.channels, (l) => replaceChannel(l, next));
+      onDone?.();
+    },
   });
 }
 
@@ -436,11 +495,15 @@ export function useSyncTelegramCommands() {
   return useMutation({ mutationFn: (id: ChannelId) => beautyApi.syncTelegramCommands(id) });
 }
 
-export function useDisconnectChannel() {
+/** `onDone` тут, а не в `mutate()`: спрацьовує й тоді, коли форма вже розмонтована. */
+export function useDisconnectChannel(onDone?: () => void) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (id: ChannelId) => beautyApi.disconnectChannel(id),
-    onSuccess: (next) => qc.setQueryData<ChannelConfig[]>(beautyKeys.channels, (l) => replaceChannel(l, next)),
+    onSuccess: (next) => {
+      qc.setQueryData<ChannelConfig[]>(beautyKeys.channels, (l) => replaceChannel(l, next));
+      onDone?.();
+    },
   });
 }
 

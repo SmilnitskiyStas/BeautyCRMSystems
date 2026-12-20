@@ -2,10 +2,9 @@ import { StyleSheet, Text, View } from "react-native";
 import { useLocalSearchParams } from "expo-router";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { humanizeBookingError } from "@beauty/booking-core";
+import { bookingErrorText } from "@/lib/bookingErrors";
 import { bookingApi } from "@/services";
 import { useDraft } from "@/state/draft";
-import { uk } from "@/i18n/uk";
 import { ratingLabel, reviewDate, stars } from "@/lib/specialist";
 import { Body, Button, ErrorText, H1, Screen, Spinner } from "@/ui";
 import { colors, fonts, radius, space } from "@/theme";
@@ -47,7 +46,7 @@ export default function ReviewsScreen() {
       {q.isLoading ? <Spinner /> : null}
       {q.error ? (
         <>
-          <ErrorText>{humanizeBookingError(q.error)}</ErrorText>
+          <ErrorText>{bookingErrorText(q.error)}</ErrorText>
           <Button title={t("common.retry")} onPress={() => void q.refetch()} />
         </>
       ) : null}
@@ -56,7 +55,7 @@ export default function ReviewsScreen() {
         <View key={r.id} style={s.card}>
           <View style={s.head}>
             <Text style={s.author}>{r.authorName}</Text>
-            <Text style={s.date}>{reviewDate(r.createdAt, uk.months)}</Text>
+            <Text style={s.date}>{reviewDate(r.createdAt)}</Text>
           </View>
           <Text accessibilityLabel={t("reviews.stars", { n: r.rating })} style={s.stars}>
             {stars(r.rating)}

@@ -1,12 +1,14 @@
 import { Pressable, StyleSheet, Text, View } from "react-native";
+import { usePrefs } from "@/settings/prefs";
 import type { Service, Specialist } from "@beauty/booking-core";
 import { useTranslation } from "react-i18next";
 import type { ResolvedLocation } from "@/lib/locationSource";
 import { formatPrice } from "@/lib/format";
 import { shortDateLabel, timeLabel } from "@/lib/dates";
 import { Avatar } from "./Avatar";
+import { LocationLogo } from "@/features/location/LocationLogo";
 import { locationAddress, specialistRatingText } from "./summary";
-import { colors, fonts, radius, space, TOUCH } from "@/theme";
+import { colors, fonts, radius, shadows, space, TOUCH } from "@/theme";
 
 /** Картка «Ваш запис»: заклад, майстер (фото/рейтинг), послуга, дата й час. */
 export function BookingSummary({
@@ -23,15 +25,19 @@ export function BookingSummary({
   onChangeTime?: () => void;
 }) {
   const { t } = useTranslation();
+  usePrefs((p) => p.timeFormat); // перемальовка при зміні формату часу
   const address = locationAddress(location.address, location.city);
   const date = shortDateLabel(startsAt) ?? startsAt;
   const time = timeLabel(startsAt);
   return (
     <View style={s.card} accessibilityLabel={t("checkout.summaryTitle")}>
       <View style={s.head}>
-        <Text accessibilityRole="header" style={s.title}>
-          {location.name}
-        </Text>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
+          <LocationLogo name={location.name} logoUrl={location.logoUrl} size={36} />
+          <Text accessibilityRole="header" style={[s.title, { flex: 1 }]}>
+            {location.name}
+          </Text>
+        </View>
         {address ? <Text style={s.muted}>{address}</Text> : null}
       </View>
 
@@ -82,11 +88,7 @@ const s = StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.border,
     overflow: "hidden",
-    shadowColor: colors.text,
-    shadowOpacity: 0.08,
-    shadowRadius: 8,
-    shadowOffset: { width: 0, height: 2 },
-    elevation: 2,
+    ...shadows.card,
   },
   head: { backgroundColor: colors.bg, padding: space.lg, gap: 2 },
   title: { fontFamily: fonts.heading, fontSize: 17, color: colors.text },

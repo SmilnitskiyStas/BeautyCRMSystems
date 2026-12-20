@@ -115,6 +115,7 @@ public interface IPaymentService {
 
 - Access JWT (HS256, 15 хв): `sub`, `tenant_id`, `role`, `specialist_id` (для specialist). `Authorization: Bearer`. Refresh — непрозорий токен (14 днів), у БД лише SHA-256.
 - Матриця beauty-ендпоінтів: booking (`slots`, `appointments*`) — усі ролі, specialist бачить/змінює лише записи свого `specialist_id` (чужий запис = 404, створення для чужого майстра = 403, `specialistId` у запитах підміняється власним); catalog — читання всі ролі, зміни owner/admin; clients, analytics, channels, ai — owner/admin; webhooks — публічні (підпис).
+- **Уточнено §31 (ADR-024):** `tenant` у логіні необов'язковий і deprecated; вхід у два кроки (`login/select`), `memberships`, `switch`, скидання пароля; блокування на ідентичність; `409 email_in_use` для запрошень і `409 owner_email_in_use` для `/api/platform/tenants`.
 - **Уточнено §30 (ADR-023):** додано роль `deputy`, доступ визначають права користувача (каталог і пресети — §30.2–30.3), карта «ендпоінт → право» — §30.6. Після TASK-852/853 рольова матриця вище є лише історичною довідкою.
 - Блокування: 5 невдалих входів -> 423 на 15 хв (навіть із правильним паролем); rate limit 10 запитів/хв на IP для login/refresh/accept/platform.
 - Модулі: `tenants.modules`; призупинений tenant (`status=suspended`) -> `403 module_disabled`, логін/refresh -> 401.
@@ -219,7 +220,7 @@ public interface IPaymentService {
 - **H3 — проксі й rate limit.** `UseForwardedHeaders` (X-Forwarded-For/Proto) лише з `Beauty:TrustedProxies`; ланцюг розбирається справа наліво до першого недовіреного адреса, спуфлений лівий елемент і XFF від недовіреного піра ігноруються. Rate limit login/accept/logout/platform — 10/хв на IP з довіреного ланцюга (кошик `login:`). Refresh — окрема політика `auth-refresh` (за замовч. 120/хв на IP, кошик `refresh:`, не витрачає login-кошик) + ліміт на токен (5/хв) і tenant (600/хв, з префікса токена) -> `429 rate_limited`.
 - **M1 — скасування атомарне** (`CancellationService`, обидва шляхи: staff і публічний за токеном; AI revert теж). Порядок: розрахунок -> **умовний UPDATE** `status = cancelled WHERE status IN (pending, confirmed)` (`IBookingStore.TryClaimCancelAsync`) -> повернення коштів -> фіналізація (нагадування). Програвший claim отримує `409 already_cancelled` (або `422 cannot_cancel`/`404`) без повернення коштів. **Ключ ідемпотентності повернення = `payment.Id`** (`IPaymentService.RefundAsync(paymentId, ...)`; реальний провайдер має передавати його як Idempotency-Key). Якщо повернення не вдалося (`402 refund_failed`) — claim скасовується (`ReleaseCancelAsync`: статус повертається, запис лишається активним, платіж `paid`); якщо слот за цей час зайнято, запис лишається скасованим, а платіж `paid` — потрібна ручна обробка.
 - **M2 — AI approve/reject/revert** через атомарний compare-and-swap статусу в журналі (`IAiActionJournal.TryTransitionAsync`, `UPDATE ... WHERE result->>'Status' = from`): `pending_confirmation -> executing` (approve), `-> rejected` (reject), `done -> reverting` (revert). Паралельні дублі отримують `action_not_pending` / `not_revertible`; дія виконується один раз. Якщо виконання кинуло виняток — статус повертається (`executing -> pending_confirmation`, `reverting -> done`) і виняток піднімається. `executing`/`reverting` — внутрішні статуси (в колонці `status` = `executed`).
-- **M3 — lockout не розкриває існування акаунта.** Невідомий tenant/email після `Auth:MaxFailedAttempts` (5) спроб отримує **ту саму** `423 account_locked` (однакові `code` і `message`), що й справжній заблокований акаунт, на `Auth:LockoutMinutes`; заблокований ключ відповідає без bcrypt (як і справжній). Лічильник за ключем SHA-256(`slug` + нормалізований `email`) у пам'яті процесу (`LoginAttemptTracker`); при кількох інстанціях API кожна рахує окремо (спільний лічильник — окрема задача). Для наявних користувачів лічильник у БД (без змін).
+- **M3 — lockout не розкриває існування акаунта.** ⚠ **СТАРЕ (ADR-024 E-2, TASK-863):** `LoginAttemptTracker` видалено; блокування тепер у таблиці `auth_login_attempts` (ключ HMAC з pepper), однаково для наявної, невідомої і pending пошти, поріг 5 / 900 с, блокування 15 хв. Актуально див. §31.9. Текст нижче — історичний. Невідомий tenant/email після `Auth:MaxFailedAttempts` (5) спроб отримує **ту саму** `423 account_locked` (однакові `code` і `message`), що й справжній заблокований акаунт, на `Auth:LockoutMinutes`; заблокований ключ відповідає без bcrypt (як і справжній). Лічильник за ключем SHA-256(`slug` + нормалізований `email`) у пам'яті процесу (`LoginAttemptTracker`); при кількох інстанціях API кожна рахує окремо (спільний лічильник — окрема задача). Для наявних користувачів лічильник у БД (без змін).
 - **M4 — tenant context.** Лишається **сесійним** (`set_config('app.tenant_id', ..., false)` при відкритті з'єднання). Транзакційний варіант відхилено: він вимагає однієї транзакції на запит, а наявні шляхи ловлять `23P01`/`23505` (перетин слоту, Idempotency-Key, колізія id каналу) і продовжують читати — у вже перерваній транзакції Postgres відхилить подальші запити. **Вимога до інфраструктури: прямі з'єднання або session pooling; PgBouncer у transaction pooling і Npgsql `Multiplexing=true` заборонені** (API при старті відхиляє `Multiplexing=true`). Npgsql скидає сесійний стан при поверненні з'єднання в пул (`DISCARD ALL`), а tenant перевстановлюється при кожному відкритті.
 - **M5 — Instagram.** Окремі секрети в зашифрованих credentials каналу: `appSecret` — лише ключ HMAC `X-Hub-Signature-256` для POST; `verifyToken` — лише для GET handshake (`hub.verify_token`); `webhookSecret` для Instagram більше **не** використовується (раніше був і ключем HMAC, і verify token). Без `appSecret` підпис завжди відхиляється, без `verifyToken` handshake завжди `403`. Наявні Instagram-канали треба перезберегти з обома новими полями.
 - **L3.** Ключ дедуплікації вхідних: `{channel}:{channelId:N}:{externalMessageId}` (було `{channel}:{externalMessageId}`; Telegram `chat_id:message_id` не збігається між ботами одного tenant). Повідомлення, збережені зі старими ключами, при повторній доставці дублюються один раз.
@@ -416,6 +417,17 @@ public interface IPaymentService {
   - Заклад: `busy(l) = Σ_s busy(s,l)`, `avail(l) = Σ_s avail(s,l)` по всіх майстрах із записами або зв'язком; `load(l)` — та сама формула. Тобто це зважене значення, а не середнє `load` майстрів.
   - DST: доступні хвилини рахуються в настінному часі (09:00–18:00 = 540 і в добу переходу), зайняті — за `duration_minutes`. Розбіжність до 60 хв лише в добу переходу (перехід о 03:00/04:00, поза типовими годинами роботи) прийнятна.
 - **Реалізація:** `avail` рахується в Application у пам'яті з графіків, годин закладу, вихідних, закриттів і відсутностей, що перетинають `D` (≤ 366 днів × майстри — дешево). Перетин інтервалів і перевірка «день закритий» — спільний помічник зі `SlotCalculator`/overview, правила не дублювати. `busy` — один SQL-агрегат.
+
+### 19.7 Розріз мережі: `GET /analytics/network/breakdown?from&to&compare=0|1`
+Для сторінки «Аналітика». Лише датний режим (значення з часом -> `422 invalid_range`); діапазон, ліміт 366 днів, часова зона (локальний день закладу запису, еталонна зона для `newClients`), доступ (`revenue.view = all`, модуль `beauty_analytics`, `no-store`) — як у `network`. `compare` приймає `0|1` (також `true|false`). Поля собівартості відсутні, `CostFieldRedaction` не застосовується.
+- Відповідь 200: `{fromDate, toDate, timezone, discountTotal, newClients, returningClients, categories[], specialists[], sources[], payments[], previous}`.
+  - `discountTotal` = Σ(`price_original − price_final`) записів `completed`. `newClients` — як `totals.newClients` у `network`. `returningClients` = клієнти з ≥1 `completed` у періоді, що мали `completed` з локальною датою (зона закладу) до `from`.
+  - `categories`: `completed` записи за `beauty_services.category` (trim; null/порожнє -> `null`): `{category, completed, revenue}`, `revenue` desc.
+  - `specialists` (уся мережа; майстри з записами в періоді або з `availableMinutes > 0`), `revenue` desc, далі `name`: `{specialistId, name, isActive, topCategory, appointments, completed, cancelled, noShow, revenue, rebookRate, load}`. `appointments` — усі статуси (як `network`); `revenue` = Σ `price_final` `completed`; `topCategory` — непорожня категорія з найбільшою виручкою майстра (`null`, якщо немає); `rebookRate` = (клієнти з ≥2 `completed` у цього майстра) / (клієнти з ≥1), 0..1, `null` без клієнтів; `load` — формула §19.4 по всіх закладах майстра (`null`, якщо немає доступних хвилин).
+  - `sources`: `{source: admin|online|telegram|instagram, appointments, revenue}` — усі статуси для `appointments`, `revenue` лише `completed`; лише з `appointments > 0`; порядок як у переліку.
+  - `payments`: `{method: card|cash, completed, revenue}` — лише `completed` зі способом оплати; лише ненульові; порядок `card`, `cash`.
+  - `previous` (лише при `compare=1`, період як у §19.3): `{discountTotal, newClients, returningClients}`; без `compare` — `null`.
+- Помилки: `422 invalid_range`; 401/403 як у решти `/analytics/*`. Міграцій немає.
 
 ### 19.5 Експорт CSV (лише клієнт)
 - Серверного ендпоінта й додаткових запитів немає: файл формується з даних, уже показаних на поточній вкладці за поточний діапазон. Кнопка «Експорт CSV» неактивна, поки дані вантажаться або сталася помилка. Порожні дані -> файл лише з рядком заголовків.
@@ -3352,7 +3364,7 @@ BCRM-HMAC-SHA256-v1
   "invite": { "url": "https://app.example/invite#t=<token>", "expiresAt": "2026-11-07T10:00:00Z" } }
 ```
 - **Ідемпотентність:** tenant з цим `externalRef` є, `slug` і `owner.email` (без урахування регістру **[уточнення §27]**) збігаються → `200` з поточним станом (форма як `201`; `status`/`modules`/`owner.state` — поточні), `invite: null`, заголовок `Idempotent-Replayed: true`, аудит `tenant.create_replayed`. Розбіжність → `409 external_ref_conflict`. Паралельні дублікати: унікальний індекс, програвший перечитує стан → `200`.
-- Помилки: `409 tenant_slug_taken` (slug іншого tenant), `422 invalid_slug | unknown_module | invalid_email | invalid_name | invalid_external_ref | actor_required | password_not_allowed`.
+- Помилки: `409 tenant_slug_taken` (slug іншого tenant), `422 invalid_slug | unknown_module | invalid_email | invalid_name | invalid_external_ref | actor_required | password_not_allowed`. **Уточнено §31.8.3 (ADR-024):** `409 owner_email_in_use` — пошта власника вже зайнята в Beauty CRM.
 - `invite.url` віддається лише тут і в §27.7; ShelfGuard показує його адміну один раз і не зберігає відкритим текстом. Аудит `tenant.created`, `owner_invite.issued`.
 
 ### 27.4 `GET /api/control/v1/tenants/{externalRef}`
@@ -3428,7 +3440,7 @@ BCRM-HMAC-SHA256-v1
 | `tenant_not_found` | 404 | get, suspend, resume, modules, owner-invite |
 | `actor_required`, `reason_required`, `modules_required` | 422 | змінні control-запити |
 | `invalid_slug`, `unknown_module`, `invalid_email`, `invalid_name`, `invalid_external_ref`, `password_not_allowed` | 422 | create (і `unknown_module` у modules) |
-| `external_ref_conflict`, `tenant_slug_taken` | 409 | create |
+| `external_ref_conflict`, `tenant_slug_taken`, `owner_email_in_use` (§31.8.3) | 409 | create |
 | `owner_already_active` | 409 | owner-invite |
 | `tenant_suspended` | 409 / 403 | 409 — owner-invite; 403 — invite inspect/accept, публічний запис і віджет, feedback |
 | `user_inactive` | 403 | feedback (користувач неактивний) |
@@ -3912,6 +3924,12 @@ TASK-817 (схема HMAC, вектор), TASK-818 (§27.3–§27.5, §27.7), TA
 - `backend/BeautyCrm.Tests/Data/PublicCatalogRlsTests.cs` — рівень даних: `public_code` (унікальність, формат, CHECK координат), definer-функції, ролі.
 - `backend/BeautyCrm.Tests/PublicBooking/PublicBookingApiTests.cs` — 426 (`old_app_version_gets_426_everywhere_on_public_api_but_labels_never_block_otherwise`), `integrity_failed` для ios/android (`X-Client-Integrity`), per-location ліміт (`MaxPublicCreatesPerLocationPerHour`, 0 = вимкнено).
 
+### 29.12 Логотип закладу (дельта, 2026-11-22; `.ai/artifacts/location-logo/API_CONTRACT.md`)
+Адитивно, без зміни наявних полів. Дані: `beauty_locations.logo_storage_key character(32) NULL` (CHECK `^[0-9a-f]{32}$`, partial UNIQUE `ux_beauty_locations_logo_storage_key`); файли - те саме медіасховище, що й фото товарів (ADR-027, варіанти 400/1600). Міграція `20261122090000_beauty_location_logo`: три функції каталогу (§29.1) перестворені (DROP під `SET ROLE beautycrm_catalog` + CREATE) з додатковою **останньою** колонкою `logo_storage_key text`, те саме hardening (REVOKE PUBLIC, EXECUTE лише `beautycrm_app`, власник `beautycrm_catalog`), `GRANT SELECT (logo_storage_key)` для ролі каталогу; Down відновлює попередні визначення.
+- Публічний каталог: `PublicLocationRefDto` і `PublicNearbyItemDto` + `logoUrl: string | null` (абсолютний URL варіанта 400; null, якщо логотипа немає або `Media:RootPath` порожній). БД віддає лише ключ, URL будує API.
+- CRM: `LocationDto` + `logoUrl` (§16). `PUT /api/beauty/locations/{id}/logo` (multipart, частина `file`, JPEG/PNG/WebP, ліміти й rate limit як у фото товарів) -> 200 `LocationDto`; `DELETE .../logo` -> 200 `LocationDto` (ідемпотентно). Право `locations.access` рівня edit. Попередній файл видаляється best effort після commit; очищувач сиріт (ADR-027) вважає ключі логотипів посиланими.
+- Помилки: 404 `location_not_found`, 404 `media_disabled`, 413 `file_too_large`, 415 `unsupported_image_type`, 422 `file_required` | `image_dimensions_invalid` | `image_decode_failed`, 429 `rate_limited`, 503 `media_busy`.
+
 ## §30. Права доступу користувачів: ролі, каталог прав, «Команда й доступи» (ADR-023, v0.33, 2026-11-15)
 
 Артефакт `API-CONTRACT-ACCESS-V1` (TASK-846). Джерело рішень: ADR-023 (accepted 2026-11-15; Q1–Q11 прийнято з рекомендованими дефолтами, див. §30.12). Уточнює §10 (ролі, матриця ендпоінтів), §13/§15 (керування працівниками), §20 (налаштування ШІ), §22.6, §24.6, §25.9, §26. Де §30 суперечить попереднім розділам щодо **доступу**, діє §30. Бізнес-логіка тих розділів не змінюється.
@@ -4100,6 +4118,9 @@ TASK-817 (схема HMAC, вектор), TASK-818 (§27.3–§27.5, §27.7), TA
 | POST | `/api/auth/login`, `/api/auth/refresh`, `/api/auth/logout` | публічний | поза картою | refresh видає роль з БД (як зараз) |
 | POST | `/api/auth/invites/accept` | публічний | поза картою | матеріалізує права (§30.9.5) |
 | GET | `/api/auth/me` | Staff | — | + `accessVersion`, `accessStamp`, `catalogVersion`, `modules`, `permissions` (§30.9.1) |
+| POST | `/api/auth/login/select`, `/api/auth/password/forgot`, `/api/auth/password/reset` (нові, §31) | — | поза картою | публічні |
+| GET | `/api/auth/memberships` (новий, §31.4) | — | — | `[AllowInactiveSpecialist]` |
+| POST | `/api/auth/switch` (новий, §31.5) | — | — | `[AllowInactiveSpecialist]`; права — цільового членства |
 | GET | `/api/access/catalog` (новий) | — | — | §30.9.2 |
 | GET | `/api/users` | Management | `team.manage = manage` | + `accessVersion`, `manageable` |
 | PATCH | `/api/users/{id}/status` | Management | `team.manage = manage` | ранг (§30.10); `expectedVersion?`; `access_version + 1`; аудит `activated`/`deactivated` |
@@ -4555,10 +4576,501 @@ POST /reset { "expectedVersion": 4, "dryRun": false }
 14. **ШІ.** Для staff-scope без актора executor відмовляє. Право перевіряється під час `approve` за правами того, хто підтверджує (відкликане право дає 403, дія лишається pending). `GET /ai/actions` не показує дій tools без права. `mode = auto` встановлює лише owner.
 15. **Аудит і `no-store`.** Роль застосунку не може `UPDATE/DELETE` в `user_access_audit`. Видалення користувача з рядками аудиту блокує `RESTRICT`. `purge_user_access_audit` відмовляє для `p_before` молодших за 3 роки. `GET /api/auth/me` і відповіді доступів мають `Cache-Control: no-store`. Аудит не містить ПІІ клієнтів.
 
+## §31. Глобальна ідентичність: вхід без коду бізнесу, вибір і перемикання бізнесу, скидання пароля (ADR-024, v0.34, 2026-11-17)
+
+Артефакт `API-CONTRACT-IDENTITY-V1` (TASK-859). Джерело рішень: ADR-024 (accepted 2026-11-17; Q1–Q13 прийнято з рекомендованими значеннями, §31.14). Уточнює §10 (логін, запрошення), §27.3 (provisioning власника), §27.8 (прийняття запрошення власника), §30.6.1 (карта автентифікації), §30.9.5 (запрошення персоналу). Де §31 суперечить попереднім розділам щодо **входу, облікових даних і зайнятості пошти**, діє §31. Права, `access_version`, `AccessContextMiddleware` і формат JWT не змінюються (ADR-023, §30).
+
+Пункти з позначкою **[уточнення §31]** — деталі, яких немає в ADR-024. Пункти **Q-C1…Q-C5** — рекомендації контракту, які перевіряє threat-model TASK-860; висновки TASK-860 вносяться правкою §31 до старту TASK-862.
+
+**v0.34.1 (2026-11-17): внесено висновки threat-model TASK-860** (`docs/reviews/identity-threat-model.md`). Рішення людини: Q-C1 (так, errata ADR-024 §2.9), F-2 варіант A (єдина таблиця `auth_login_attempts`), F-4 варіант 1. За рекомендацією рев'ю: Q-C2, Q-C3, Q-C5, F-3, F-5, F-6, F-8, F-9 (і Q-C4 відповідно), F-10, F-11, F-13. F-1 — вимога релізу (§31.9). Відповідні зміни ADR — секція «Errata 2026-11-17» в ADR-024. Розділи, яких торкнулися правки, позначено **(TASK-860)**. Зведені вимоги до БД для TASK-862 — §31.16.
+
+Споживачі: TASK-860 (threat-model), TASK-861/862 (preflight, БД), TASK-863 (логін, сесії), TASK-864 (запрошення, власник), TASK-865 (скидання пароля, воркер), TASK-866 (frontend, BFF), TASK-867/868 (QA, security). Мобільний застосунок (ADR-021) не змінюється: входу персоналу в ньому немає.
+
+### 31.1 Загальне
+
+- Помилка: `{code, message}` (tenant API і `/api/auth/**`); control plane — `{code}` (§27.1). `message` технічний, англійською; тексти для людей живуть у frontend content-шарі (§31.11).
+- **Пошта** нормалізується як зараз: `Trim().ToLowerInvariant()`. Без Unicode-нормалізації й без правил Gmail щодо крапок.
+- **Політика пароля** не змінюється: `PasswordRules` (довжина `Auth:MinPasswordLength`..128, 12 за замовчуванням) → `422 weak_password`.
+- Усі відповіді ендпоінтів §31.2–§31.7 мають `Cache-Control: no-store`. Паролі, квитки, токени скидання й пошта в логи не потрапляють.
+- **Не змінюються:** формат і claims access JWT (`sub` = `users.id` членства, `tenant_id`, `role`, `[specialist_id]`), формат refresh-токена `{tenantId:N}.{random}` і його ротація, `POST /api/auth/logout`, `GET /api/auth/me`, `TokenResponse`, `UserDto`, токен запрошення персоналу `{tenantId:N}.{random}`.
+- **Термінологія:** *ідентичність* — людина (глобальна `identities`: пошта, пароль, стан); *членство* — рядок `users` (роль людини в одному tenant). «Активне членство» = `users.is_active AND users.state = 'active' AND tenants.status = 'active'`. Блокування входу живе не в `identities`, а в `auth_login_attempts` за ключем пошти (§31.2.1, TASK-860 F-2).
+- **Ключ пошти для блокування** `login_key` = `HMAC-SHA256(Auth:LoginAttemptKeyPepper, email_norm)`, 32 байти. Обчислює лише API. Pepper — секрет ≥ 32 байти з env. Поза Development без нього API не стартує. Ротація pepper скидає всі лічильники й блокування, і це прийнятно. **(TASK-860 F-2)**
+- Жоден DTO, query- чи route-параметр, cookie або JWT-claim не містить `identity_id`. Сервер виводить ідентичність лише з `users.identity_id` поточного членства, з квитка або з токена скидання. **(TASK-860 F-8)**
+
+### 31.2 `POST /api/auth/login` (публічний; IP-ліміт `auth`)
+
+Запит:
+```json
+{ "email": "a@salon.ua", "password": "…", "tenant": "salon-x" }
+```
+| Поле | Правила |
+|---|---|
+| `email` | обов'язкове, email, ≤ 320 |
+| `password` | обов'язкове, ≤ 128 (довжину при логіні не перевіряємо проти мінімуму, як зараз) |
+| `tenant` | **необов'язкове, deprecated** (§31.2.3), ≤ 64. `null`, відсутнє або порожнє після `Trim()` означає «нова форма» |
+
+Відсутні або невалідні поля → `422` (ModelState, як зараз).
+
+**Відповідь `200`, варіант A — одне активне членство (або legacy `tenant`):** `TokenResponse` без змін:
+```json
+{ "accessToken": "…", "expiresInSeconds": 900, "refreshToken": "{tenantId}.{random}", "user": { "id": "uuid", "email": "…", "fullName": "…", "role": "admin", "specialistId": null, "isActive": true, "lastLoginAt": "…" } }
+```
+
+**Відповідь `200`, варіант B — ≥ 2 активних членства:**
+```json
+{ "selectionRequired": true,
+  "loginTicket": "<base64url без padding, 43 символи>",
+  "ticketExpiresInSeconds": 180,
+  "businesses": [ { "tenantId": "uuid", "name": "Salon X", "role": "admin" },
+                  { "tenantId": "uuid", "name": "Студія Y", "role": "specialist" } ] }
+```
+- Дискримінатор: `selectionRequired === true`. `TokenResponse` такого поля не має. Клієнт перевіряє його **до** читання `accessToken`.
+- `businesses` — лише активні членства (≥ 2 елементи). Сортування за `name` без урахування регістру (`InvariantCultureIgnoreCase`), за рівності — за `tenantId`. Жодних `slug`, `userId`, модулів, прав. **[уточнення §31]**
+- `ticketExpiresInSeconds` = `Auth:LoginTicketSeconds` (180; допустимо 60..600).
+
+**Помилки** (тіла однакові для всіх причин усередині коду, §31.10):
+| Статус | `code` | Коли |
+|---|---|---|
+| 401 | `invalid_credentials` | пошти немає; ідентичність `pending`; невірний пароль; правильний пароль, але **0 активних членств** (Q13); legacy `tenant` без активного членства в ньому |
+| 423 | `account_locked` | `login_key` пошти заблоковано в `auth_login_attempts`, навіть якщо пароль правильний. Однаково для наявної, невідомої й `pending` пошти **(TASK-860 F-2)** |
+| 429 | `rate_limited` + `Retry-After` | IP-ліміт `auth` або `LoginEmailThrottle` (§31.9) |
+| 422 | ModelState | невалідне тіло |
+
+#### 31.2.1 Порядок дій на сервері (обов'язковий) (TASK-860)
+1. ModelState (`422`); IP-ліміт `auth` (`429`) спрацьовує раніше, на рівні middleware.
+2. Нормалізувати пошту. `LoginEmailThrottle.TryAcquire(sha256(email))` → `429 rate_limited` (незалежно від існування пошти).
+3. Обчислити `login_key` (§31.1). `auth_login_attempt_is_locked(login_key, now)` = true → `423 account_locked`. Перевірка йде **до** пошуку ідентичності, тож шлях `423` однаковий для будь-якої пошти. **(F-2)**
+4. `auth_identity_find(email)` → `identity_id, password_hash, state` (0/1 рядок).
+5. Ідентичності немає або вона `pending` → перевірка фіктивного хешу (F-13: той самий bcrypt cost) → `auth_login_attempt_failed(login_key, NULL, …)` → `401 invalid_credentials`.
+6. `Verify(password, hash)`. Невдача → `auth_login_attempt_failed(login_key, identity_id, …)` → `401 invalid_credentials`.
+7. **Лише після успішної перевірки пароля** — `auth_identity_memberships(identity)`; при legacy `tenant` — фільтр за `tenant_slug = lower(trim(tenant))`.
+8. 0 придатних членств (зокрема legacy `tenant` без членства) → **невдала спроба (Q-C1, рішення людини 2026-11-17, errata ADR-024 §2.9)**: `auth_login_attempt_failed(login_key, identity_id, …)` і `401 invalid_credentials`. `login_succeeded` **не** викликається.
+9. Інакше `auth_login_attempt_reset(login_key)` і `auth_identity_login_succeeded(identity, now)` (лише `identities.last_login_at`).
+10. 1 членство (або legacy) → `UseTenant(tenantId)`, `users.last_login_at`, refresh-токен, JWT (як нинішній `IssueAsync`) → варіант A. ≥ 2 → `auth_login_ticket_issue` → варіант B.
+
+**Семантика лічильника (F-2, одна для всіх шляхів: наявна пошта, невідома, `pending`, Q-C1):**
+- `auth_login_attempt_failed(login_key, identity_id?, max, window_seconds, lockout_seconds, now)` → `locked boolean`. Атомарний upsert одного рядка (`INSERT … ON CONFLICT DO UPDATE … RETURNING`). Якщо вікно спливло (`now - window_started_at ≥ window`), лічильник починається з 1 і вікно з `now`. Інакше лічильник +1. Досягнення `max` → `locked_until = now + lockout`, лічильник 0. Якщо `identity_id` не `NULL`, у тій самій транзакції пишеться `identity.locked` (§31.12). Різниця в одну вставку після bcrypt не вирівнюється (F-7).
+- `auth_login_attempt_is_locked(login_key, now)` → `locked_until > now`. Після спливу блокування лічильник іде з нуля.
+- `auth_login_attempt_reset(login_key)` — видаляє рядок (успішний вхід). Скидання пароля знімає блокування в `auth_password_reset_consume` (§31.7.2).
+- Стан у БД, а не в пам'яті, тож рестарт API і кілька інстансів його не скидають. In-memory `LoginAttemptTracker` для логіну **видаляється**. `identities.failed_login_count/lockout_until` **не створюються** (§31.16). Застарілі `users.failed_login_count/lockout_until` фаза 2 не читає й не пише, видаляє їх фаза 3.
+- Пороги: `Auth:MaxFailedAttempts` (5), `Auth:LoginAttemptWindowSeconds` (900, **нове**), `Auth:LockoutMinutes` (15).
+
+На кожному шляху (невідома пошта, `pending`, невірний пароль, правильний пароль) виконується **рівно одна** перевірка bcrypt. Шлях `423` хешу не рахує (як зараз). Штучну затримку для «правильний пароль, 0 членств» не додаємо: різниця невимірна на тлі bcrypt (F-7).
+
+#### 31.2.2 Квиток входу
+- 32 байти CSPRNG, base64url без padding (43 символи). У `auth_login_tickets` лише `sha256` + `identity_id`, `expires_at`, `consumed_at`.
+- TTL `Auth:LoginTicketSeconds`, одноразовий. Нова видача для тієї ж ідентичності гасить попередні непогашені. Скидання пароля (§31.7.2) гасить усі квитки ідентичності. **[уточнення §31]**
+- Квиток не автентифікує ні для чого, крім `POST /api/auth/login/select`. Браузер його не бачить (BFF, §31.11).
+
+#### 31.2.3 Legacy-поле `tenant` (deprecated)
+- Поле передано → сервер після перевірки пароля обирає членство з `tenant_slug = lower(trim(tenant))` і **завжди** повертає варіант A. Членства немає або воно неактивне → `401 invalid_credentials` за правилом п.8 (Q-C1). Невідомий slug обробляється так само, без окремого коду.
+- Заголовки на **кожній** відповіді запиту з непорожнім `tenant` (2xx і 4xx, крім `429` від IP-middleware): **[уточнення §31, Q-C3 — прийнято TASK-860; errata ADR-024 замінює `Deprecation: true`]**
+  - `Deprecation: @<unix-секунди>` (RFC 9745) з `Auth:LegacyTenantLogin:DeprecatedAt` (дата релізу фази 2);
+  - `Sunset: <HTTP-date>` (RFC 8594) з `Auth:LegacyTenantLogin:SunsetAt` (Q12: реліз фази 2 + 30 днів), напр. `Sunset: Sat, 16 Jan 2027 00:00:00 GMT`.
+  - Поза Development обидва ключі обов'язкові: без них API не стартує (як `Marketing:LegalGateApproved`).
+- Після дати `Sunset` поведінка не змінюється до фази 3 (TASK-870), де поле видаляється (невідоме поле JSON ігнорується, тож запит із `tenant` піде новим шляхом).
+- Лог/метрика `auth_login_legacy_tenant` (без пошти й slug).
+
+### 31.3 `POST /api/auth/login/select` (публічний; IP-ліміт `auth`)
+
+```json
+{ "loginTicket": "<43 символи>", "tenantId": "uuid" }
+```
+- `200` → `TokenResponse` для обраного членства (як варіант A: `users.last_login_at`, refresh, JWT).
+- `401 login_ticket_invalid` — **одна відповідь на всі причини**: формат квитка невірний, квиток невідомий, прострочений, погашений, погашений новою видачею чи скиданням пароля, `tenantId` не належить ідентичності квитка, членство або tenant стали неактивними.
+- `422` — лише ModelState (поле відсутнє, `tenantId` не GUID).
+- **Одна спроба на квиток (Q-C5, прийнято TASK-860):** будь-який запит із чинним квитком погашає його (`consumed_at`), навіть якщо `tenantId` не підійшов. Повторна спроба вимагає нового входу. **[уточнення §31]**
+- `auth_login_ticket_consume(hash, tenantId, now)` атомарно гасить квиток і повторно перевіряє активне членство одним `UPDATE … RETURNING` (F-8). Повертає `user_id` або `NULL`. Блокування ідентичності тут не перевіряється: квиток видано після правильного пароля не раніше ніж `Auth:LoginTicketSeconds` тому.
+
+### 31.4 `GET /api/auth/memberships` (JWT, політика `Staff`, `[AllowInactiveSpecialist]`)
+
+`200`:
+```json
+[ { "tenantId": "uuid", "name": "Salon X", "role": "admin", "current": true },
+  { "tenantId": "uuid", "name": "Студія Y", "role": "specialist", "current": false } ]
+```
+- Ідентичність сервер бере з `users.identity_id` поточного членства (`sub`) під RLS поточного tenant. У JWT її немає.
+- Лише активні членства, сортування як у §31.2. `current = (tenantId == tenant_id з JWT)`.
+- Перемикач у шапці показується, лише якщо елементів ≥ 2.
+- Помилки — стандартні для JWT-ендпоінтів (§30.5): `401 invalid_token | session_revoked`, `503 access_unavailable`, `403 tenant_suspended`.
+- `[RequirePermission]` немає (у карті §30.6.1 — «—»). Виняток з `ActiveSpecialistFilter` (§30.5 п.4, M7), як `me`.
+
+### 31.5 `POST /api/auth/switch` (JWT, політика `Staff`, `[AllowInactiveSpecialist]`; IP-ліміт `auth`)
+
+```json
+{ "tenantId": "uuid", "refreshToken": "{tenantId}.{random}" }
+```
+- `refreshToken` — refresh-токен **поточної** сесії (BFF бере його лише з cookie `beauty_rt`, ніколи з тіла від браузера, §31.11). **[уточнення §31, Q-C2 — прийнято TASK-860]** Без нього викрадений access-токен (15 хв) можна було б обміняти на 14-денний refresh в іншому бізнесі.
+- `200` → `TokenResponse` для цільового членства.
+
+Порядок перевірок:
+| # | Перевірка | Помилка |
+|---|---|---|
+| 1 | JWT, middleware §30.5, `TenantActiveFilter` | `401 invalid_token \| session_revoked`, `403 tenant_suspended`, `503 access_unavailable` |
+| 2 | тіло | `422` (ModelState) |
+| 3 | `tenantId ≠ tenant_id` з JWT | `422 same_tenant` **[уточнення §31]** |
+| 4 | `refreshToken` розбирається, його префікс = поточний tenant, запис існує, не відкликаний, не прострочений, `user_id = sub` | `401 invalid_token` (без каскадного відкликання всіх сесій) |
+| 5 | цільове членство є в `auth_identity_memberships(identity)` | `404 membership_not_found` — одна відповідь для «немає членства», «членство вимкнене», «tenant призупинено або не існує» |
+| 6 | **новий DI-scope** (`IServiceScopeFactory`) з `UseTenant(target)`: перечитати рядок `users` цілі під RLS цілі (`id` з кроку 5, `identity_id` = ідентичність джерела, `is_active`, `state = 'active'`) і `tenants.status = 'active'` **(TASK-860 F-11, TOCTOU)** | `404 membership_not_found` (поточний refresh **не** відкликається) |
+| 7 | `TryRevokeRefreshToken` поточної сесії (атомарно) | `401 invalid_token`, якщо токен паралельно вже відкликано |
+| 8 | видача в scope кроку 6: `users.last_login_at` цілі, refresh, JWT | — |
+
+- `identities.last_login_at` перемикання не змінює. `access_version` не змінюється.
+- Access-токен попереднього tenant живе до 15 хв. BFF і клієнт прибирають його з пам'яті, **очищають усі клієнтські кеші даних попереднього tenant** (F-11, §31.11) і одразу перечитують `GET /api/auth/me` новим токеном. `X-Access-Version` у відповіді `switch` належить **попередньому** tenant, і клієнт його ігнорує.
+
+### 31.6 Refresh, logout і відкликання сесій (дельта) (TASK-860 F-6)
+- `POST /api/auth/refresh`: після наявних перевірок (tenant активний, членство `is_active` і `state = active`) додаються:
+  - `auth_identity_is_active(users.identity_id)`. `false` → `401 invalid_token`;
+  - `refresh_tokens.issued_at < users.sessions_valid_after` → `401 invalid_token` (без каскаду: токен і так відкликано тією самою операцією).
+  Ротація, виявлення повторного використання й ліміти без змін.
+- **`users.sessions_valid_after timestamptz NULL`** (нова колонка, §31.16). Її ставлять у `now()` для **всіх** членств ідентичності `auth_password_reset_consume` (§31.7.2) і злиття в міграції (§31.16, F-5).
+- **`AccessContextMiddleware`** уже читає рядок `users` на кожен запит (ADR-023). Тепер він читає ще й `sessions_valid_after`. Якщо колонка не `NULL` і `iat` токена < `sessions_valid_after`, обрізаного до секунд, → `401 session_revoked` (код §30.5). Другого запиту немає. Токени, видані в ту саму секунду, що й скидання, проходять, і це прийнятно. Права, `access_version` і `X-Access-Version` не змінюються.
+- `POST /api/auth/logout` без змін (відкликає лише свою сесію).
+
+### 31.7 Скидання пароля (Q7: у цьому релізі, TASK-865)
+
+#### 31.7.1 `POST /api/auth/password/forgot` (публічний) (TASK-860 F-3, F-9)
+```json
+{ "email": "a@salon.ua" }
+```
+- Відповідь завжди `202` **без тіла** — для наявної, невідомої, `pending` ідентичності, для пошти, що перевищила ліміт пошти, і при переповненій черзі.
+- `422 invalid_email` — лише синтаксично невалідна пошта або > 320 символів (від існування не залежить).
+- `429 rate_limited` + `Retry-After` — лише IP-ліміт (§31.9). Перевищення ліміту на пошту дає `202` без постановки в чергу (тихо), лічильник у логах без пошти.
+- **`202` віддається до будь-якої роботи з БД (F-3).** Синхронний шлях запиту: валідація → IP-ліміт → ліміт пошти (in-memory) → `TryWrite` нормалізованої пошти в **обмежену in-process чергу** (`Channel`, ємність `Auth:PasswordForgot:QueueCapacity`, 1000; переповнення → запит відкидається, метрика `outcome=dropped`) → `202`. Обробник у фоні (`BackgroundService` API) викликає `auth_password_reset_issue(email, login_key, now + Auth:PasswordResetMinutes)` → **`void`**. Функція створює рядок запиту лише для `active` ідентичності й гасить її попередні непогашені запити. Для невідомої чи `pending` пошти нічого не робить. Час відповіді від існування пошти не залежить. Втрата черги при рестарті API прийнятна: користувач повторить запит.
+- **Токен генерує воркер (F-9, Q-C4).** API сирого токена не бачить, у БД сирого токена немає ніколи, лише `sha256`. Токен: 32 байти CSPRNG, base64url без padding (43 символи). TTL `Auth:PasswordResetMinutes` = 30 від моменту запиту (`expires_at` ставить `issue`). Одноразовий.
+
+**Доставка листа (ADR-003, патерн черги-таблиці).** Загальної outbox-таблиці в схемі немає (`database.md`, `beauty_platform_feedback`), тож чергою доставки є рядок `auth_password_resets`: `delivery_status`, `attempts`, `next_attempt_at`, `last_error` (код без токена й пошти), `token_hash` (`NULL` до першої спроби). Колонки з сирим токеном **немає**. **[уточнення §31, Q-C4 замінено за F-9]**
+- Цикл воркера:
+  1. `auth_password_reset_claim_delivery(now, lease_seconds, batch)` → `reset_id, email, kind` (`FOR UPDATE SKIP LOCKED`, лізинг через `next_attempt_at`). Повертає лише неспливлі й непогашені рядки;
+  2. для `kind = 'reset_link'` воркер генерує токен і викликає `auth_password_reset_attach_token(reset_id, sha256(token), now)` → `bool`. `false` означає, що рядок погашено новою видачею або він спливає, і лист не надсилається. Кожна повторна спроба генерує **новий** токен і замінює `token_hash`, тож старе посилання з невдалої спроби не працює;
+  3. відправка листа; сирий токен живе лише в пам'яті воркера до кінця спроби;
+  4. `auth_password_reset_mark_delivery(reset_id, status, error_code, next_attempt_at)`.
+- Воркер має `EXECUTE` лише на `claim`, `attach_token`, `mark` і `purge_expired`. Прямого доступу до таблиці немає (deny-all). У застосунку (`beautycrm_app`) **немає жодної функції**, що повертає токен, `token_hash` чи пошту з `auth_password_resets`.
+- Лист: наявний email-відправник воркера (SMTP/mock з env). **Посилання будується лише з конфігу воркера** `{PublicAppUrl}/reset-password#t={token}` (токен у фрагменті, як §27.8). Заголовки запиту (`Host`, `X-Forwarded-Host`) у побудові посилання не беруть участі, бо воркер їх не бачить і API URL не передає **(F-10)**. Назви бізнесу немає. Вказано строк дії 30 хв і фразу «Якщо ви не запитували скидання, проігноруйте лист». Адресу відправника задає ops у env воркера (Q7). Остаточний текст листа погоджує людина до релізу TASK-865, до того — плейсхолдер.
+
+**Env воркера (реалізація TASK-865; фактично, TASK-872 без змін):**
+- `PUBLIC_APP_URL` — єдине джерело базової адреси посилання: `https` (`http` лише при `ASPNETCORE_ENVIRONMENT=Development` або loopback), без query, fragment і userinfo; інакше `null`, і воркер не бере рядки скидання (помилка в логах раз за прохід, рядки чекають до TTL). Приклад: `worker/.env.example`, `deploy/staging/.env.worker.example`.
+- `EMAIL_FROM` — адреса відправника; обов'язкова разом із `SMTP_HOST/PORT/USER/PASSWORD` при `EMAIL_MODE=smtp` (інакше worker не стартує). У `EMAIL_MODE=mock` лист не надсилається, його текст доступний у `MockPasswordMailer.outbox` (і в `.txt` у `WORKER_MOCK_MAIL_DIR`, лише Development).
+- Реалізація: `worker/src/auth/password-reset.ts` (`PgPasswordResetStore`: `claim` → новий токен 32 байти CSPRNG → `attach_token(sha256)` → лист → `mark`). Backoff 1..10 хв, не довше TTL; SMTP 5xx → `failed` `smtp_rejected`. Лічильники спроб процес-локальні: після рестарту backoff починається з 1 хв.
+- API: `POST /api/auth/password/forgot` — `IP` 5/900 с (`Auth:PasswordForgot:PerIpPermit`); валідація `422 invalid_email` іде **після** IP-ліміту, а ліміт пошти 3/год тихий (`202`). Черга `Channel` на інстанс (`QueueCapacity` 1000, переповнення → `202`, `outcome=dropped`). `password/reset` → `204` / `410 reset_invalid` / `422 weak_password` (токен не споживається).
+- Повтори: як для заявок (§27.9) — backoff, не довше за TTL. Спливлий рядок не відправляється.
+- `auth_identity_purge_expired(now)` (воркер) видаляє прострочені квитки, рядки скидання (крім тих, де `notice_status = 'pending'`, §31.7.3) і спливлі рядки `auth_login_attempts` (вікно й блокування в минулому).
+- Тихий ліміт на пошту (3 / год) лишається. Те, що атакувальник може «з'їсти» ліміт чужої пошти, — **прийнятий ризик** (F-10).
+
+#### 31.7.2 `POST /api/auth/password/reset` (публічний; IP-ліміт `auth`)
+```json
+{ "token": "<43 символи>", "password": "…" }
+```
+Порядок: `422 weak_password` (до споживання токена, токен лишається чинним, як §27.8) → формат токена → `auth_password_reset_consume(sha256(token), hash(password), now)`.
+- `204` — пароль змінено. Автоматичного входу немає: користувач входить через §31.2.
+- `410 reset_invalid` — одна відповідь для «невідомий, прострочений, використаний, погашений новою видачею, невірний формат, ідентичність не `active`».
+- `auth_password_reset_consume` — **один `UPDATE … RETURNING`** по `token_hash` з умовами «не погашено, не спливло, ідентичність `active`» (F-8). Далі в тій самій транзакції:
+  - `identities.password_hash`, `password_changed_at`;
+  - видалення рядка `auth_login_attempts` за `login_key`, збереженим у рядку скидання (зняття блокування, F-2);
+  - відкликання refresh-токенів **усіх** членств ідентичності й `users.sessions_valid_after = now` для всіх членств (F-6, §31.6);
+  - погашення всіх квитків входу ідентичності;
+  - dual-write `users.password_hash` усіх членств (до фази 3);
+  - `notice_status = 'pending'` для листа «Пароль змінено» (§31.7.3, F-10);
+  - `platform_audit_log`: `identity.password_reset_completed` (`actor_type = identity`, `tenant_id = NULL`, `details = {identityId}`).
+- Видані access-токени перестають діяти на наступному запиті через `sessions_valid_after` (§31.6). Це **замінює** «живуть до 15 хв» з ADR-024 §2.8 (errata).
+- `POST /api/auth/password/change` (зміна з профілю зі старим паролем) — опційна задача, у V1 не входить.
+
+#### 31.7.3 Лист «Пароль змінено» (TASK-860 F-10; реалізація TASK-872)
+- Після успішного `consume` воркер надсилає на пошту ідентичності лист «Пароль вашого акаунта Beauty CRM змінено» з часом зміни (UTC). Без назви бізнесу, без IP і пристрою. Фраза «Якщо це були не ви — скиньте пароль» з посиланням `{PublicAppUrl}/forgot-password` (з конфігу, без токена).
+- Черга: той самий рядок `auth_password_resets` (`notice_status`: `none | pending | sent | failed`, власні `attempts`/`next_attempt_at`). `claim_delivery` повертає `kind = 'changed_notice'`. `attach_token` для цього виду не викликається. Повтори з backoff до 24 год, далі `failed`. Метрика без пошти.
+- Схемні колонки й `kind` закладає TASK-862 (§31.16), щоб не робити окремої міграції. Відправку й шаблон робить TASK-872. Воркер надсилає лист (TASK-872): `sent`, або `failed` (`smtp_rejected`, `retries_exhausted`), тож purge не блокується. Текст листа погоджує людина (як Q7).
+
+**Реалізація TASK-872 і обмеження (фактичні, 2026-11-18):**
+- Лист **без часу зміни**. Контракт вимагає «з часом зміни (UTC)», але `auth_password_reset_claim_delivery` не повертає timestamp, а схема TASK-862 без змін (не вигадувалось). Для часу потрібна окрема зміна claim-функції і міграція. До того — плейсхолдер без часу. Обмеження зафіксоване в known-issues (KI-I3).
+- Бюджет повторів 24 год рахується в пам'яті процесу воркера (`NOTICE_MAX_ATTEMPTS = 147`: сумарний backoff 1+2+4+8 хв, далі по 10 хв). Після рестарту відлік починається знову. Рядок у будь-якому разі не живе вічно: після вичерпання стає `failed` `retries_exhausted`.
+- Метрики з воркера немає (воркер лише логує без пошти, токена й тіла). Лічильники лишаються в логах, не в метриках.
+- Мітки `kind` розділені: `reset_link` (`r:`) і `changed_notice` (`n:`) мають окремі лічильники спроб.
+
+### 31.8 Запрошення персоналу й provisioning власника (рішення 3 ADR-024; дельта §10, §15, §27, §30.9.5)
+
+Наявний акаунт **ніколи** не приєднується автоматично. Перевірка іде і при створенні, і при прийнятті (Q2).
+
+#### 31.8.1 Створення запрошення: `POST /api/invites` і `POST /api/beauty/specialists/{id}/invite`
+Після наявних перевірок §30.9.5/§30.10 (ранг, роль, `specialistId`, права, стеля):
+1. Пошта вже є членом **цього** tenant → `409 user_exists` (як зараз).
+2. `InviteEmailCheckThrottle` на tenant (§31.9) → `429 rate_limited` + `Retry-After`. Ліміт витрачає кожен запит, що дійшов до цього кроку, незалежно від результату.
+3. `auth_identity_email_in_use(email)` = true (активна **або** `pending` ідентичність) → `409 email_in_use`.
+   - `message`: `"This email is already used in Beauty CRM."`. UI-текст (Q3): «Ця пошта вже використовується в Beauty CRM. Вкажіть іншу пошту». Назва іншого бізнесу не розкривається ніде.
+   - Лог `invite_email_in_use tenant={id}` без пошти.
+- Pending-запрошення в іншому бізнесі на ту саму пошту зайнятості не створює: ідентичність з'являється лише при прийнятті. Хто прийме першим, той і створить ідентичність; інший отримає `409 email_in_use` при прийнятті.
+
+**Фактична поведінка (реалізація TASK-864, 2026-11-18):**
+- `user_exists` — перевірка цього tenant іде першою, до throttle і до `email_in_use` (порядок §31.8.1). `email_in_use` видається для активної й `pending` ідентичності в будь-якому бізнесі. Текст без назви бізнесу; лог `invite_email_in_use tenant=<id>` без пошти. Покриває і `POST /api/invites`, і `POST /api/beauty/specialists/{id}/invite`.
+- Перевірка пошти при створенні: `InviteEmailCheckThrottle` 30 / год на tenant (in-memory на інстанс, `Auth:InviteEmailCheck:PerTenantPerHour`). Витрачає кожен запит, що дійшов до цього кроку, навіть якщо відповідь `email_in_use`.
+- Прийняття (`EfAuthStore.AcceptInviteAsync`): явна перевірка «пошта вже член цього tenant» → `user_exists`; далі `auth_identity_create` у тій самій транзакції. `unique_violation` → `409 email_in_use` (відкат, запрошення pending). Квота вичерпано → `429 rate_limited` + `Retry-After`: ковзне вікно 24 год, найстаріший `identity.created` + 24 год, округлення вгору до хвилини, діапазон 60..86400 с. Раніше обидва випадки помилково мапилися на `invite_invalid`/`user_exists`; виправлено до мерджу.
+- Квота `Auth:IdentityCreate:PerTenantPerDay`: за замовчуванням 20, обмеження конфігу 1..200 (`Math.Clamp`). Рахує БД, тож рестарт її не скидає.
+- Квота **не діє** на `owner_provisioning` і `platform` (tenant новий, викликач довірений).
+- `owner_email_in_use`: `POST /api/control/v1/tenants` (порядок replay 200 → `external_ref_conflict` → `tenant_slug_taken` → `owner_email_in_use`; tenant зберігається першим, ідентичність `pending` через `auth_identity_create_pending(via='owner_provisioning')`). `POST /api/platform/tenants` — tenant першим (`tenant_slug_taken`), далі ідентичність `active` (`via='platform'`). Гонка двох create на одну пошту: програвший отримує `owner_email_in_use`.
+- Прийняття запрошення власника: `auth_identity_activate_pending` = false → відкат, `410 invite_invalid` (ідентичність уже активна або членств більше одного).
+- Метрики: `identity_created{via}` (без тегу tenant, щоб не роздувати кардинальність; розріз по tenant з `platform_audit_log`, `identity.created`) і `invite_email_in_use`. Алерти (`identity_created{via="staff_invite"}` > 10 / добу на tenant; сплеск `invite_email_in_use`) — для devops, ще не налаштовані.
+- Q8 (погодження з ShelfGuard коду `owner_email_in_use`) лишається gate до мерджу; адитивний код наявні виклики не ламає.
+
+#### 31.8.2 Прийняття запрошення персоналу: `POST /api/auth/invites/accept` (форма запиту й `201 UserDto` без змін)
+Порядок: формат токена (`404 invite_invalid`) → `422 weak_password` → tenant активний, запрошення чинне (`404 invite_invalid`) → **одна транзакція**:
+1. перевірка запрошувача (§30.9.5 п.1, M5) → `404 invite_invalid`;
+2. пошта вже є членом цього tenant → `409 user_exists`;
+3. `auth_identity_create(email, hash, origin_tenant_id, 'staff_invite', Auth:IdentityCreate:PerTenantPerDay)`:
+   - `unique_violation` → **`409 email_in_use`**, транзакція відкочується, запрошення **не** гаситься (лишається pending до строку чи відкликання);
+   - квоту tenant вичерпано (функція кидає `SQLSTATE` `P0001`, повідомлення `identity_quota`) → **`429 rate_limited`** + `Retry-After` (до кінця 24-годинного вікна, з округленням угору до хвилини). Транзакція відкочується, запрошення лишається pending **(TASK-860 F-4)**;
+   - успіх пише `identity.created` у `platform_audit_log` (`tenant_id = origin_tenant_id`, `actor_type = identity`, `details = {identityId, via}`) у тій самій транзакції;
+4. вставка `users` з `identity_id` і dual-write `password_hash`, далі як зараз (`PlanAccept`, `user_permissions`, аудит `invite_accepted`).
+
+`user_access_audit` нових дій не отримує.
+
+#### 31.8.3 Provisioning власника
+- **Control plane `POST /api/control/v1/tenants` (§27.3):** новий `409 { "code": "owner_email_in_use" }` — `owner.email` зайнята (активна або `pending` ідентичність). Tenant, власник і запрошення не створюються. Порядок: ідемпотентний replay за `externalRef` (§27.3, `200`) → `409 external_ref_conflict` → `409 tenant_slug_taken` → `409 owner_email_in_use`. Інакше в тій самій транзакції `auth_identity_create_pending(email)` → `users(owner, invited, identity_id)`. Гонка двох create на одну пошту: програвший отримує `409 owner_email_in_use`. Це зміна контракту для ShelfGuard (Q8: погодити до мерджу TASK-864). Код адитивний і наявні виклики не ламає.
+- **`POST /api/platform/tenants` (§10, власник з паролем):** `409 owner_email_in_use` за тим самим правилом. Інакше `auth_identity_create(email, hash)` (ідентичність одразу `active`) у транзакції створення. **[уточнення §31]** ADR-024 §2.7 згадує `create_pending` для обох шляхів, але цей шлях задає пароль одразу.
+- **Прийняття запрошення власника `POST /api/auth/invite/accept` (§27.8):** у транзакції погашення `auth_identity_activate_pending(identity, hash)`. `false` (ідентичність уже `active` — можливо лише після злиття, або членств більше одного) → `410 invite_invalid`, транзакція відкочується. Інші коди §27.8 без змін.
+- `GET /api/control/v1/tenants/{externalRef}` і перевипуск запрошення (§27.4, §27.7) без змін.
+- Обидва шляхи створення власника пишуть `identity.created` (`tenant_id` = новий tenant, `via = owner_provisioning | platform`). Квота tenant на них не діє: tenant новий, викликач довірений. **(TASK-860 F-4)**
+
+#### 31.8.4 Зайнятість чужої пошти самоприйнятим запрошенням (TASK-860 F-4, рішення людини: варіант 1)
+Запрошувач тримає токен запрошення, тож може сам його прийняти й зайняти чужу пошту на всій платформі. Доказу володіння скринькою V1 не вимагає. Це **прийнятий ризик V1** з такими пом'якшеннями:
+- **Аудит** `identity.created` з `tenant_id` бізнесу, що створив ідентичність (§31.8.2, §31.12). Оператор бачить, звідки взялася пошта.
+- **Квота** нових ідентичностей через запрошення персоналу: `Auth:IdentityCreate:PerTenantPerDay` (20 за замовчуванням, 1..200), ковзне вікно 24 год. Рахує функція в БД (не in-memory), тож рестарт квоту не скидає.
+- **Алерт** (devops): `identity_created{via="staff_invite"}` на tenant > 10 за добу, а також сплеск `invite_email_in_use`.
+- **Процедура оператора «звільнити пошту»** (Q11): `auth_identity_release(identity_id, reason_code)`. Функція `SECURITY DEFINER`. `EXECUTE` має лише ops-роль або мігратор, у застосунку й воркера його **немає**. Виконується за runbook (TASK-869) і лише як human gate: оператор спершу поза системою перевіряє, що заявник володіє скринькою. Дії в одній транзакції:
+  - пошта ідентичності й `users.email` усіх її членств → `released+{identity_id}@released.invalid` (TLD `.invalid` за RFC 2606; тригер узгодженості задоволено, формат нормалізований);
+  - членства → `is_active = false`; refresh-токени відкликано; `sessions_valid_after = now`;
+  - стан `auth_login_attempts` за старим ключем не чіпається, бо він сплине сам;
+  - запис `identity.released` (`tenant_id = NULL`, `details = {identityId, reasonCode}`).
+  Після цього пошту можна запросити знову. Історичні FK на старі членства лишаються.
+- **`identities.email_verified_at`** і спрощене звільнення непідтверджених — **V2** (окремий ADR). Лист запрошення на адресу запрошеного теж V2.
+
+### 31.9 Ліміти й блокування
+
+| Поверхня | Ліміт (за замовчуванням) | Конфіг | Перевищення |
+|---|---|---|---|
+| `login`, `login/select`, `switch`, `password/reset` | 10 / 60 с на IP (політика `auth`, без змін) | `Auth:RateLimit:PermitLimit`, `WindowSeconds` | `429 rate_limited` |
+| `login` за поштою | 20 / 900 с на `sha256(email)`, незалежно від існування | `Auth:LoginEmailThrottle:PermitLimit`, `WindowSeconds` | `429 rate_limited` + `Retry-After` |
+| блокування за ключем пошти (Q10, **F-2**) | 5 невдалих у вікні 900 с → 15 хв. Одна таблиця `auth_login_attempts` (ключ `login_key`) для наявної, невідомої й `pending` пошти та Q-C1. Для наявної діє на **всі** бізнеси людини | `Auth:MaxFailedAttempts`, `Auth:LoginAttemptWindowSeconds`, `Auth:LockoutMinutes`, `Auth:LoginAttemptKeyPepper` | `423 account_locked` |
+| `password/forgot` за IP | 5 / 900 с | `Auth:PasswordForgot:PerIpPermit`, `PerIpWindowSeconds` | `429 rate_limited` + `Retry-After` |
+| `password/forgot` за поштою | 3 / 3600 с на `sha256(email)` | `Auth:PasswordForgot:PerEmailPermit`, `PerEmailWindowSeconds` | `202` без постановки в чергу (тихо) |
+| черга `password/forgot` (**F-3**) | 1000 записів на інстанс | `Auth:PasswordForgot:QueueCapacity` | `202`, запит відкинуто, метрика `dropped` |
+| перевірка пошти при створенні запрошення | 30 / год на tenant | `Auth:InviteEmailCheck:PerTenantPerHour` | `429 rate_limited` + `Retry-After` |
+| нові ідентичності через запрошення персоналу (**F-4**) | 20 / 24 год на tenant (у БД) | `Auth:IdentityCreate:PerTenantPerDay` (1..200) | `429 rate_limited` + `Retry-After` при прийнятті |
+| квиток входу | TTL 180 с, одна спроба | `Auth:LoginTicketSeconds` (60..600) | `401 login_ticket_invalid` |
+| токен скидання | TTL 30 хв, одноразовий | `Auth:PasswordResetMinutes` (10..120) | `410 reset_invalid` |
+| control plane | 60 / хв на `kid` (§27.1, без змін) | — | `429 rate_limited` |
+
+- Троттли (`LoginEmailThrottle`, ліміти `forgot`, `InviteEmailCheckThrottle`) — in-memory, на інстанс (як `OwnerInviteThrottle`). Ключі — лише `sha256` нормалізованої пошти, сирої пошти в пам'яті лімітера немає. Блокування й квота ідентичностей зберігаються в БД.
+- CAPTCHA у V1 немає (Q9). Devops ставить алерт за часткою `invalid_credentials` (§31.12).
+
+**Вимога релізу: справжній IP клієнта за BFF (TASK-860 F-1 [high]; виконує TASK-871).** Вхід персоналу йде через BFF (`web`), тож API бачить IP контейнера `web`, а не клієнта. Без виправлення ліміт `auth` (10/хв) **спільний для всіх користувачів**: будь-хто без автентифікації блокує вхід усім. Поки вимоги нижче не виконано й smoke не пройдено, реліз TASK-866 (і будь-який деплой фази 2) на staging/prod **заблоковано**.
+1. Контейнер `web` має **статичну адресу** в мережі `beauty_staging` (`ipv4_address` у compose, змінна поруч із `BEAUTY_SUBNET`/`BEAUTY_GATEWAY`).
+2. `Beauty__TrustedProxies` = шлюз мережі (nginx) **+ адреса `web`**. Окремі IP, не вся підмережа.
+3. nginx **перезаписує** `X-Forwarded-For $remote_addr` (не `$proxy_add_x_forwarded_for`). BFF пересилає отриманий XFF у backend (`forwardedFor` у `frontend/features/beauty-auth/server.ts`, вже є).
+4. Порт `web` опубліковано лише на `127.0.0.1` і досяжний лише через nginx. Інакше клієнт підробить XFF через BFF.
+5. **Smoke після деплою** (скрипт у runbook): (а) два запити `login` з двох різних клієнтських IP мають незалежні лічильники `auth`, і 11-й запит з IP A дає `429` лише A; (б) підроблений клієнтом `X-Forwarded-For` не змінює ключ; (в) у логах API IP клієнта, а не `web`. Результат smoke фіксується в task log TASK-871.
+
+### 31.10 Однакові відповіді (захист від енумерації)
+
+| Поверхня | Неможливо відрізнити між собою |
+|---|---|
+| `login` | «пошти немає», «ідентичність `pending`», «невірний пароль», «правильний пароль, 0 активних членств», «legacy `tenant` без членства»: той самий `401`, той самий `code` і `message`, одна перевірка bcrypt, однаковий вплив на лічильник блокування (Q-C1) |
+| `login` (блокування) | наявна, невідома, `pending` пошта: та сама таблиця, те саме вікно, той самий поріг, той самий `423`, однакова поведінка після рестарту API **(F-2)** |
+| `login` (ліміт пошти) | діє однаково для наявної й невідомої пошти |
+| `login/select` | усі причини → `401 login_ticket_invalid` |
+| `switch` | «немає членства», «членство вимкнене», «tenant призупинено або не існує» → `404 membership_not_found` |
+| `password/forgot` | наявна, невідома, `pending` пошта, ліміт пошти, переповнена черга → `202` без тіла; `202` до роботи з БД, тож час відповіді від існування не залежить **(F-3)** |
+| `password/reset` | усі причини непридатного токена → `410 reset_invalid` |
+| запрошення | **розкриття за задумом** (рішення 3): `409 email_in_use` каже автентифікованому запрошувачу з `team.manage`, що пошта зареєстрована в Beauty CRM. Пом'якшення: ліміт на tenant, текст без назви бізнесу, лог без пошти |
+| control plane | `owner_email_in_use` для довіреного викликача без пом'якшень |
+
+- Список членств ніколи не впливає на відповідь до успішної перевірки пароля.
+- Відповідь варіанта B (`businesses`) отримує лише той, хто знає пароль.
+
+### 31.11 BFF і frontend (TASK-866)
+
+Усі BFF-маршрути: `isSameOrigin` → `403`, `Cache-Control: no-store`, коди помилок backend пробрасуються без змін (`passError`). BFF пересилає `X-Forwarded-For` у backend, і це працює лише за умов розгортання §31.9 (F-1).
+
+| BFF | Тіло від браузера | Що робить |
+|---|---|---|
+| `POST /api/session/login` | `{email, password, tenant?}` | `tenant` пересилається, лише якщо це непорожній рядок (сумісність із кешованими збірками до фази 3). Варіант A → `{accessToken, expiresInSeconds, user}` + cookie `beauty_rt` (як зараз). Варіант B → `{selectionRequired: true, ticketExpiresInSeconds, businesses}` + cookie квитка; **`loginTicket` у JSON не віддається** |
+| `POST /api/session/login/select` | `{tenantId}` | Читає cookie квитка. Немає cookie → `401 login_ticket_invalid` без виклику backend. Cookie квитка **завжди** видаляється (`Max-Age=0`), за будь-якого результату. `200` → як варіант A + `beauty_rt` |
+| `POST /api/session/switch` | `{tenantId}` + `Authorization: Bearer` | Додає `refreshToken` з `beauty_rt` (немає → `401 invalid_token`). `200` → `{accessToken, expiresInSeconds, user}` + новий `beauty_rt`. `401` → `beauty_rt` видаляється |
+| `POST /api/session/password/forgot` | `{email}` | проксі, `202` |
+| `POST /api/session/password/reset` | `{token, password}` | проксі, `204` |
+
+- **Cookie квитка** **[уточнення §31: ім'я]**: `beauty_lt`, `HttpOnly`, `Secure` (за тим самим правилом, що `beauty_rt`), `SameSite=Strict`, `Path=/api/session/login` (покриває `/login/select`), `Max-Age` = `ticketExpiresInSeconds`.
+- `GET /api/auth/memberships` клієнт викликає так само, як інші staff-запити з access-токеном.
+- **Сторінки:**
+  - форма входу без поля «Код бізнесу»;
+  - екран вибору бізнесу показується завжди, якщо бізнесів ≥ 2 (Q5). Останній обраний `tenantId` (лише він, у `localStorage`) стоїть першим і підсвічений. Керування з клавіатури, фокус на першому елементі. Квиток спливає через `ticketExpiresInSeconds`: екран показує «Час вибору минув, увійдіть ще раз» і повертає до форми (також на `401 login_ticket_invalid`);
+  - перемикач у шапці (Q6), лише якщо `memberships` ≥ 2. Після успішного `switch` клієнт **до** першого запиту з новим токеном очищає всі кеші даних попереднього tenant (стан сторінок, кеш запитів, збережені фільтри й чернетки з даними tenant), потім `GET /api/auth/me` і перехід на стартову сторінку адмінки. Залишки даних бізнесу A на екрані після переходу в B неприпустимі **(TASK-860 F-11)**;
+  - `/forgot-password` і `/reset-password` (токен у фрагменті, прибирається `history.replaceState`; `Referrer-Policy: no-referrer`, `noindex`, як `/invite`, §27.8).
+- **Тексти помилок** (content-шар):
+
+| `code` | Текст |
+|---|---|
+| `invalid_credentials` | «Невірна пошта або пароль» |
+| `account_locked` | «Забагато невдалих спроб. Спробуйте за 15 хвилин або скиньте пароль» |
+| `rate_limited` | «Забагато спроб. Спробуйте пізніше» |
+| `login_ticket_invalid` | «Час вибору минув, увійдіть ще раз» |
+| `membership_not_found` | «Доступ до цього бізнесу недоступний» (оновити список `memberships`) |
+| `email_in_use` | «Ця пошта вже використовується в Beauty CRM. Вкажіть іншу пошту» (створення й прийняття запрошення) |
+| `reset_invalid` | «Посилання недійсне або застаріло. Запросіть нове» |
+| `forgot` `202` | «Якщо ця пошта зареєстрована, ми надіслали лист із посиланням» |
+
+- Mock-режим (`NEXT_PUBLIC_USE_MOCK=1`) відтворює обидві форми `login`, `select`, `memberships`, `switch`, `forgot`/`reset` за цим контрактом.
+
+### 31.12 Аудит, логи, метрики (TASK-860)
+- `platform_audit_log` (append-only, `actor_type = identity`, `details` без пошти). CHECK `action`/`actor_type` розширює TASK-862:
+  - `identity.password_reset_completed` (`tenant_id = NULL`, `{identityId}`);
+  - `identity.locked` (`tenant_id = NULL`, `{identityId}`): раз на кожне досягнення порогу, лише для наявної ідентичності;
+  - `identity.created` (`tenant_id` = бізнес, що створив ідентичність, `{identityId, via: staff_invite | owner_provisioning | platform}`) **(F-4)**;
+  - `identity.released` (`tenant_id = NULL`, `{identityId, reasonCode}`), процедура оператора §31.8.4 **(F-4)**.
+- Успішні й невдалі входи, вибір і перемикання в журнал **не** пишуться (як зараз). Лише структуровані логи й метрики без ПІІ: `auth_login{outcome=token|selection|invalid|locked|throttled}`, `auth_login_legacy_tenant`, `auth_login_select{outcome}`, `auth_switch{outcome}`, `auth_password_forgot{outcome=requested|suppressed|dropped}` (`suppressed` — ліміт пошти, `dropped` — переповнена черга; чи існує пошта, метрика не показує), `auth_lockout` (кожне досягнення порогу, без розрізнення наявної й невідомої пошти, F-12), `identity_created{via}`, `invite_email_in_use`.
+- Devops-алерти: частка `invalid_credentials` у `auth_login`; сплеск `auth_lockout` (повторні блокування, F-12); `identity_created{via="staff_invite"}` на tenant понад поріг (§31.8.4).
+- `user_access_audit` (ADR-023): без нових дій.
+
+### 31.13 Коди помилок (зведення §31)
+| Статус | `code` | Де |
+|---|---|---|
+| 401 | `invalid_credentials` | `login` (усі причини §31.10) |
+| 401 | `login_ticket_invalid` | `login/select`, BFF без cookie квитка |
+| 401 | `invalid_token` | `refresh` (зокрема неактивна ідентичність і токен, виданий до `sessions_valid_after`), `switch` (refresh-токен сесії непридатний) |
+| 401 | `session_revoked` | будь-який JWT-ендпоінт: `iat` < `users.sessions_valid_after` (§31.6, F-6; код §30.5 без змін) |
+| 404 | `membership_not_found` | `switch` |
+| 409 | `email_in_use` | створення й прийняття запрошення персоналу |
+| 409 | `owner_email_in_use` | `POST /api/control/v1/tenants`, `POST /api/platform/tenants` |
+| 409 | `user_exists` | без змін: пошта вже член цього tenant |
+| 410 | `reset_invalid` | `password/reset` |
+| 410 | `invite_invalid` | запрошення власника (§27.8), зокрема ідентичність уже активна |
+| 422 | `same_tenant` | `switch` у поточний tenant |
+| 422 | `invalid_email` | `password/forgot` |
+| 422 | `weak_password` | `password/reset`, прийняття запрошень (без змін) |
+| 423 | `account_locked` | `login` |
+| 429 | `rate_limited` | §31.9, зокрема квота ідентичностей при прийнятті запрошення персоналу (F-4) |
+
+### 31.14 Відповіді на Q1–Q13 (ADR-024 §7, прийнято 2026-11-17 з рекомендованими значеннями) і питання контракту
+
+| # | Рішення |
+|---|---|
+| Q1 | V1: кілька членств лише через злиття наявних даних. Явне приєднання з підтвердженням паролем — окремий ADR (V2) |
+| Q2 | Перевірка зайнятої пошти при створенні й повторно при прийнятті (§31.8) |
+| Q3 | Нейтральний текст без назви бізнесу (§31.8.1, §31.11) |
+| Q4 | Дублікати на staging: звірити з власниками акаунтів; одна людина — злиття «найсвіжіший вхід», тестові — розвести до міграції (TASK-861, human gate) |
+| Q5 | Екран вибору завжди при ≥ 2; останній обраний першим (§31.11) |
+| Q6 | Перемикач у шапці є (§31.4–31.5) |
+| Q7 | Скидання в цьому релізі (§31.7): SMTP воркера, TTL 30 хв, без назви бізнесу; адресу відправника задає ops у env |
+| Q8 | `owner_email_in_use` погодити з ShelfGuard до мерджу TASK-864 |
+| Q9 | CAPTCHA не у V1 |
+| Q10 | Блокування на ідентичність, діє на всі бізнеси |
+| Q11 | Вимкнення в усіх бізнесах пошту не звільняє (звільняє лише оператор платформи окремою процедурою) |
+| Q12 | `Sunset` = реліз фази 2 + 30 днів (§31.2.3) |
+| Q13 | Правильний пароль без активних членств → `401 invalid_credentials` |
+
+**Питання контракту — закрито TASK-860 (2026-11-17):**
+
+| # | Питання | Рішення |
+|---|---|---|
+| Q-C1 | Лічильник при правильному паролі без придатного членства (0 членств, legacy `tenant` без членства). ADR-024 §2.9 казав «без збільшення лічильника», але тоді момент `423` видає правильний пароль | **Рішення людини: так, це невдала спроба** (§31.2.1 п.8). Errata ADR-024 §2.9. Ціна: legacy-клієнт, що 5 разів передав не той slug із правильним паролем, блокується на 15 хв |
+| Q-C2 | `refreshToken` у `switch` | **Прийнято:** обов'язковий; BFF бере лише з `beauty_rt` (§31.5) |
+| Q-C3 | Формат `Deprecation` | **Прийнято:** RFC 9745 `@<unix>` + RFC 8594 `Sunset` (§31.2.3); errata ADR-024 §2.9 |
+| Q-C4 | Черга доставки скидання | **Замінено за F-9:** рядок `auth_password_resets` лишається чергою, але токен генерує воркер, у БД лише `sha256`, колонки `delivery_token` немає (§31.7.1) |
+| Q-C5 | Одна спроба на квиток | **Прийнято** (§31.3) |
+| — | Часова різниця «правильний пароль, 0 членств» | **Не вирівнювати** (F-7): невимірна на тлі bcrypt |
+
+### 31.15 Тест-вимоги (TASK-862/863/864/865/866 → TASK-867/868)
+
+Обов'язкові автоматичні тести. Кожен пункт має щонайменше один тест, і TASK-867 перевіряє покриття за цим списком. Висновки TASK-860 внесено (пункти 1, 3, 5–7, 12, 15 оновлено; 19–31 нові). TASK-868 перевіряє реалізацію за цим списком і за знахідками звіту `docs/reviews/identity-threat-model.md`.
+
+1. **БД: deny-all (TASK-862).** Роль застосунку, роль воркера й `PUBLIC` не можуть `SELECT/INSERT/UPDATE/DELETE` з `identities`, `auth_login_tickets`, `auth_password_resets`, `auth_login_attempts` (і через гранти, і через RLS). `EXECUTE` — точно за матрицею §31.16 (і нічого понад неї). Функції мають `search_path = pg_catalog, pg_temp` і `REVOKE ALL FROM PUBLIC`.
+2. **БД: поверхня функцій.** `auth_identity_find` повертає 0/1 рядок лише за точною поштою (шаблони `%`, `_` не діють). `auth_identity_memberships` не повертає членств інших ідентичностей, вимкнених членств, `invited`-членств і призупинених tenant. Тригер не дає вставити `users` з `email ≠ identities.email`.
+3. **БД: міграція (оновлено F-5).** Backfill на фікстурі: одне членство → ідентичність з його хешем. Дублікати, яких немає в `beautycrm.identity_merge_allowlist`, → `RAISE`. Ключ з allowlist, що не відповідає жодній групі дублікатів, → `RAISE`. Старий глобальний GUC `beautycrm.identity_merge` злиття **не** вмикає. Злиття групи з allowlist → пароль з найсвіжішого активного членства; refresh-токени **всіх** злитих членств відкликано, `sessions_valid_after` встановлено. Злиття з invited-власником → відмова. Повторний прогін нічого не змінює. `users.password_hash` не змінено. `Down` відмовляє при порушеному dual-write.
+4. **Логін 0/1/N.** 1 членство → `TokenResponse`. ≥ 2 → варіант B, `businesses` відсортовано, без `slug`/`userId`, квиток 43 символи. Призупинений tenant і вимкнене членство до списку не потрапляють.
+5. **Однаковість.** Для «немає пошти», `pending`, «невірний пароль», «0 членств», «legacy без членства»: однаковий статус, `code`, `message`, рівно один виклик `IPasswordHasher.Verify` (детермінований тест через підрахунок викликів, а не за годинником) і рівно один виклик `auth_login_attempt_failed`. Невідома пошта після 5 спроб дає той самий `423`, що й наявна.
+6. **Блокування (Q10, Q-C1, F-2).** 5 невдалих спроб → `423` при вході в будь-який бізнес людини, зокрема з правильним паролем і через legacy `tenant`. Правильний пароль з 0 членств і legacy `tenant` без членства збільшують лічильник так само, як невірний пароль (Q-C1). Після спливу блокування лічильник з нуля. Спроби, розділені більш ніж вікном, не накопичуються, однаково для наявної й невідомої пошти. `identity.locked` записано в `platform_audit_log` без пошти лише для наявної ідентичності. Успішний вхід видаляє рядок лічильника.
+7. **Ліміти.** `LoginEmailThrottle` дає `429` після порогу і для наявної, і для невідомої пошти. `forgot`: IP-ліміт `429`, ліміт пошти — тихий `202` без постановки в чергу. Ліміт перевірок пошти запрошення на tenant → `429`.
+8. **Квиток.** Прострочений, повторний, чужий `tenantId`, квиток іншої ідентичності, членство вимкнене між кроками, квиток після нової видачі або скидання пароля → `401 login_ticket_invalid`. Невдала спроба з чинним квитком його погашає. У БД лише хеш.
+9. **Legacy `tenant`.** Повертає `TokenResponse` для slug навіть при ≥ 2 членствах. Заголовки `Deprecation` і `Sunset` у форматі §31.2.3 є на 200 і 401. Без `tenant` заголовків немає. Поза Development без конфігу дат API не стартує.
+10. **Перемикання (IDOR).** `switch` у tenant, де людина не член, у вимкнене членство, у призупинений або неіснуючий tenant → однаковий `404 membership_not_found`. Без `refreshToken`, з чужим, відкликаним або з іншого tenant → `401 invalid_token`. Успіх: новий JWT має `sub` цільового членства й `tenant_id` цілі; права й `accessStamp` — цільового членства (ADR-023 не зламано); старий refresh відкликано; повторний `switch` з ним → `401`. Поточний tenant → `422 same_tenant`.
+11. **`memberships`.** Лише членства ідентичності поточного `sub`, `current` коректний, `no-store`. Неактивний профіль майстра не блокує `memberships` і `switch`.
+12. **Refresh.** Ідентичність не `active` → `401 invalid_token`. Refresh із `issued_at` < `sessions_valid_after` → `401 invalid_token`. Сесії, видані до міграції (`sessions_valid_after IS NULL`), оновлюються після деплою.
+13. **Запрошення персоналу.** Створення з поштою, зайнятою в іншому бізнесі (активна чи `pending` ідентичність) → `409 email_in_use`, у тілі немає назви бізнесу. Пошта в цьому tenant → `409 user_exists`. Гонка: два бізнеси запросили одну пошту, обидва приймають паралельно → один `201`, другий `409 email_in_use`, його запрошення лишається pending. Прийняття створює ідентичність і dual-write `users.password_hash`.
+14. **Власник.** Control plane і `/api/platform/tenants` з зайнятою поштою → `409 owner_email_in_use`, tenant не створено. Replay за `externalRef` → `200` (не `409`). Паралельне створення двох tenant з однією поштою → один успіх. Прийняття запрошення власника активує `pending`-ідентичність. Якщо вона вже активна → `410 invite_invalid`.
+15. **Скидання пароля (оновлено F-3, F-9).** `forgot` → `202` без тіла для будь-якої пошти, рядок запиту створюється лише для активної ідентичності, попередні гасяться. `reset`: `422 weak_password` не споживає токен; прострочений, повторний або невідомий → `410 reset_invalid`; успіх змінює пароль для входу в усі бізнеси, знімає блокування (рядок `auth_login_attempts` видалено), відкликає refresh **усіх** членств, ставить `sessions_valid_after`, гасить квитки, пише `identity.password_reset_completed`. Воркер: у `last_error` і логах немає токена й пошти; лист без назви бізнесу.
+16. **BFF.** `loginTicket` ніколи не з'являється в JSON для браузера. Cookie `beauty_lt` має `HttpOnly`, `SameSite=Strict`, правильний `Path` і видаляється після `select` за будь-якого результату. `switch` бере refresh з cookie і замінює його. Не-same-origin → `403`.
+17. **Frontend e2e і a11y.** Вхід → вибір → перемикання в шапці → вихід. Вхід з одним бізнесом без екрана вибору. Екран вибору з клавіатури, видимий фокус, оголошення помилок. Сторінки «Забули пароль» і «Новий пароль» прибирають токен з адреси.
+18. **Регресія.** ADR-023: middleware, `X-Access-Version`, права після перемикання. Staging smoke (вхід наявних акаунтів після міграції, у тому числі злитих).
+
+**Доповнення TASK-860 (2026-11-17):**
+
+19. **F-1, IP клієнта за BFF (TASK-871, staging smoke + автотест).** Автотест API (на зразок `HardeningTests`): з `TrustedProxies` = шлюз + адреса `web` і ланцюгом `client → nginx → web → api` два різні клієнтські IP мають незалежні ліміти `auth`; підроблений XFF від недовіреної адреси ключ не змінює. Staging smoke за §31.9 п.5 записано в task log. Без нього реліз TASK-866 не стартує.
+20. **F-2, `auth_login_attempts`.** (а) У БД зберігається `login_key` = HMAC з pepper: рядок не дорівнює `sha256(email)` і не містить пошти. (б) Блокування невідомої пошти переживає рестарт API (новий `WebApplicationFactory` на тій самій БД). (в) Два інстанси API рахують спроби спільно. (г) Однакова послідовність спроб для наявної, невідомої й `pending` пошти дає однакову послідовність `401…423` і однакові рядки в таблиці (крім `identity.locked` в аудиті). (ґ) Поза Development без `Auth:LoginAttemptKeyPepper` (або з коротшим за 32 байти) API не стартує. (д) Паралельні `auth_login_attempt_failed` на один ключ не гублять інкременти. (е) `purge_expired` видаляє спливлі рядки й не чіпає активні блокування.
+21. **F-3, `forgot` без часового оракула.** Детермінований тест: контролер повертає `202`, коли фейковий `IIdentityStore` ще не викликано (store блокується на семафорі до відповіді). Обробник черги викликає `auth_password_reset_issue` рівно один раз на запит. Переповнена черга → `202` і метрика `dropped`. Функція `issue` повертає `void` (перевірка `pg_proc.prorettype`).
+22. **F-4, квота й аудит.** 21-ше прийняття запрошення персоналу в tenant за 24 год → `429 rate_limited` з `Retry-After`, ідентичність не створено, запрошення pending. Квота іншого tenant не зачеплена. Кожне створення пише `identity.created` з правильними `tenant_id` і `via`. `auth_identity_release`: `beautycrm_app` і воркер не мають `EXECUTE`. Після виклику пошту можна запросити знову, старі членства вимкнені, refresh відкликано, `identity.released` записано.
+23. **F-5, злиття й сесії.** Сесія членства, що «програло» злиття (refresh, виданий до міграції), після міграції: `refresh` → `401 invalid_token`, `switch` → `401`, access-токен → `401 session_revoked`. Тобто без пароля в бізнес «переможця» не пройти.
+24. **F-6, `sessions_valid_after`.** Access-токен з `iat` до скидання пароля → `401 session_revoked` на першому ж запиті (а не через 15 хв). Токен, виданий після скидання, працює. Кількість SQL-запитів `AccessContextMiddleware` на запит не зросла (підрахунок команд). Членство з `sessions_valid_after IS NULL` поводиться як раніше.
+25. **F-8, жорсткість БД (на тестовій БД, через `pg_catalog`).** Для кожної `auth_*`-функції набір ролей з `EXECUTE` точно дорівнює матриці §31.16. `PUBLIC` не має `EXECUTE` ні на одній. Усі `SECURITY DEFINER` мають `proconfig` з `search_path=pg_catalog, pg_temp`. Функції, що повертають рядки, оголошено як `RETURNS TABLE` з явними колонками (немає `SETOF` таблиці й `record`). `beautycrm_app` і воркер не мають `CREATE` на схемі `public`. Нові глобальні таблиці не мають жодних прав для app, воркера й `PUBLIC` **після** повторного прогону `grants.sql` і `setup-db.ps1`. Нормалізація всередині функцій: `find(' A@B.UA ')` = `find('a@b.ua')`. Два паралельні `consume` одного квитка чи токена скидання → рівно один успіх. Стартова перевірка API (на зразок `DbRoleGuard`) падає, якщо app має прямий доступ до глобальних таблиць або зайвий `EXECUTE`.
+26. **F-8, DTO.** Рефлексійний тест над типами запитів і відповідей `/api/auth/**` і BFF: жодної властивості `identityId` / `identity_id`. JWT не містить claim ідентичності.
+27. **F-9, токен скидання лише у воркера.** Після повного циклу (claim → attach → send → mark) у `auth_password_resets` немає 43-символьного токена в жодній колонці. Повторна спроба після невдачі генерує новий токен (`token_hash` змінився), і посилання з першої спроби дає `410`. Два воркери паралельно → один лист (`SKIP LOCKED`). Погашення новою видачею між `claim` і `attach` → `attach` = `false`, лист не надіслано. У `beautycrm_app` немає функції, що повертає токен, хеш чи пошту з цієї таблиці.
+28. **F-10, посилання й лист «Пароль змінено».** Посилання в листі будується з `PublicAppUrl` воркера. Запит `forgot` з підробленими `Host` і `X-Forwarded-Host` не впливає на посилання. Після успішного `reset` у черзі з'являється `changed_notice`, а воркер надсилає лист без токена й назви бізнесу з посиланням на `/forgot-password` (TASK-872; до нього — `failed` з кодом `not_implemented`, purge не блокується).
+29. **F-11, `switch` TOCTOU і кеш.** Членство цілі вимкнено між кроками 5 і 6 (хук у тестовому store) → `404 membership_not_found`, поточний refresh **не** відкликано, нового токена немає. Frontend: після `switch` кеш даних попереднього tenant порожній до першого запиту новим токеном (unit-тест стану), екран не показує даних tenant A.
+30. **F-13, фіктивний хеш.** Cost фіктивного хешу (`$2a$NN$`) дорівнює налаштованому cost хешера. Preflight (TASK-861) показує розподіл cost у `users.password_hash` (лише кількості за префіксом). Якщо cost різні, рішення приймає людина до TASK-862.
+31. **Q-C1, Q-C2, Q-C5.** Покриваються пунктами 5–6, 10 і 8 відповідно. Окремо: BFF `switch` ігнорує `refreshToken` у тілі від браузера й бере лише cookie.
+
+### 31.16 Вимоги до схеми й функцій для TASK-862 (TASK-860 F-2, F-4, F-5, F-6, F-8, F-9, F-10)
+
+Доповнює ADR-024 §2.1/§2.3/§2.10 за errata 2026-11-17. Остаточні типи й імена параметрів — TASK-862, семантика — ця секція.
+
+**Зміни таблиць:**
+- `identities`: **без** `failed_login_count` і `lockout_until` (F-2). Решта за ADR-024 §2.1.
+- **Нова** `auth_login_attempts` (глобальна, `ENABLE + FORCE RLS`, політики лише `TO beautycrm_identity`, deny-all для app, воркера й `PUBLIC`): `login_key bytea PK` (32 байти, `CHECK octet_length = 32`), `failed_count int NOT NULL`, `window_started_at timestamptz NOT NULL`, `locked_until timestamptz NULL`, `updated_at`. Колонки пошти чи `identity_id` **немає**.
+- `auth_password_resets`: `id`, `identity_id`, `login_key bytea` (для зняття блокування при `consume`), `token_hash bytea NULL` (до першої спроби доставки), `expires_at`, `consumed_at`, `superseded_at`, `delivery_status`, `attempts`, `next_attempt_at`, `last_error` (код), `notice_status` (`none|pending|sent|failed`), `notice_attempts`, `notice_next_attempt_at`. Колонки сирого токена (`delivery_token`) **немає** (F-9). Унікальний частковий індекс на `token_hash` (де не `NULL`).
+- `users.sessions_valid_after timestamptz NULL` (F-6). Колонковий `UPDATE` для `beautycrm_identity`. Читає її `AccessContextMiddleware` (наявний запит).
+- `platform_audit_log` CHECK: `identity.password_reset_completed`, `identity.locked`, `identity.created`, `identity.released`; `actor_type`: `identity`.
+
+**Матриця `EXECUTE` (усе інше — `REVOKE`; `PUBLIC` — нічого):**
+
+| Функція | Вихід | `beautycrm_app` | воркер | ops / мігратор |
+|---|---|---|---|---|
+| `auth_identity_find(email)` | `TABLE(identity_id, password_hash, state)` | так | — | — |
+| `auth_login_attempt_is_locked(key, now)` / `auth_login_attempt_failed(key, identity_id?, max, window_s, lockout_s, now)` / `auth_login_attempt_reset(key)` | `bool` / `bool` (locked) / `void` | так | — | — |
+| `auth_identity_login_succeeded(identity, now)` | `void` | так | — | — |
+| `auth_identity_memberships(identity)` | `TABLE(tenant_id, user_id, tenant_name, tenant_slug, role)` | так | — | — |
+| `auth_identity_is_active(identity)`, `auth_identity_email_in_use(email)` | `bool` | так | — | — |
+| `auth_identity_create(email, hash, origin_tenant_id, via, max_per_day)` / `auth_identity_create_pending(email, origin_tenant_id, via)` | `uuid`; квота → `P0001 identity_quota` | так | — | — |
+| `auth_identity_activate_pending(identity, hash)` | `bool` | так | — | — |
+| `auth_login_ticket_issue(identity, hash, expires)` / `auth_login_ticket_consume(hash, tenant_id, now)` | `void` / `uuid` або `NULL` | так | — | — |
+| `auth_password_reset_issue(email, login_key, expires)` | **`void`** (F-3) | так | — | — |
+| `auth_password_reset_consume(hash, new_hash, now)` | `uuid` або `NULL` | так | — | — |
+| `auth_password_reset_claim_delivery(now, lease_s, batch)` | `TABLE(reset_id, email, kind)` | — | так | — |
+| `auth_password_reset_attach_token(reset_id, hash, now)` / `auth_password_reset_mark_delivery(reset_id, kind, status, error_code, next_at)` | `bool` / `void` | — | так | — |
+| `auth_identity_purge_expired(now)` | `bigint` | — | так | — |
+| `auth_identity_release(identity, reason_code)` (F-4) | `void` | — | — | так |
+
+- Колонкові гранти `beautycrm_identity` (ADR-024 §2.3) розширюються лише на `users.sessions_valid_after` (UPDATE). `auth_identity_release` змінює `users.email` і `is_active`, тому належить окремій ролі (не `beautycrm_identity`), щоб не розширювати її права. Роль обирає TASK-862. Тригер узгодженості пошти пропускає зміну, коли `identities.email` і `users.email` змінюються в одній транзакції (спершу ідентичність, потім членства).
+- Квоту `identity_quota` функція рахує за `platform_audit_log` (`identity.created`, `via = staff_invite`, `tenant_id`, 24 год) або за колонкою `identities.origin_tenant_id` з індексом. Вибір за TASK-862, семантика однакова.
+
+**Чекліст F-8 (обов'язковий, перевіряється тестом §31.15 п.25):**
+1. `grants.sql`, `setup-db.ps1`, `init-*-role.sql`: **після** масового `GRANT … ON ALL TABLES` і `ALTER DEFAULT PRIVILEGES` — `REVOKE ALL` на `identities`, `auth_login_tickets`, `auth_password_resets`, `auth_login_attempts` від `beautycrm_app`, ролі воркера й `PUBLIC`. Повторний прогін скриптів прав не повертає.
+2. Для **кожної** `auth_*`-функції окремо: `REVOKE ALL ON FUNCTION … FROM PUBLIC` і явний `GRANT EXECUTE` лише ролям з матриці. Масових `GRANT EXECUTE ON ALL FUNCTIONS` немає (або після них ідуть явні `REVOKE`).
+3. Стартова перевірка API за зразком `DbRoleGuard`: app не має прямих прав на глобальні таблиці, має `EXECUTE` рівно за матрицею, не має `CREATE` на `public`. Якщо щось не так, API не стартує поза Development.
+4. Функції з рядками — `RETURNS TABLE` з явними колонками. Нічого понад перелічене в матриці.
+5. Нормалізація пошти (`lower(btrim())`) **всередині** функцій, що приймають пошту, незалежно від того, чи нормалізував її застосунок.
+6. Споживання квитка й токена скидання — один `UPDATE … WHERE … RETURNING`, без `SELECT` перед ним.
+7. `beautycrm_app`, воркер і `PUBLIC` не мають `CREATE` на схемі `public` (`REVOKE CREATE ON SCHEMA public FROM PUBLIC`), щоб не можна було перехопити об'єкт попри `search_path`.
+8. Жоден вхід функції не приймає `identity_id`, отриманий від клієнта. `identity_id` береться лише з результату інших функцій (§31.1).
+
+**Злиття дублікатів (F-5, замінює GUC `beautycrm.identity_merge`):**
+- Злиття вмикає **лише** `beautycrm.identity_merge_allowlist` = список `email_key` через кому (8 hex, як у звіті preflight `deploy/staging/db/preflight-identity-duplicates.sql`). Правило вибору пароля фіксоване: «найсвіжіший вхід» (ADR-024 §2.10).
+- Група дублікатів не в allowlist → `RAISE`. Ключ з allowlist без групи або з кількома групами (колізія) → `RAISE`.
+- Для кожної злитої групи в тій самій транзакції: `refresh_tokens.revoked_at = now()` для **всіх** членств групи (і того, чий пароль переміг, бо пароль інших стане недійсним), `users.sessions_valid_after = now()` для всіх членств групи. `RAISE NOTICE` лише з кількостями.
+
+**Фіктивний хеш (F-13):** генерується на старті тим самим `IPasswordHasher` з поточним cost. Preflight TASK-861 доповнюється підрахунком cost у `users.password_hash` (лише кількості за префіксом `$2a$NN$`).
+
 ## §32. Склад (`beauty_inventory`): товари, партії й терміни, рух, інвентаризація (ADR-025, v0.35, 2026-11-18)
 
 Артефакт `API-CONTRACT-INVENTORY-V1` (TASK-875). Джерело рішень: **ADR-025** (статус `accepted` 2026-11-18; етап 1 реалізовано, див. ADR-025 §10). При розбіжності діє ADR, а зміна семантики потребує нового ADR. Позначка *(дефолт Qn)* — рекомендований дефолт відкритого питання ADR-025 §7; його змінюють правкою цього розділу.
 - **Нумерація:** §31 і версія v0.34 зайняті гілкою mobile (ADR-024, global identity, не злито в цю гілку), тому цей розділ — §32, v0.35. §29–§31 цей розділ не змінює.
+- **Версії §32:** v0.35 (2026-11-18, TASK-875) — етап 1, §32.1–§32.14. **v0.36** (2026-11-19, TASK-882, `API-CONTRACT-INVENTORY-V2`) — етап 2a, §32.15–§32.25: норми матеріалів, дефіцит, автосписання, сповіщення персоналу, воркер. Адитивно змінює §32.3, §32.4, §32.6 (дефіцит, позначено «з v0.36»). Етап 2b (Telegram власнику) — лише заглушка §32.24. **v0.37** (2026-11-19, TASK-889, `API-CONTRACT-INVENTORY-V3`, proposed) — етап 2b: §32.24 замінено повною специфікацією (прив'язка чату owner, guard вхідних, службова черга, прапори, приватність, API, UI, задачі); інші підрозділи §32 не змінено. **v0.38** (2026-11-20, `API-CONTRACT-INVENTORY-V4`) — роздрібна ціна товару `salePrice` (§32.26): поле в `ProductDto`/`ProductRequest`, обов'язкове для `purpose` = `sale|both`, код `sale_price_required`; нових маршрутів немає.
 - **Обсяг цієї версії:** **етап 1** (каталог товарів, постачальники, залишки по закладах і зведено, партії й терміни, надходження, списання, переміщення, інвентаризація) — детально. **Етапи 2–3** — лише орієнтовно в §32.13, позначено «не специфіковано в цій версії».
 - **Розширює** §30.2/§30.3 (блок `inventory` у каталозі прав, `catalogVersion = 2`; §32.2) і §30.6 (карта «ендпоінт → право» для `/api/beauty/inventory/*` — у §32.5). Інші розділи не змінюються.
 
@@ -4668,7 +5180,7 @@ POST /reset { "expectedVersion": 4, "dryRun": false }
 
 ### 32.4 Правила обліку
 
-**Інваріанти** (для кожної пари заклад×товар, після кожної транзакції): `levels.quantity = Σ batches.quantity = Σ movements.quantity`; у етапі 1 усі три ≥ 0. Сума ніг переміщення = 0.
+**Інваріанти** (для кожної пари заклад×товар, після кожної транзакції): `levels.quantity = Σ batches.quantity = Σ movements.quantity`; у етапі 1 усі три ≥ 0. Сума ніг переміщення = 0. *З v0.36 (дефіцит етапу 2a) інваріанти уточнено в §32.17: рухи без партії (`is_shortage`) рахуються окремо.*
 
 **Транзакція операції** (READ COMMITTED, одна транзакція на запит):
 1. `INSERT` заголовка `beauty_stock_operations` (з хешами ідемпотентності). Конфлікт унікального індексу → див. «Ідемпотентність».
@@ -4726,7 +5238,8 @@ POST /reset { "expectedVersion": 4, "dryRun": false }
 | GET | `/products?search&category&purpose&supplierId&active=true\|false\|all&cursor&take` | `inventory.view ≥ own` | `{items: ProductDto[], hasMore, nextCursor?}`; `active` за замовч. `true`; сортування `lower(name), id` |
 | GET | `/products/{id}` | `inventory.view ≥ own` | `ProductDetailDto` |
 | GET | `/products/by-barcode?code=` | `inventory.view ≥ own` | `ProductDto` або `404 product_not_found` (точний збіг після `trim`) |
-| GET | `/categories` | `inventory.view ≥ own` | `{items: string[]}` — різні непорожні категорії, ordinal-сортування |
+| GET | `/products/categories` | `inventory.view ≥ own` | `{items: string[]}` — різні непорожні **текстові** категорії товарів, ordinal-сортування (застарілий список; **раніше `GET /categories`** — шлях віддано дереву, §32.27) |
+| — | `/categories…` (дерево) | див. §32.27 | GET/POST/PUT/PUT move/POST archive/unarchive/DELETE |
 | POST | `/products` | `inventory.manage = all` | `ProductRequest` → `201 ProductDto`; Лім. |
 | PUT | `/products/{id}` | `inventory.manage = all` | `ProductRequest` → `200 ProductDto`; Лім. |
 | PUT | `/products/{id}/locations/{locationId}` | `inventory.manage ≥ own` + заклад у scope | `{minStock: number\|null, isEnabled: boolean}` → `200 LocationSettingDto`; Лім. |
@@ -4763,11 +5276,11 @@ InventoryScopeDto   { locations: [{id, name, isActive, timezone, canManage: bool
                       canEditCatalog: boolean, expiringSoonDays }
 ProductRef          { id, name, unit, purpose, category: string|null, barcode: string|null, isActive }
 ProductDto          { id, name, category|null, unit, barcode|null, purpose, supplier: {id, name}|null,
-                      purchasePrice†: number|null, minStock: number|null, trackExpiry, isActive, note|null,
+                      purchasePrice†: number|null, salePrice: number|null (роздрібна, §32.26; видима для всіх з inventory.view), minStock: number|null, trackExpiry, isActive, note|null,
                       hasMovements: boolean, createdAt, updatedAt }
 ProductDetailDto    = ProductDto & { locationSettings: LocationSettingDto[] }   // лише заклади scope
 LocationSettingDto  { locationId, minStock: number|null, isEnabled, updatedAt }
-ProductRequest      { name, category?, unit, barcode?, purpose, supplierId?, purchasePrice?, minStock?,
+ProductRequest      { name, category?, unit, barcode?, purpose, supplierId?, purchasePrice?, salePrice? (обов'язкове для purpose sale|both; для salon_use ігнорується → null; PUT = повна заміна, без злиття), minStock?,
                       trackExpiry?: boolean (POST за замовч. false; PUT null = без змін),
                       isActive?: boolean (PUT null = без змін; POST ігнорується), note? }
                     // PUT: purchasePrice відсутнє або null = без змін (очищення ціни не підтримується);
@@ -4813,7 +5326,8 @@ StocktakeDto        = StocktakeSummaryDto & { note|null, version, postedBy: {id,
 | зміна `unit` товару, що має рухи | `unit_locked` |
 | `barcode` після `trim` (порожнє → `null`) не відповідає `^[0-9A-Za-z._-]{1,64}$` | `invalid_barcode` |
 | `purpose` ∉ `sale\|salon_use\|both` | `invalid_purpose` |
-| `purchasePrice`, `unitCost`: < 0, > 1 000 000, > 2 знаків | `invalid_price` |
+| `purchasePrice`, `salePrice`, `unitCost`: < 0, > 1 000 000, > 2 знаків | `invalid_price` |
+| `salePrice` відсутнє/`null` за `purpose` = `sale\|both` (на POST і PUT, у т.ч. перше редагування старого товару без ціни) | `sale_price_required` |
 | `minStock`: < 0, > 1 000 000, > 3 знаків; не ціле для `pcs\|pack` (*дефолт Q4*) | `invalid_min_stock` |
 | `quantity`, `countedQuantity`: ≤ 0 (для `countedQuantity` — < 0), > 1 000 000, > 3 знаків; не ціле для `pcs\|pack` | `invalid_quantity` |
 | `lines` порожній / > 100 (операції) / > 500 (PUT інвентаризації) / > 2000 (усього в інвентаризації) | `invalid_lines` / `too_many_lines` |
@@ -4870,7 +5384,7 @@ StocktakeDto        = StocktakeSummaryDto & { note|null, version, postedBy: {id,
 | 422 | `stocktake_empty` | — | Внесіть хоча б один підрахунок |
 | 422 | `idempotency_key_required`, `invalid_idempotency_key` | — | Технічна помилка запиту. Спробуйте ще раз |
 | 422 | `idempotency_key_reused` | — | Цю операцію вже надіслано з іншими даними. Оновіть сторінку |
-| 422 | `invalid_name`, `invalid_category`, `invalid_unit`, `invalid_barcode`, `invalid_purpose`, `invalid_price`, `invalid_min_stock`, `invalid_quantity`, `invalid_lines`, `too_many_lines`, `duplicate_line`, `invalid_date`, `invalid_reason`, `invalid_note`, `invalid_document_number`, `invalid_lot_number`, `invalid_contact_name`, `invalid_phone`, `invalid_email`, `location_required`, `invalid_range`, `invalid_cursor`, `expected_version_required` | `line` (де застосовно) | тексти полів форми |
+| 422 | `invalid_name`, `invalid_category`, `invalid_unit`, `invalid_barcode`, `invalid_purpose`, `invalid_price`, `sale_price_required`, `invalid_min_stock`, `invalid_quantity`, `category_not_found`, `category_archived`, `category_depth`, `category_cycle`, `category_limit`, `invalid_sort_order`, `invalid_lines`, `too_many_lines`, `duplicate_line`, `invalid_date`, `invalid_reason`, `invalid_note`, `invalid_document_number`, `invalid_lot_number`, `invalid_contact_name`, `invalid_phone`, `invalid_email`, `location_required`, `invalid_range`, `invalid_cursor`, `expected_version_required` | `line` (де застосовно) | тексти полів форми |
 | 429 | `rate_limited` | `Retry-After` | Забагато дій. Зачекайте хвилину |
 
 ### 32.9 Frontend (TASK-878)
@@ -4926,7 +5440,7 @@ DAG: 875 → 876 → {877 ∥ 878} → 879 → 880 → 881; 878 стартує �
 
 ### 32.13 Етапи 2–3 (орієнтовно; **не специфіковано в цій версії**)
 
-Точні таблиці, DTO, коди й тести з'являться окремою версією цього розділу перед стартом етапу. Нижче — лише рамка з ADR-025 §2.7–2.9.
+Точні таблиці, DTO, коди й тести з'являться окремою версією цього розділу перед стартом етапу. Нижче — лише рамка з ADR-025 §2.7–2.9. *Етап 2a специфіковано в §32.15–§32.25 (v0.36); при розбіжності з рамкою нижче діють §32.15+.*
 
 **Етап 2 — автосписання й сповіщення:**
 - `beauty_service_materials` (послуга, товар `salon_use|both`, кількість; мережа + override закладу на весь набір); API в межах `services.catalog = edit` ∧ `inventory.manage = all` (уточнити).
@@ -4944,3 +5458,1540 @@ DAG: 875 → 876 → {877 ∥ 878} → 879 → 880 → 881; 878 стартує �
 ### 32.14 Відкриті питання
 
 Продуктові Q1–Q14 і юридичні L1–L4 — ADR-025 §7. У цьому контракті застосовано дефолти: Q1 (deputy `manage = all`), Q2 (specialist `view = own`), Q3 (`inventory.sales` в етапі 3), Q4 (цілі для `pcs|pack`), Q5 (миттєве переміщення), Q6 (виправлення через `correction`), Q7 (без прострочених у переміщенні), Q8 (рух під час інвентаризації не блокується), Q9 (`inventory.costs` вимагає `revenue.view = all`), Q10 (категорія — вільний текст). Зміна дефолту — правкою §32 до старту TASK-876/877.
+
+---
+
+### 32.15 Етап 2a: обсяг і рішення (v0.36, 2026-11-19, TASK-882)
+
+Артефакт `API-CONTRACT-INVENTORY-V2`. Джерело рішень — ADR-025 §11 «Уточнення етапу 2» (рішення власника 2026-11-19).
+
+- **2a** (цей контракт): норми матеріалів послуг (§32.16), дефіцит на рівні (§32.17), автосписання при завершенні візиту (§32.18), сповіщення персоналу в адмінці (§32.19), воркер `pollInventory` (§32.20).
+- **2b** (окремий gate і PR, §32.24): Telegram власнику — прив'язка чату, відправка. У 2a немає жодного коду Telegram для складу.
+- Модуль `beauty_inventory` лишається опційним (§32.1). Нових ключів прав немає: `catalogVersion = 2`, backfill не потрібен.
+- Фіксована собівартість ADR-014 не змінюється (Q11 = «ні»): `cost_snapshot` автосписання не чіпає.
+
+| Ключ конфігурації | За замовч. | Призначення |
+|---|---|---|
+| `Inventory:AutoConsumptionEnabled` (backend) | `true` | аварійний вимикач автосписання для всіх tenant (без деплою коду); `false` → крок §32.18 пропускається з логом `reason=disabled` |
+| `WORKER_INVENTORY_ENABLED` (worker) | `false` у `main.ts` | вмикає `pollInventory`; `false` → поллер нічого не робить |
+| `WORKER_INVENTORY_EXPIRY_DAYS` | `30,14,7` | пороги терміну: 1..5 різних цілих 1..365, сортуються за спаданням; невалідне значення → воркер не стартує |
+| `WORKER_INVENTORY_LOCAL_HOUR` | `8` (0..23) | добовий гейт: нові сповіщення в закладі створюються лише при локальній годині ≥ цього значення |
+
+### 32.16 Норми матеріалів послуги
+
+**Модель** (за зразком `beauty_service_costs`, §24): набір норм — **мережевий** (`location_id IS NULL`) і **override закладу**. Override замінює **весь** набір мережі для цього закладу (не зливається поштучно); порожній override = «у цьому закладі послуга матеріалів не списує». Ефективний набір для візиту: набір закладу візиту, інакше мережевий, інакше немає.
+
+**Схема** (міграція 2a, TASK-883; `Base`/`TenantFk`, RLS ENABLE+FORCE+`tenant_isolation`, `DO`-блок FORCE):
+- **`beauty_service_material_sets`** (заголовок набору): `service_id` (FK `beauty_services` RESTRICT), `location_id NULL` (FK `beauty_locations` CASCADE), `updated_at`, `updated_by_user_id NOT NULL` (FK `users` RESTRICT). UNIQUE `ux_beauty_service_material_sets_scope (tenant_id, service_id, location_id)` **NULLS NOT DISTINCT**.
+- **`beauty_service_materials`** (рядки): `set_id` (FK CASCADE), `product_id` (FK `beauty_products` RESTRICT), `quantity numeric(14,3) NOT NULL` CHECK `ck_beauty_service_materials_quantity`: `quantity > 0 AND quantity <= 100000`. UNIQUE `(tenant_id, set_id, product_id)`; індекс `(tenant_id, product_id)`.
+- `purpose`/активність товару — правила Application (крос-таблична перевірка), не CHECK.
+
+**Правила:**
+- Товар у нормі: існує, `is_active`, `purpose ∈ salon_use|both` (інакше `422 product_not_for_salon_use`); для override закладу — не вимкнений у цьому закладі (`422 product_disabled_for_location`). Кількість — в одиниці товару, ≤ 3 знаків, ціле для `pcs|pack` (*Q4*), `0 < q ≤ 100000` (`422 invalid_quantity`). ≤ 50 рядків у наборі (`too_many_lines`), товар не повторюється (`duplicate_line`). Порожній `lines` дозволено лише для override закладу (`invalid_lines` для мережі; видалення мережевого набору — `DELETE`).
+- `PUT` повністю замінює рядки набору (upsert заголовка `ON CONFLICT … DO UPDATE` = блокування рядка, далі `DELETE`+`INSERT` рядків в одній транзакції). Останній запис перемагає; версії немає.
+- **Розширення етапу 1:** `unit_locked` (§32.7) спрацьовує також, якщо товар входить у будь-яку норму; зміна `purpose` товару на `sale`, коли товар у нормах → `422 purpose_locked`. Деактивація товару з нормами дозволена (у списанні він пропускається, §32.18 п.4); UI попереджає.
+- Норми — дані мережі; змінення норм **не** змінює минулих списань (знімок — рухи візиту, §32.18).
+
+**API** (`/api/beauty/inventory`, клас-рівень §32.5: `Staff` + `[RequireModule("beauty_inventory")]` + `inventory.view ≥ own`, `no-store`):
+
+| Метод | Шлях | Права | Тіло / відповідь |
+|---|---|---|---|
+| GET | `/service-materials?includeInactive=false` | `inventory.view ≥ own` | `{items: ServiceMaterialsDto[]}` — лише послуги, що мають хоч один набір; сортування `lower(serviceName), serviceId` |
+| GET | `/services/{serviceId}/materials` | `inventory.view ≥ own` | `ServiceMaterialsDto` (наборів немає → `network: null, locations: []`); послуги немає → `404 service_not_found` |
+| PUT | `/services/{serviceId}/materials` | `[ReminderRoles(owner, admin)]` + `inventory.manage = all` | `{locationId: uuid\|null, lines: [{productId, quantity}]}` → `200 MaterialSetDto`; Лім. |
+| DELETE | `/services/{serviceId}/materials?locationId=` | `[ReminderRoles(owner, admin)]` + `inventory.manage = all` | `204`; без `locationId` — мережевий набір; набору немає → `404 materials_not_found`; Лім. |
+
+- Роль перевіряється фільтром до прив'язки тіла (як §24.6.1): deputy зі збереженим `inventory.manage = all` → `403 forbidden_role`.
+- Scope `own` для читання: `locations[]` — лише заклади scope; мережевий набір видно всім з `inventory.view ≥ own`.
+- Порядок перевірок `PUT`: фільтри → прив'язка тіла → форма (`422`, `line`) → послуга (`404 service_not_found`) → заклад (`404 location_not_found`) → товари (`404 product_not_found`, `line`) → активність/призначення/дозвіл (`422`, `line`) → транзакція.
+
+```
+MaterialLineDto      { product: ProductRef, quantity }
+MaterialSetDto       { serviceId, locationId: uuid|null, lines: MaterialLineDto[], updatedAt, updatedBy: {id, name}|null }
+ServiceMaterialsDto  { serviceId, serviceName, serviceIsActive, network: MaterialSetDto|null,
+                       locations: (MaterialSetDto & {locationName})[] }
+```
+Цін і вартості матеріалів у DTO норм немає (оцінка собівартості з матеріалів — поза 2a, Q11).
+
+### 32.17 Дефіцит (нестача) на рівні: схема й облік
+
+**Рішення (ADR-025 §11, D3):** партії й рівень **ніколи** не стають від'ємними; нестача зберігається окремо як `beauty_stock_levels.shortage_quantity`. Облікове **сальдо** пари `balance = quantity − shortage_quantity` може бути від'ємним — це і є «залишок у мінусі» для UI. Наступне надходження **спершу гасить дефіцит** (облік від'ємного залишку: сальдо −30, прихід 1000 → 970).
+
+**Зміни схеми** (та сама міграція 2a, TASK-883; **human gate схеми**: зміна CHECK append-only таблиці):
+- `beauty_stock_levels`: `shortage_quantity numeric(14,3) NOT NULL DEFAULT 0`, CHECK `ck_beauty_stock_levels_shortage`: `shortage_quantity >= 0`. `ck_beauty_stock_levels_quantity` (`quantity >= 0`) **лишається**. CHECK «`quantity = 0 OR shortage_quantity = 0`» **не** вводиться: прострочені партії (`quantity > 0`) не покривають автосписання, тож обидва значення можуть бути > 0 одночасно.
+- `beauty_stock_movements`: `is_shortage boolean NOT NULL DEFAULT false`. `ck_beauty_stock_movements_batch` замінюється на `(batch_id IS NULL) = is_shortage`; новий `ck_beauty_stock_movements_shortage`: `NOT is_shortage OR type = 'service_consumption' OR (type IN ('receipt','transfer_in','stocktake_adjust') AND quantity > 0)`. Наявні рядки задовольняють обидва (у етапі 1 `batch_id` завжди заповнено). `ADD COLUMN … DEFAULT` і зміна CHECK — DDL, тригери append-only (`beauty_stock_journal_block_mutation`) їх не блокують; рядків не оновлює.
+- `beauty_stock_operations`: `appointment_id uuid NULL` (композитний FK `(tenant_id, appointment_id)` → `beauty_appointments` **RESTRICT**), CHECK `ck_beauty_stock_operations_appointment`: `(kind = 'service_consumption') = (appointment_id IS NOT NULL)`, UNIQUE `ux_beauty_stock_operations_appointment (tenant_id, appointment_id) WHERE appointment_id IS NOT NULL`.
+- `beauty_stocktake_lines`: `expected_shortage numeric(14,3) NULL` CHECK `>= 0` (знімок дефіциту при проведенні).
+
+**Інваріанти** (замінюють рядок «Інваріанти» §32.4; для кожної пари, після кожної транзакції):
+1. `level.quantity = Σ batches.quantity = Σ movements.quantity WHERE NOT is_shortage` (≥ 0);
+2. `level.shortage_quantity = −Σ movements.quantity WHERE is_shortage` (≥ 0);
+3. отже `Σ movements.quantity = level.quantity − level.shortage_quantity` (сальдо, може бути < 0); сума ніг переміщення = 0.
+
+*(Формула «`level − shortage = Σ партій`» з постановки некоректна: `level = Σ партій`, а `level − shortage` дорівнює сумі **журналу**.)*
+
+**Хто змінює дефіцит** (лише під `FOR UPDATE` рівня, §32.4 п.2):
+
+| Подія | Рухи | Рівень |
+|---|---|---|
+| автосписання, непокрита частина `u` (§32.18) | `service_consumption`, `−u`, `batch_id NULL`, `is_shortage = true`, `unit_cost NULL` | `shortage += u` |
+| надходження рядка `q` при дефіциті `s > 0` | `c = min(q, s)`: рух `receipt` `+c`, `batch_id NULL`, `is_shortage = true`, `unit_cost` рядка; якщо `q − c > 0` — нова партія з `initial_quantity = quantity = q − c` і рух `receipt` `+(q − c)` з цією партією | `shortage −= c`, `quantity += q − c` |
+| переміщення: нога призначення `q` при дефіциті в закладі призначення | те саме з типом `transfer_in` (`unit_cost` і `expires_on` джерела; `source_batch_id` лише в партії, якщо вона створюється) | те саме; сума ніг `−q + (q − c) + c = 0` |
+| проведення інвентаризації, рядок з дефіцитом `s > 0` | спершу `stocktake_adjust` `+s`, `batch_id NULL`, `is_shortage = true`; далі `diff = counted − level.quantity` за правилами §32.4 | `shortage := 0`; `quantity := counted` |
+| ручне списання, переміщення-джерело, продаж (етап 3) | без змін: лише з партій, `insufficient_stock` за `quantity` | дефіцит не змінюють |
+
+- Погашення — **один** алгоритм «прихід у пару» (`ApplyIncoming`) для надходження й ноги призначення переміщення; FEFO і решта §32.4 без змін.
+- Інвентаризація фіксує фактичний залишок, тому дефіцит пари обнуляється (фізичний підрахунок — істина); `expected_shortage := s`, `expected_quantity := level.quantity` (як у етапі 1). У чернетку потрапляють також товари з `shortage_quantity > 0` (правило складу рядків §32.4). Рядок з `countedQuantity = null` дефіцит не чіпає.
+- `quantity_out_of_range` (§32.7) рахується від `quantity` після погашення.
+
+**Розширення DTO етапу 1** (адитивно; поля завжди присутні):
+- `StockRowDto` + `shortageQuantity`, `balance`; `isLow = effectiveMinStock > 0 AND balance < effectiveMinStock`; фільтр `state=low` — за цим правилом, `out_of_stock` — `quantity = 0`.
+- `StockSummaryRowDto` + `totalShortage`; `locations[]` + `shortageQuantity`, `balance`.
+- `MovementDto` + `isShortage: boolean` (UI: «нестача» для `service_consumption`, «погашення нестачі» для `receipt|transfer_in|stocktake_adjust`).
+- `OperationSummaryDto` + `appointmentId: uuid|null` (лише `service_consumption`; ідентифікатор без ПД, відкриття запису — за правами календаря). `GET /operations?kind=` і `GET /movements?type=` приймають `service_consumption`.
+- `StocktakeDto.lines[]` + `expectedShortage: number|null`; `difference = counted − (expected − expectedShortage)` (різниця до сальдо).
+- `totalCost†` операції враховує й рухи `is_shortage` з ціною; `value†` залишку — лише партії (без змін).
+
+### 32.18 Автосписання при завершенні візиту
+
+**Місце:** `EfBeautyStore.Booking.cs`, `CompleteWithCostSnapshotAsync` — у **тій самій транзакції**, після умовного `UPDATE` статусу і `ClosePlanAsync`, до `CommitAsync`. Інших шляхів у `completed` немає (перевірено: єдиний `SET status = 'completed'` у коді). Логіку списання реалізує окремий клас Infrastructure (`InventoryConsumption`, partial/сервіс поруч з `EfBeautyStore.InventoryOps.cs`), який перевикористовує FEFO і блокування етапу 1.
+
+**Алгоритм (детермінований):**
+0. Умовний `UPDATE` повернув 0 рядків (подвійне/паралельне `completed`) → нічого (як зараз, `AlreadyClosed`).
+1. `Inventory:AutoConsumptionEnabled = false` → пропуск (`reason=disabled`).
+2. Модуль `beauty_inventory` вимкнено для tenant (`InventoryModuleGate`, аналог `MarketingModuleGate`, читання в межах транзакції) → пропуск (`reason=module_off`). Дані не створюються; пізніше ввімкнення модуля **не** списує минулі візити.
+3. Ефективний набір норм (§32.16) для `service_id` і `location_id` запису; немає → пропуск (`reason=no_norms`).
+4. Відбір рядків: товар `is_active`, `purpose ∈ salon_use|both`, не вимкнений у закладі. Порожньо → пропуск (`reason=no_eligible_products`).
+5. `SAVEPOINT inventory_consumption`, **до будь-якого читання кроку** (норми, товари, налаштування, партії) — так помилка будь-якого запиту (транзакція Postgres стає aborted) відкочує лише складський крок (v0.36.1, I2). Одразу після SAVEPOINT — `SET LOCAL lock_timeout = '<N>ms'` (M1, v0.36.1): очікування блокування понад N мс дає `55P03` і відкочується SAVEPOINT-ом, а не `CommandTimeout` (30 с), що тримав би рядок візиту. Значення N — константа складового кроку (не налаштовується в 2a).
+6. `INSERT` операції `kind = service_consumption`, `location_id` = заклад запису, `appointment_id`, `created_by_user_id NULL` (система), без хешів ідемпотентності; `ON CONFLICT (tenant_id, appointment_id) WHERE appointment_id IS NOT NULL DO NOTHING`. Конфлікт → списання вже було (повторне завершення після повернення статусу) → пропуск (`reason=already_consumed`). **Ідемпотентність за `appointment_id`** тримає цей UNIQUE.
+7. Блокування (v0.36.1, I1 — порядок як в етапі 1, §2.4 п.3, без циклу): **(a) рівні `FOR UPDATE`** — для кожного `product_id` набору за зростанням: `INSERT … beauty_stock_levels ON CONFLICT DO NOTHING` + `SELECT … FOR UPDATE`; **(b) товари набору `FOR SHARE`**; **(c) налаштування закладу (`beauty_product_location_settings`) `FOR SHARE`**. Загальний порядок у всьому складі: рядок запису (умовний `UPDATE`) → рівні → товари → налаштування. Рядки запису складські операції не блокують, тож циклу немає. (Попередня редакція «товари FOR SHARE → рівні» скасована.)
+8. Для кожного товару, `need` = норма: FEFO лише **непрострочених** партій (`expires_on IS NULL OR expires_on >= localToday`, `localToday` — дата `TimeProvider.GetUtcNow()` у `timezone` закладу, тобто на момент завершення, а не початку візиту); з кожної партії `take = min(need, batch.quantity)` → рух `service_consumption −take` з `batch_id` і `unit_cost` партії; `quantity −= take`.
+9. Залишок `u = need − Σ take > 0` → рух `service_consumption −u`, `is_shortage = true`, `batch_id NULL`; `shortage_quantity += u`; сповіщення `shortage` (§32.19, ключ `shortage:{operationId}:{productId}`, `ON CONFLICT DO NOTHING`) у тій самій транзакції.
+10. `RELEASE SAVEPOINT`; далі `CommitAsync` разом зі статусом.
+
+**Візит завершується завжди:** нестача не дає помилки (п.9). Будь-який виняток у п.6–9 → `ROLLBACK TO SAVEPOINT`, лог `Error` `inventory_consumption_failed`, статус `completed` і знімок собівартості комітяться; списання для цього візиту не відбувається (повтор неможливий — статус уже `completed`; виправлення — інвентаризація). Збій самого `UPDATE`/`ClosePlan`/`Commit` поводиться як зараз.
+- **Знімок норм на візиті** = рухи операції `service_consumption` (`Σ |quantity|` за товаром = норма на момент завершення, разом з рядком нестачі). Окремої таблиці знімка немає; журнал append-only, тож пізніші зміни норм його не змінюють.
+- Зміна статусу після `completed` (якщо дозволена) матеріалів **не** повертає; повторне `completed` нічого не списує (п.6).
+- Відповідь `PATCH /appointments/{id}` не змінюється (нестача видима через сповіщення).
+
+### 32.19 Сповіщення персоналу (`beauty_staff_alerts`)
+
+**Схема** (міграція 2a, TASK-883; RLS ENABLE+FORCE):
+- `kind varchar(16) NOT NULL` CHECK ∈ `low_stock|expiring|shortage`;
+- `location_id NOT NULL` (FK RESTRICT), `product_id NOT NULL` (FK RESTRICT), `batch_id NULL` (FK `beauty_stock_batches` RESTRICT), `operation_id NULL` (FK `beauty_stock_operations` RESTRICT); CHECK `(kind = 'expiring') = (batch_id IS NOT NULL)`, `(kind = 'shortage') = (operation_id IS NOT NULL)`;
+- знімок значень: `quantity numeric(14,3) NOT NULL` (low_stock — сальдо; expiring — кількість партії; shortage — `u`), `threshold numeric(14,3) NULL` (ефективний мінімум, лише low_stock), `expires_on date NULL`, `days_bucket smallint NULL` CHECK `0..365` (лише expiring; `0` = прострочено);
+- `dedupe_key varchar(200) NOT NULL`, UNIQUE `ux_beauty_staff_alerts_dedupe (tenant_id, dedupe_key)`;
+- `status varchar(16) NOT NULL DEFAULT 'open'` CHECK ∈ `open|read|resolved`; `read_at`, `read_by_user_id` (FK `users` RESTRICT), `resolved_at`; CHECK `(status = 'resolved') = (resolved_at IS NOT NULL)`, `status <> 'read' OR read_at IS NOT NULL`;
+- `created_at`, `updated_at`; індекси `(tenant_id, status, created_at DESC, id DESC)`, `(tenant_id, location_id, status)`, `(tenant_id, batch_id) WHERE batch_id IS NOT NULL`.
+
+**Ключі дедуплікації:**
+
+| `kind` | Ключ | Хто створює |
+|---|---|---|
+| `low_stock` | `low_stock:{locationId}:{productId}:{localDate}` | воркер (§32.20), лише якщо для пари немає нерозв'язаного (`open|read`) `low_stock` |
+| `expiring` | `expiring:{batchId}:{bucket}` | воркер; `bucket ∈ пороги ∪ {0}` |
+| `shortage` | `shortage:{operationId}:{productId}` | backend у транзакції завершення візиту (§32.18 п.9) |
+
+**Статуси:** `open` → `read` (будь-який користувач з доступом; стан спільний для tenant, як непрочитане в inbox) → `resolved` (лише система, коли умова зникла, §32.20). `read`/`resolved` → `read` — no-op `200`. Видалення немає (зростання таблиці обмежене дедуплікацією; політика очищення — відкрите питання 2a-Q3).
+
+**Видимість:** `inventory.view ≥ own` і заклад сповіщення в scope (§32.2); поза scope — `404 alert_not_found`. Модуль вимкнено → `403 module_disabled` (бейдж ховається).
+
+**API** (`/api/beauty/inventory`, клас-рівень §32.5):
+
+| Метод | Шлях | Право | Тіло / відповідь |
+|---|---|---|---|
+| GET | `/alerts?status=active\|open\|read\|resolved\|all&kind&locationId&cursor&take` | `inventory.view ≥ own` + scope | `{items: StaffAlertDto[], hasMore, nextCursor?}`; `status` за замовч. `active` (= `open|read`); сортування `created_at DESC, id DESC` |
+| GET | `/alerts/unread-count` | `inventory.view ≥ own` | `{count}` — `open` у закладах scope, обмежено 1000 (UI «99+»); опитування 30 с як `InboxBadge` |
+| POST | `/alerts/{id}/read` | `inventory.view ≥ own` + scope | `200 StaffAlertDto`; Лім. |
+| POST | `/alerts/read-all?locationId` | `inventory.view ≥ own` (+ scope для `locationId`) | `200 {updated}` — усі `open` у scope (або в закладі); Лім. |
+
+```
+StaffAlertDto { id, kind, status, location: {id, name}, product: ProductRef,
+                batch: {id, expiresOn: date|null, lotNumber: string|null}|null, operationId: uuid|null,
+                quantity, threshold: number|null, expiresOn: date|null, daysBucket: integer|null,
+                createdAt, readAt|null, readBy: {id, name}|null, resolvedAt|null }
+```
+**Приватність:** у сповіщенні й DTO лише заклад, товар, партія, кількості, терміни й ідентифікатор операції; **жодних ПД клієнтів** (ім'я, телефон, `client_id`, `appointment_id`, ім'я майстра). Цін немає.
+
+### 32.20 Воркер `pollInventory`
+
+- `worker/src/scheduler/pollers.ts`: `pollInventory(ctx)` через `forEachTenant`; реєстрація в `main.ts` як `beauty.inventory-alerts`, **раз на годину**; `PollContext.inventoryEnabled` ← `WORKER_INVENTORY_ENABLED` (`.env.worker.example`); модульний гейт `isInventoryEnabled()` (аналог `isMarketingEnabled`, порт у `ports.ts`, фейк у `testing/fakes.ts`) → модуль вимкнено: тихо нічого.
+- Час — з `ctx.now()` (інжектований годинник), без реального годинника в тестах.
+- **На кожен tenant, на кожен активний заклад, одна транзакція на заклад:**
+  1. **Розв'язання** (кожну годину, без добового гейту): `open|read` → `resolved` (`resolved_at = now`), якщо: `low_stock` — пара більше не низька (правило `isLow` §32.17) або товар неактивний/вимкнений у закладі; `expiring` — `batch.quantity = 0`; `shortage` — `level.shortage_quantity = 0`.
+  2. **Добовий гейт:** локальна година закладу (`timezone`) < `WORKER_INVENTORY_LOCAL_HOUR` → нових сповіщень у закладі не створювати. `localDate` — локальна дата закладу.
+  3. **`low_stock`:** пари з наявним рядком `beauty_stock_levels`, товар активний і не вимкнений у закладі, `effectiveMinStock > 0`, `balance < effectiveMinStock`, і немає `open|read` `low_stock` для пари → `INSERT … ON CONFLICT (tenant_id, dedupe_key) DO NOTHING` з ключем за `localDate` (не частіше разу на добу на пару, *Q12*).
+  4. **`expiring`:** партії з `quantity > 0` і `expires_on` (товар будь-який, зокрема неактивний); `days = expires_on − localDate`; `bucket = 0`, якщо `days < 0`; інакше найменший поріг `t ≥ days`; немає → пропуск. Вставка ключа `expiring:{batchId}:{bucket}`; якщо вставлено — інші `open|read` `expiring` цієї партії → `resolved` (замінено ближчим порогом). Партія, що надійшла вже за 5 днів до терміну, отримує лише `bucket 7`.
+  5. Ліміт: ≤ 500 нових сповіщень на tenant за запуск, решта — наступної години (лог `capped=true`).
+- **GRANT ролі воркера** (синхронно `scripts/dev/setup-db.ps1` і `deploy/staging/db/grants.sql`, тест `staging-grants-sync`): `SELECT` на `beauty_stock_levels`, `beauty_stock_batches`, `beauty_products`, `beauty_product_location_settings` (і `beauty_locations`, якщо ще немає); `SELECT, INSERT, UPDATE` на `beauty_staff_alerts`. Без `DELETE`, без outbox (outbox — лише 2b). app-роль: DML на нові таблиці через наявний `GRANT … ON ALL TABLES`; append-only REVOKE етапу 1 без змін.
+- Лог: `inventory_alerts tenant={id} locations={n} created={n} resolved={n} capped={bool}` — без назв товарів і кількостей.
+
+### 32.21 Безпека, логи (2a)
+
+- RLS FORCE на 3 нових таблицях; композитні FK (зокрема `operation → appointment` і `alert → batch/operation`) не дають посилань між tenant.
+- Норми змінюють лише owner/admin з `inventory.manage = all`; читання — `inventory.view ≥ own` зі scope для override закладів.
+- Автосписання виконується від імені системи (`created_by_user_id NULL`) лише в межах tenant запису; модуль вимкнено → нічого не пишеться.
+- `beauty_stock_movements`/`beauty_stock_operations` лишаються append-only (REVOKE + тригери); погашення дефіциту — нові рухи, не `UPDATE`.
+- ПД клієнтів не потрапляють у сповіщення, логи складу й воркер. `appointmentId` є лише в `OperationSummaryDto` (не ПД).
+- Логи backend: `inventory_materials_changed service={id} location={id|-} lines={n} user={id}`, `inventory_consumption appointment={id} op={id} location={id} products={n} shortages={n}`, `inventory_consumption_skipped appointment={id} reason={disabled|module_off|no_norms|no_eligible_products|already_consumed}`, `inventory_consumption_failed appointment={id} sqlstate={code}` (Error), `inventory_alert_read id={id} user={id}`. Без цін.
+
+**Нові коди помилок** (додаються в §32.8 / `errors.ts`):
+
+| Статус | `code` | Додаткові поля | Текст для UI (uk) |
+|---|---|---|---|
+| 404 | `service_not_found` | — | Послугу не знайдено |
+| 404 | `materials_not_found` | — | Для цього закладу норм немає |
+| 404 | `alert_not_found` | — | Сповіщення не знайдено |
+| 422 | `product_not_for_salon_use` | `line` | Товар призначено лише для продажу — його не можна додати в норму |
+| 422 | `purpose_locked` | — | Товар використовується в нормах матеріалів — спершу приберіть його з норм |
+| 422 | `invalid_alert_status`, `invalid_alert_kind` | — | Технічна помилка запиту |
+| 422 | `unit_locked` (розширено) | — | Одиницю виміру не можна змінити: товар має рух або входить у норми |
+
+### 32.22 Тест-вимоги (етап 2a)
+
+1. **Міграція (883):** Up → Down → Up на копії; `Down` відмовляє, якщо є рух `is_shortage` або операція з `appointment_id`; FORCE на 3 нових таблицях; CHECK-и §32.16/§32.17/§32.19 (зокрема `(batch_id IS NULL) = is_shortage`, знак рядків нестачі, `kind ↔ appointment_id`, UNIQUE за записом, `NULLS NOT DISTINCT` наборів, `dedupe_key`); тригери append-only на місці; `schema-drift`, `staging-grants-sync` зелені; крос-tenant RLS на нових таблицях.
+2. **Норми (884):** мережа vs override (override замінює весь набір; порожній override); `product_not_for_salon_use`, `product_inactive`, `product_disabled_for_location`, `invalid_quantity` (ціле для `pcs|pack`), `too_many_lines`, `duplicate_line`; deputy → `403 forbidden_role`; specialist читає лише свої заклади; `unit_locked` і `purpose_locked` через норми; модуль вимкнено → `403 module_disabled`; рядки `AuthzBaselineMatrixTests`.
+3. **Автосписання (885, реальна БД):** FEFO без прострочених (межа локальної півночі `Europe/Kyiv` з `FakeTimeProvider`); часткова нестача (партії до 0 + рядок `is_shortage` + `shortage += u` + один `shortage`-алерт); повна нестача; немає норм / модуль вимкнено / `AutoConsumptionEnabled=false` / товар неактивний → без операції, візит `completed`; повторне завершення → `AlreadyClosed`, одна операція; повернення статусу й повторне `completed` → без другого списання; паралельне завершення двох візитів, що списують той самий товар, і паралельне ручне списання → без дедлоку, інваріанти; помилка в кроці списання (ін'єкція) → візит `completed`, рухів немає, лог `inventory_consumption_failed`; `cost_snapshot` не змінюється.
+4. **Погашення (885):** надходження `q < s`, `q = s` (партія не створюється), `q > s`; переміщення в заклад з дефіцитом (сума ніг 0); інвентаризація з дефіцитом (`shortage := 0`, `expected_shortage`, `difference` до сальдо); ручне списання/переміщення-джерело дефіциту не чіпають; повтор `Idempotency-Key` віддає ту саму операцію.
+5. **Інваріанти §32.17** після кожного сценарію 3–4 і в randomized-тесті етапу 1, розширеному автосписанням.
+6. **Сповіщення API (886):** scope `own`; `404 alert_not_found` поза scope; `read` ідемпотентний; `read-all` лише в scope; `unread-count` обмежено; відсутність ПД клієнтів у DTO (тест серіалізації); `no-store`.
+7. **Воркер (887, vitest з фейками + pg-тест):** добовий гейт (до/після локальної 08:00 у різних timezone); `low_stock` раз на добу й не поки є нерозв'язаний; пороги 30/14/7/0 і заміна попереднього bucket; розв'язання всіх трьох видів; модуль вимкнено / прапор вимкнено → нічого; ліміт 500; невалідний `WORKER_INVENTORY_EXPIRY_DAYS` → помилка старту.
+8. **Frontend (888):** vitest чистої логіки (сальдо, `isLow`, ярлики рухів нестачі, бейдж «99+», мапінг нових кодів); гейтинг норм і сповіщень за модулем, `inventory.view`, роллю.
+
+### 32.23 Задачі етапу 2a (TASK-882…888, 892…894)
+
+| Задача | Агент | Обсяг | Залежить / артефакти |
+|---|---|---|---|
+| TASK-882 | project-architect | ADR-025 §11 + §32.15–§32.25 | — → `API-CONTRACT-INVENTORY-V2`; **human gate схеми** |
+| TASK-883 | database-engineer (`beauty-schema`) | міграція 2a (§32.16, §32.17, §32.19), EF, RLS, GRANT воркера, `schema.sql`, тести §32.22 п.1 | 882 + gate → `ARTIFACT-INVENTORY-SCHEMA-V2` |
+| TASK-884 | backend-developer (`beauty-booking-api`) | API норм, `unit_locked`/`purpose_locked`, тести п.2 | 883 → `ARTIFACT-INVENTORY-MATERIALS-API` |
+| TASK-885 | backend-developer | автосписання §32.18, погашення дефіциту й інвентаризація §32.17, розширення DTO, тести п.3–5 | 883 (884 — лише для HTTP-сценаріїв) → `ARTIFACT-INVENTORY-CONSUMPTION`; **human gate** перед мерджем |
+| TASK-886 | backend-developer | API сповіщень §32.19, тести п.6 | 883 → `ARTIFACT-INVENTORY-ALERTS-API` |
+| TASK-887 | backend-developer (`beauty-worker-jobs`) | `pollInventory` §32.20, порт/адаптер, env, тести п.7 | 883 |
+| TASK-888 | frontend-developer (`beauty-admin-ui`) | норми в картці послуги, екран і бейдж сповіщень, дефіцит у залишках/русі/інвентаризації; mock → http | 882 (mock); 884, 885, 886 (http) |
+| TASK-892 | qa-engineer (`beauty-qa`) | таблиця відповідності §32.15–§32.22, наскрізні сценарії, ручний чекліст | 884–888 |
+| TASK-893 | security-reviewer (`beauty-security`) | рев'ю 2a: RLS/IDOR алертів і норм, append-only, GRANT воркера, ПД у алертах, транзакція завершення | 892 |
+| TASK-894 | documentation-writer (`beauty-docs`) | `database.md`, runbook (прапори, gate, відкат), known-issues, статус ADR-025 §10 | 893 |
+
+DAG: 882 → [gate] → 883 → {884 ∥ 885 ∥ 886 ∥ 887} → 892 → 893 → 894; 888 стартує на mock після 882, http — після 884/885/886. 885 і 884 змінюють різні файли store (`EfBeautyStore.Booking.cs`/`InventoryOps.cs` проти нового `EfBeautyStore.Materials.cs`).
+
+### 32.24 Етап 2b: Telegram-сповіщення власнику (v0.37, 2026-11-19, TASK-889, `API-CONTRACT-INVENTORY-V3`)
+
+Статус: **реалізовано в коді** (TASK-889…898; G1 пройдено). Виправлення за security/QA (M1, M2, L1–L3, QA-1, QA-2) — **в роботі**. G2 (перша прив'язка на staging) і G3 (прод після L3) **не закриті**. Статус реалізації — ADR-025 §10.6; рішення — ADR-025 §12; фактичні відхилення від цього розділу — §32.24.13. Будується за прапорами; поза dev вимкнено до закриття **L3** (ADR-025 §7.2). Заглушку v0.36 замінено; відхилення від неї: (1) окрема службова черга замість `beauty_messages` (§32.24.5, 2b-Q1); (2) замість колонок «надіслано» на `beauty_staff_alerts` — таблиця зв'язку `beauty_staff_notification_alerts` (кілька адресатів, дайджест). Колонки `beauty_staff_alerts` **не змінюються**.
+
+#### 32.24.1 Обсяг
+
+- **Адресати:** лише активні користувачі з роллю `owner` (`is_active`, `state = active`) tenant, модуль `beauty_inventory` увімкнено (2b-Q4). Admin/deputy — ні: інша правова підстава (трудові відносини, L3 п.5), а алерти вже є в адмінці. Фільтр закладів закладено загально (scope `inventory.view` адресата), для owner = усі заклади — розширення на інші ролі без зміни схеми.
+- **Бот:** клієнтський Telegram-бот салону (`beauty_channels`, `type = telegram`, `is_active`), §11 D4. Прив'язка належить до конкретного `channel_id`.
+- **Що йде:** нові `open`-алерти `low_stock | expiring | shortage` (§32.19), створені після активації прив'язки й не старші за 24 год; без налаштувань за видами в 2b (2b-Q7).
+- **Не змінюється:** клієнтський потік Telegram (§23, §25, §28), `beauty_messages`, inbox, ШІ — крім guard §32.24.4.
+
+#### 32.24.2 Схема (міграція 2b, TASK-895; адитивна; RLS ENABLE + FORCE + `tenant_isolation` на всіх 4 таблицях; FK композитні `(tenant_id, …)`)
+
+**(a) `beauty_staff_telegram_links`** — прив'язка й одноразовий токен (один рядок = одна спроба прив'язки).
+
+| Колонка | Тип | Примітка |
+|---|---|---|
+| `id` | uuid PK | |
+| `tenant_id` | uuid NOT NULL | |
+| `user_id` | uuid NOT NULL | FK `(tenant_id, user_id) → users` RESTRICT (якщо в `users` немає UNIQUE `(tenant_id, id)` — міграція додає) |
+| `channel_id` | uuid NOT NULL | FK `(tenant_id, channel_id) → beauty_channels` RESTRICT |
+| `status` | varchar(16) NOT NULL | CHECK ∈ `issued|claimed|active|revoked` |
+| `token_hash` | bytea NULL | SHA-256 від 32 байт токена; `octet_length = 32` |
+| `token_expires_at` | timestamptz NULL | `created_at + 15 хв` |
+| `chat_id_encrypted` | text NULL | AES-256-GCM, той самий формат і ключ, що `beauty_channels.credentials_encrypted` (`ISecretProtector` / worker `protect`/`unprotect`, `Channels__EncryptionKey`) |
+| `chat_id_hash` | bytea NULL | HMAC-SHA256(K, `"staff-tg-chat:v1:" + channelId:N + ":" + chatId`), K = HKDF-SHA256(`Channels__EncryptionKey`, info `beauty-staff-telegram-lookup-v1`); `octet_length = 32` (2b-Q2) |
+| `consent_version` | varchar(32) NOT NULL | CHECK `~ '^inv-tg-v[0-9]+$'` |
+| `consent_at` | timestamptz NOT NULL | згода в адмінці |
+| `claimed_at`, `bot_confirmed_at`, `activated_at`, `revoked_at`, `last_delivery_at` | timestamptz NULL | |
+| `revoke_reason` | varchar(24) NULL | CHECK ∈ `user_unlink|bot_stop|declined|replaced|expired|bot_blocked|chat_not_found|user_deactivated|role_changed|tenant_inactive` |
+| `created_at`, `updated_at` | timestamptz NOT NULL | |
+
+CHECK `ck_beauty_staff_telegram_links_shape` (форма стану):
+- `issued`: `token_hash`, `token_expires_at` NOT NULL; `chat_id_*`, `claimed_at`, `activated_at`, `revoked_at` NULL;
+- `claimed`: `token_hash`, `token_expires_at`, `chat_id_*`, `claimed_at` NOT NULL; `activated_at`, `revoked_at` NULL;
+- `active`: `token_hash` NULL; `chat_id_*`, `bot_confirmed_at`, `activated_at` NOT NULL; `revoked_at` NULL;
+- `revoked`: `token_hash`, `chat_id_*` NULL (дані чату стираються); `revoked_at` NOT NULL.
+
+Інші CHECK: `(revoke_reason IS NULL) = (status <> 'revoked')`; `(chat_id_encrypted IS NULL) = (chat_id_hash IS NULL)`.
+
+UNIQUE (часткові):
+- `ux_beauty_staff_telegram_links_user_open (tenant_id, user_id) WHERE status IN ('issued','claimed','active')` — один незакритий рядок (і отже один активний чат) на користувача;
+- `ux_beauty_staff_telegram_links_chat_open (tenant_id, channel_id, chat_id_hash) WHERE status IN ('claimed','active')` — один користувач на чат у боті tenant;
+- `ux_beauty_staff_telegram_links_token (tenant_id, token_hash) WHERE token_hash IS NOT NULL`.
+
+Індекс `(tenant_id, status, token_expires_at) WHERE status IN ('issued','claimed')` (прибирання прострочених). Рядки `revoked` не видаляються: вони не містять даних чату.
+
+**(b) `beauty_staff_telegram_link_events`** — append-only журнал (REVOKE `UPDATE, DELETE, TRUNCATE` у app- і worker-ролей + тригер, як `beauty_stock_movements`).
+`id`, `tenant_id`, `link_id` (FK RESTRICT), `user_id`, `event varchar(16)` CHECK ∈ `issued|claimed|activated|declined|revoked|rejected`, `reason varchar(24) NULL` (для `revoked` — `revoke_reason`; для `rejected` — `expired|used|channel_mismatch|chat_conflict|user_inactive|disabled`), `actor varchar(8)` CHECK ∈ `user|bot|system`, `actor_user_id uuid NULL` (FK `users`), `created_at`. **Без `chat_id`, хешу, токена, імені/username.** Відхилення без знайденого рядка (невідомий токен) у журнал не пишуться — лише лог.
+
+**(c) `beauty_staff_notifications`** — службова черга відправки (transactional outbox, патерн ADR-003).
+`id`, `tenant_id`, `link_id` (FK RESTRICT), `kind varchar(8)` CHECK ∈ `alert|digest`, `body text` CHECK `char_length 1..4096`, `status varchar(16)` CHECK ∈ `pending|sending|sent|failed|cancelled`, `attempts smallint` CHECK `0..10`, `next_attempt_at timestamptz NOT NULL`, `last_error varchar(32) NULL` (лише код), `external_message_id varchar(32) NULL`, `dedupe_key varchar(200) NOT NULL`, `created_at`, `sent_at`, `updated_at`; CHECK `(status = 'sent') = (sent_at IS NOT NULL)`; UNIQUE `(tenant_id, dedupe_key)`; індекс `(tenant_id, status, next_attempt_at) WHERE status IN ('pending','sending')`. Ключі: `alert:{linkId:N}:{alertId:N}`, `digest:{linkId:N}:{yyyyMMddHHmm UTC, кратно 5 хв}`. Без `chat_id` (адреса береться з прив'язки в момент відправки).
+
+**(d) `beauty_staff_notification_alerts`** — які алерти пішли якому адресату.
+`tenant_id`, `notification_id` (FK CASCADE), `alert_id` (FK `beauty_staff_alerts` RESTRICT), `link_id` (FK RESTRICT); PK `(tenant_id, notification_id, alert_id)`; UNIQUE `(tenant_id, link_id, alert_id)` — кожен алерт кожному адресату не більше одного разу (поштучно чи в дайджесті).
+
+**GRANT** (синхронно `scripts/dev/setup-db.ps1`, `deploy/staging/db/grants.sql`, тест `staging-grants-sync`): app-роль — DML на (a), (c), (d) через наявний `ON ALL TABLES`, на (b) лише `SELECT, INSERT`. Worker-роль: (a) `SELECT (id, tenant_id, user_id, channel_id, status, chat_id_encrypted, token_expires_at, activated_at)` + `UPDATE (status, token_hash, chat_id_encrypted, chat_id_hash, revoked_at, revoke_reason, last_delivery_at, updated_at)`; (b) `INSERT`; (c) `SELECT, INSERT, UPDATE, DELETE`; (d) `SELECT, INSERT`; `users` — колонковий `SELECT (id, tenant_id, role, is_active, state)`; розширити колонковий `SELECT` на `beauty_products` полями `name, unit` (без `purchase_price`); `beauty_stock_batches (lot_number)`, `beauty_locations (name, timezone)`, `beauty_staff_alerts` — `SELECT` уже є. `Down`: **відмовляє** (`RAISE 'inventory stage2b history exists'`), якщо є прив'язка не в `issued` або рядок журналу (§32.24.13, п.5).
+
+#### 32.24.3 Потік прив'язки
+
+1. **Адмінка (owner).** Картка показує текст згоди `inv-tg-v1` (§32.24.7) і чекбокс; `POST /telegram/link {consent: true, consentVersion, channelId?}`. Сервер у транзакції: прапор, модуль, роль, користувач активний; канал (§32.24.8); наявний `active` → `409`; наявні `issued|claimed` → `revoked (replaced)`; 32 випадкові байти (CSPRNG) → токен base64url (43 символи); зберігається лише SHA-256; `token_expires_at = now + 15 хв`; подія `issued`. Ім'я бота — `getMe` (тайм-аут 3 с, кеш у пам'яті 1 год на канал). Відповідь (`201`, `no-store`) містить `deepLink = https://t.me/{botUsername}?start=inv_{token}` — токен показується **один раз** і ніде не логується.
+2. **Бот: `/start inv_{token}`** (guard §32.24.4). Формат `^/start inv_[A-Za-z0-9_-]{43}$`, інакше — загальна відмова. Ліміти: ≤ 10 спроб `/start inv_` на чат за годину, ≤ 60 невдалих на канал за годину (у пам'яті процесу); понад ліміт — мовчки ігнорувати. Умовний `UPDATE … SET status='claimed', chat_id_*, claimed_at WHERE channel_id = {канал запиту} AND token_hash = $h AND status = 'issued' AND token_expires_at > now()` (tenant — із контексту каналу, RLS). Перед ним — перевірка, що чат не `active` для **іншого** користувача (інакше `rejected chat_conflict`) і користувач досі активний owner (`rejected user_inactive`). 0 рядків → якщо цей токен уже `claimed` **цим самим** чатом (хеш збігся) — повторно надіслати запит підтвердження (ідемпотентно); інакше загальна відмова «Посилання недійсне або прострочене…» (однакова для чужого tenant, іншого каналу, використаного, простроченого — без розкриття причини). Подія `claimed` / `rejected (reason)`.
+3. **Підтвердження в боті:** відповідь — текст згоди + кнопки «Підтверджую» `iy:{linkId base64url 22}` і «Скасувати» `in:{linkId22}` (нові дієслова в `TelegramAdapter.StateCallbackData`). `iy` приймається лише якщо рядок `claimed`, не прострочений і `chat_id_hash` збігається з чатом натискання (`chat.id == from.id`, приватний — уже перевіряє адаптер) → `active`, `token_hash = NULL`, `bot_confirmed_at = activated_at = now`, подія `activated`; відповідь «Готово…» + кількість відкритих алертів (без деталей). `in` → `revoked (declined)`, дані чату стерто.
+4. **Відв'язка:** `DELETE` в адмінці (будь-який незакритий стан → `revoked (user_unlink)`), `/stop` у боті (`bot_stop`), авто-відв'язка (§32.24.5, §32.24.7). Перед стиранням backend розшифровує `chat_id` і після коміту best-effort надсилає «Сповіщення вимкнено» (лише для `user_unlink`).
+5. **Прострочені** `issued|claimed` → `revoked (expired)` воркером (§32.24.5 п.6); перевірка `token_expires_at` у п.2–3 діє незалежно від прибирання.
+
+Конкуренція: два чати з одним токеном — умовний `UPDATE` пропускає одного; два токени користувача одночасно неможливі (UNIQUE `user_open` + `replaced`); два користувачі на один чат — UNIQUE `chat_open` (порушення → `rejected chat_conflict`, код 23505 обробляється без тексту помилки в лозі).
+
+#### 32.24.4 Вхідні: guard у `InboundIngestCore`
+
+- **Точка:** `InboundIngestCore.IngestAsync` (`backend/BeautyCrm.Infrastructure/Integrations/Channels/ChannelServices.cs`) — спільне ядро webhook (`InboundWebhookService.HandleAsync`) і polling (`TelegramPolling` → `IngestAsync`). Новий необов'язковий залежник `IStaffChatGate` (`Integrations/Channels/StaffChatGate.cs`). Крок 0 до побудови `toStore`: `var (staff, client) = await gate.PartitionAsync(parsed, ct)`; `staff` **ніколи** не передається в `repo.SaveInboundAsync` / `queue.EnqueueInboundAsync` (отже немає `beauty_conversations`, `beauty_messages`, клієнта, сигналу ConversationWorker, ШІ, відписки); `AcknowledgeAsync(parsed)` виконується для всіх, як зараз.
+- **Класифікація** (лише `channel = telegram`, tenant і `channelId` — із `ChannelRequestContext`, не з payload): (а) текст починається з `/start inv_` — службове, навіть якщо чат не прив'язаний; (б) `callback` з `CallbackData` `^i[yn]:` — службове; (в) `chat_id_hash(channel, ExternalConversationId)` має рядок `claimed|active` (один запит на пакет: `chat_id_hash = ANY(@hashes)`) — службове будь-якого `kind`; (г) решта — клієнтський потік без змін.
+- **Fail-closed:** помилка запиту guard кидає виняток на весь пакет (polling не зсуває offset, webhook → 5xx, Telegram повторить) — повідомлення службового чату не може «провалитися» в клієнтський потік. Guard діє **незалежно від прапора**.
+- **Обробник службових** (у пам'яті, вміст не зберігається): `/start inv_…` — §32.24.3 п.2; `iy|in` — п.3; `/stop` — відв'язка; `/status` — нейтральний текст без стану прапорів (M2, §32.24.13 п.9): «Сповіщення складу: підключено {dd.MM.yyyy}» або «Сповіщення складу не підключено»; (раніше: «увімкнено / вимкнено адміністратором платформи», що не відповідало фактичній відправці); будь-що інше (текст, `/start` без токена, контакт, геолокація) — підказка «Це службовий чат сповіщень складу. Команди: /status, /stop» не частіше 1 разу на 10 хв на прив'язку. Відповіді — **пряма best-effort відправка** через `TelegramAdapter.SendAsync` (тайм-аут 3 с, без повторів, адреса — chat id із вхідного повідомлення в пам'яті), не через чергу: інтерактивні відповіді, адресата в БД може ще/вже не бути. Помилка обробника логується (`staff_tg_command_failed reason={code}`) і не перекидається (без циклу повторної доставки).
+- **Наслідок:** прив'язаний чат стає службовим — власник не може бути клієнтом через цей самий бот з того ж акаунта; наявна розмова лишається в inbox як історія; нагадування/розсилки клієнту на цей чат ідуть, як раніше (2b-Q8).
+
+#### 32.24.5 Відправка (worker)
+
+1. **Poller** `pollInventoryTelegram` (`beauty.inventory-telegram`, кожні 5 хв, `forEachTenant`, `ctx.now()`): гейти — `isInventoryEnabled()` і `WORKER_INVENTORY_TELEGRAM_ENABLED`; вимкнено → лише п.6 (прибирання). Не залежить від `WORKER_INVENTORY_ENABLED` (алерти `shortage` пише backend).
+2. **Адресати:** `active` прив'язки ⨝ `users`; користувач неактивний / `state ≠ active` → `revoked (user_deactivated)`; роль ≠ owner → `revoked (role_changed)`; tenant неактивний → `revoked (tenant_inactive)`. Канал неактивний → пропуск без відв'язки (2b-Q9).
+3. **Відбір алертів** для прив'язки: `status = 'open'` ∧ `created_at ≥ link.activated_at` ∧ `created_at ≥ now − 24 год` ∧ заклад у scope адресата ∧ немає рядка `(link_id, alert_id)` у (d) ∧ **тихі години**: локальний час закладу алерту (`beauty_locations.timezone`) у `[WORKER_INVENTORY_TELEGRAM_QUIET_END, WORKER_INVENTORY_TELEGRAM_QUIET_START)`, дефолт `08:00–21:00` (2b-Q6). Алерт у тихі години чекає; якщо до ранку став `read|resolved` — не надсилається.
+4. **Поштучно чи дайджест:** `n ≤ 3` → `n` повідомлень `alert`; `n > 3` → один `digest` (до 30 рядків + «і ще N»), рядки (d) — для **всіх** охоплених алертів. Ліміт ≤ 6 повідомлень на прив'язку за ковзну годину; надлишок чекає наступного запуску (і потрапить у дайджест). Вставка повідомлення й рядків (d) — одна транзакція; конфлікт UNIQUE → відкат пакета прив'язки, перебудова наступного запуску.
+5. **Надсилання:** захоплення `UPDATE … SET status='sending' WHERE id=$1 AND status='pending' AND next_attempt_at <= now RETURNING`; `sending` довше 10 хв → `pending`. Перед відправкою: прив'язка не `active` → `cancelled`; `alert`, чий алерт уже не `open`, або будь-яке повідомлення старше 24 год → `cancelled`. Транспорт — спільна функція `sendTelegramText(token, chatId, text)`, винесена з `HttpChannelSender` (`worker/src/adapters/channel-sender.ts`) без зміни поведінки для клієнтських повідомлень; `chat_id` — `unprotect`, токен — `readCredentials`; без `parse_mode`, `disable_web_page_preview: true`, без кнопок. Темп: ≤ 1 повідомлення/с на чат, ≤ 20/с на бот, ≤ 100 відправлень на tenant за запуск.
+   - успіх → `sent`, `sent_at`, `external_message_id`, `link.last_delivery_at`;
+   - `429` → `next_attempt_at = now + parameters.retry_after` (тіло не логується), `attempts + 1`;
+   - мережа / `5xx` → backoff 1 хв, 5 хв, 30 хв, 2 год; після 5 спроб → `failed`;
+   - `403` (`bot_blocked`) / `400 chat not found` (`chat_not_found`) → `failed` + прив'язка `revoked (bot_blocked|chat_not_found)`, дані чату стерто, інші `pending` прив'язки → `cancelled`, подія `revoked` (`actor = system`); в адмінці — `lastRevoke` (§32.24.8);
+   - `token_missing` / `channel_inactive` / збій розшифрування → `failed`, прив'язка без змін (проблема каналу, не користувача).
+6. **Прибирання** (завжди, навіть за вимкненого прапора): `issued|claimed` з `token_expires_at < now` → `revoked (expired)`; `beauty_staff_notifications` у фінальному статусі старше 30 днів → `DELETE` (каскадом (d)).
+7. **Логи воркера** (фактичні імена, §32.24.13 п.7): `inventory_telegram tenant={id} built={n} sent={n} failed={n} revoked={n} capped={bool}`, `inventory_telegram_send_failed tenant={id} notification={id} errorCode={code}`, `inventory_telegram_link_revoked tenant={id} link={id} reason={code}`, `inventory_telegram_link_failed tenant={id} link={id} errorCode={code}`, `inventory_telegram_build_conflict tenant={id} link={id}`. **Ніколи:** `chat_id`, хеш, токен бота, тіло повідомлення, назви товарів.
+
+**Тексти (uk, без `parse_mode`; константи `worker/src/jobs/inventory-telegram-texts.ts`).** Лише заклад, товар, кількість з одиницею, партія (номер), термін, вид, посилання. **Жодних** ПД клієнтів, імен майстрів, `appointment_id`, `operation_id`, цін. Назви — без керівних символів, обрізання до 80 символів. Число — uk-формат (кома, без зайвих нулів). Посилання — `{WORKER_ADMIN_BASE_URL}/beauty/inventory/alerts?locationId={id}`; змінна не задана → без посилання.
+- `low_stock`: «Склад · {заклад}\nМало: {товар} — залишок {q} {од.} (мінімум {threshold}).\n{url}»
+- `expiring` (`bucket > 0`): «Склад · {заклад}\nЗакінчується термін: {товар}, партія {lot | «без номера»} — {q} {од.}, до {dd.MM.yyyy}.\n{url}»; `bucket 0`: «… Прострочено: …»
+- `shortage`: «Склад · {заклад}\nНестача при списанні на послугу: {товар} — бракує {q} {од.}. Поповніть залишок або проведіть інвентаризацію.\n{url}»
+- `digest`: «Склад: {n} нових сповіщень\n• {заклад}: мало — {a}, термін — {b}, нестача — {c}\n…\n{url}»
+
+#### 32.24.6 Прапори й вимикачі
+
+| Прапор | Де | Увімкнено лише якщо | Вимкнено → |
+|---|---|---|---|
+| `Inventory:TelegramOwnerAlertsEnabled` | backend | значення `true` (без регістру); відсутній / порожній / будь-що інше — **вимкнено** (дефолт — вимкнено, на відміну від `AutoConsumptionEnabled`) | `POST` → `403 telegram_alerts_disabled`; `GET` → `featureEnabled: false`; `DELETE`, `/stop`, `/status`, guard — **працюють**; `/start inv_` → «Функцію зараз вимкнено» (`rejected disabled`) |
+| `WORKER_INVENTORY_TELEGRAM_ENABLED` | worker | рядок `true` (без регістру) | немає побудови й відправки; прибирання п.6 працює; `pending` лишаються й скасовуються як старші за 24 год |
+| `Inventory:TelegramL3Approved` | backend | `true` | прод (поза `Development` і поза pre-L3 allowlist) при `TelegramOwnerAlertsEnabled=true` без цього ключа — помилка старту (технічний запобіжник «прод лише після L3», 2b-Q11) |
+| `Inventory:TelegramPreL3AllowedEnvironments` + `Inventory:TelegramPreL3TenantIds` | backend | список середовищ (staging) + tenant зі списку | (M1, **в роботі**) дозвіл на відправку без `L3Approved` лише для тестового tenant на staging; поза списком — правило прод |
+| `WORKER_INVENTORY_TELEGRAM_L3_APPROVED` | worker | `true` | (M1, **в роботі**) старт worker відмовляє, якщо прод-середовище + `WORKER_INVENTORY_TELEGRAM_ENABLED=true` без цього ключа (за образом `assertMarketingLegalGate`) |
+| `WORKER_INVENTORY_TELEGRAM_PRE_L3_TENANT_IDS` | worker | список tenant | (M1, **в роботі**) pre-L3 allowlist для staging; tenant поза списком при прод-правилах — відмова старту |
+
+**Аварійне вимкнення відправки = обидва прапори** `TelegramOwnerAlertsEnabled=false` **і** `WORKER_INVENTORY_TELEGRAM_ENABLED=false` (M2; runbook §2d). Прапор одного процесу не є вимикачем всієї відправки.
+
+Нові env worker (`.env.worker.example`): `WORKER_INVENTORY_TELEGRAM_ENABLED=false`, `WORKER_INVENTORY_TELEGRAM_QUIET_START=21`, `WORKER_INVENTORY_TELEGRAM_QUIET_END=8` (цілі 0–23, `START ≠ END`, інакше помилка старту), `WORKER_ADMIN_BASE_URL=` (лише `https://`, поза dev).
+
+#### 32.24.7 Приватність
+
+- **Зберігається:** `chat_id` (зашифровано + HMAC для пошуку), час згоди, версія тексту згоди, часи станів. **Не зберігається:** username, ім'я/прізвище Telegram, телефон, фото, окремий `from.id` (у приватному чаті = `chat_id`), вміст повідомлень службового чату (команди обробляються в пам'яті).
+- **Строки:** дані чату — до відв'язки з будь-якої причини (стирання в тому ж `UPDATE`); тіла службових повідомлень — 30 днів після фінального статусу; журнал подій (без даних чату) — весь строк tenant (2b-Q10).
+- **Видалення:** деактивація користувача (`UserAdminService`, у тій самій транзакції) і зміна ролі з owner → `revoked`; воркер п.2 — страховка. Tenant неактивний → воркер `revoked (tenant_inactive)`.
+- **Згода в потоці** (адмінка — чекбокс, бот — кнопка «Підтверджую»), чернетка `inv-tg-v1` (остаточний текст — юрист, L3):
+  > Ви вмикаєте службові сповіщення складу в Telegram від бота «{назва бота}». Ми збережемо ідентифікатор вашого чату Telegram у зашифрованому вигляді лише для надсилання цих сповіщень: заклад, товар, кількість, термін придатності. Дані клієнтів у сповіщеннях не надсилаються. Повідомлення передаються через сервіс Telegram. Вимкнути можна будь-коли в адмінці або командою /stop у боті — ідентифікатор чату буде видалено.
+- Відомий перетин: якщо власник раніше писав боту як клієнт, той самий `chat_id` уже є відкрито в `beauty_conversations.external_chat_id` (так зберігаються всі клієнтські чати). 2b його не видаляє.
+
+**Чекліст L3 для юриста / власника (архітектор не вирішує):**
+1. Правова підстава обробки `chat_id` власника (згода / виконання договору / законний інтерес) за ЗУ «Про захист персональних даних» (і GDPR, якщо застосовно); хто володілець (tenant) і розпорядник (платформа); чи покриває це чинний договір/оферта з tenant.
+2. Затвердити текст згоди `inv-tg-v1` (мова, посилання на політику конфіденційності, чи потрібна окрема згода на передачу через Telegram).
+3. Чи допустима передача комерційних даних tenant (назви товарів, залишки, нестачі) через Telegram (третя сторона, сервери поза Україною).
+4. Строки: дані чату до відв'язки; тексти 30 днів; журнал подій — строк tenant. Підтвердити або змінити.
+5. Чи можна в майбутньому поширити на не-owner співробітників (добровільність згоди в трудових відносинах).
+6. Чи потрібні зміни в політиці приватності / реєстрі операцій обробки / повідомлення Уповноваженого.
+7. Порядок виконання запиту суб'єкта на видалення (чи достатньо відв'язки + журналу без даних чату).
+8. **Строки й видалення (звіт TASK-898, п.4/п.7):** строки залежать від `WORKER_TENANT_IDS` (L2) і від вимкненого модуля (tenant поза списком не отримує прибирання); журнал подій append-only з FK RESTRICT — рядки не видаляються застосунком; процедура ручного видалення (DISABLE TRIGGER) — human gate. Підтвердити строк журналу (2b-Q10) з урахуванням права на видалення.
+9. **Текст згоди `inv-tg-v1` (звіт, п.2):** чернетка не згадує (а) що повідомлення може надійти протягом кількох хвилин після відключення (L5); (б) що клієнтська розмова власника лишається в inbox (I10). Потрібні формулювання юриста.
+10. **Ризик чужого акаунта (звіт, L1):** посилання прив'язки діє 15 хв і дає право прив'язати чат; якщо його прочитає інша особа, сповіщення підуть на чужий акаунт. Закрити підтвердженням/попередженням у адмінці або текстом згоди — рішення юриста/власника; у коді не вирішено.
+Результат — рішення власника, записане в ADR-025 §7.2 (L3 → закрито) і `Inventory:TelegramL3Approved=true` на gate G3.
+
+#### 32.24.8 API (`/api/beauty/inventory/telegram/link`; `{code, message, …extras}`; `Cache-Control: no-store`)
+
+Доступ: модуль `beauty_inventory` (вимкнено → `403 module_disabled`) для GET і POST; **DELETE — без `RequireModule`** (L2, §32.24.13 п.8, в роботі); **лише роль `owner`** — рольовий фільтр до прив'язки тіла (як L5, §32.26 D9), інакше `403 forbidden_role`; дія завжди над **своїм** `user_id` з JWT (жодного `userId` у запиті — IDOR неможливий).
+
+| Метод | Відповідь | Ліміт |
+|---|---|---|
+| GET | `200 TelegramLinkStatusDto` | загальний throttle |
+| POST | тіло `{consent: true, consentVersion: string, channelId?: uuid}` → `201 {linkId, deepLink, expiresAt}` | 5 / год на користувача → `429 rate_limited` + `Retry-After` |
+| DELETE | `204` (ідемпотентно; закриває `issued|claimed|active`) | загальний throttle |
+
+```
+TelegramLinkStatusDto { featureEnabled: bool,
+  state: "none" | "pending" | "awaitingConfirmation" | "active",   // issued | claimed | active
+  channel: {id, name} | null, expiresAt: datetime | null, claimedAt: datetime | null,   // claimedAt — L1, в роботі
+  activatedAt: datetime | null, lastDeliveryAt: datetime | null,
+  lastRevoke: {reason: RevokeReason, at: datetime} | null,         // останній revoked за 30 днів, лише при state = none
+  consentVersion: "inv-tg-v1" }                                    // поточна версія для UI
+```
+Без `chat_id`, username, токена. Прострочений `issued` (`token_expires_at < now`) у `GET` показується як `state: none` (відхилення, §32.24.13 п.4). Вибір каналу: `channelId` не задано і активний Telegram-канал один → він; немає → `422 telegram_channel_unavailable`; кілька → `422 telegram_channel_required` з `extras.channels: [{id, name}]` (2b-Q13).
+
+| Статус | `code` | extras | Текст для UI (uk) |
+|---|---|---|---|
+| 403 | `telegram_alerts_disabled` | — | Сповіщення в Telegram поки недоступні |
+| 403 | `forbidden_role` | — | Лише власник може підключити Telegram-сповіщення |
+| 409 | `telegram_already_linked` | — | Telegram уже підключено. Спершу відключіть його |
+| 422 | `consent_required` | — | Підтвердьте згоду на обробку ідентифікатора чату |
+| 422 | `consent_version_outdated` | `currentVersion` | Текст згоди оновився — перегляньте його ще раз |
+| 422 | `telegram_channel_unavailable` | — | У салоні немає активного Telegram-бота. Підключіть його в розділі «Канали» |
+| 422 | `telegram_channel_required` | `channels` | Оберіть бота для сповіщень |
+| 404 | `channel_not_found` | — | Бота не знайдено |
+| 503 | `telegram_bot_unavailable` | — | Не вдалося зв'язатися з Telegram. Спробуйте пізніше |
+| 429 | `rate_limited` | — | Забагато спроб. Спробуйте пізніше |
+
+Логи backend: `staff_tg_link_issued link={id} user={id}`, `staff_tg_link_claimed link={id}`, `staff_tg_link_activated link={id}`, `staff_tg_link_revoked link={id} reason={code}`, `staff_tg_token_rejected channel={id} reason={code}`, `staff_tg_command_failed reason={code}`. Без chat id, токена, хешів, тексту.
+
+#### 32.24.9 UI (TASK-891, `beauty-admin-ui`)
+
+- Картка «Сповіщення складу в Telegram» на `/beauty/settings/notifications` (новий підрозділ налаштувань; видно лише owner при увімкненому модулі; посилання також з екрана `/beauty/inventory/alerts`).
+- Стани: `featureEnabled = false` → пояснення «Поки недоступно», кнопки підключення немає, але «Відключити» є, якщо `state ≠ none`; `none` → текст згоди (повністю, не в підказці), чекбокс (не відмічений за замовчуванням), кнопка «Підключити» неактивна до відмітки (з поясненням поряд); `pending` → «Відкрити Telegram» (`deepLink`, `target="_blank" rel="noopener noreferrer"`), «Діє до HH:mm», «Створити нове посилання»; `awaitingConfirmation` → «Підтвердьте в Telegram»; `active` → «Підключено {дата}», остання доставка, «Відключити» (діалог підтвердження); `lastRevoke` → банер за причиною (`bot_blocked` — «Бот заблоковано у Telegram — підключіть знову»).
+- Опитування `GET` кожні 5 с лише в `pending|awaitingConfirmation`, не довше `expiresAt`; зупинка при прихованій вкладці.
+- `deepLink` тримається лише в стані компонента (не в URL, `localStorage`, логах, аналітиці).
+- a11y (WCAG 2.2 AA): `<label>` для чекбокса, `aria-describedby` на текст згоди; `aria-live="polite"` лише на зміну стану (не на зворотний відлік); після зміни стану фокус на заголовок статусу; діалог — фокус-пастка, `Esc`, повернення фокуса; кнопки ≥ 24×24 px; стан не лише кольором.
+- Коди §32.24.8 у `errors.ts`; mock-адаптер (сценарії всіх станів і `lastRevoke`); vitest чистої логіки (мапінг станів, причин, кодів).
+
+#### 32.24.10 Тест-вимоги (2b)
+
+1. **Міграція (895):** Up → Down → Up; FORCE на 4 таблицях; CHECK форми стану (кожна недозволена комбінація відхиляється); часткові UNIQUE; append-only (b) (UPDATE/DELETE відхилено для app і worker); крос-tenant RLS; `schema-drift`, `staging-grants-sync`.
+2. **Прив'язка (890):** токен 32 байти, у БД лише хеш; TTL (межа 15 хв, `FakeTimeProvider`); повтор `/start` тим самим чатом → ідемпотентно, іншим чатом → відмова; токен іншого tenant/каналу/прострочений/використаний → однакова відповідь; паралельні `/start` двох чатів → один `claimed`; новий `POST` → попередній `replaced`; `active` → `409`; `iy` з чужого чату → відмова; `in` → дані чату стерто; ліміти спроб; прапор вимкнено → `403`, а `DELETE`/`/stop` працюють; `forbidden_role` для admin/deputy/specialist до розбору тіла; `consent_required`/`consent_version_outdated`; рядки `AuthzBaselineMatrixTests`.
+3. **Guard (890, реальна БД):** повідомлення будь-якого `kind` з прив'язаного чату → 0 рядків у `beauty_conversations`/`beauty_messages`, немає сигналу; `/start inv_…` з неприв'язаного чату → те саме; клієнтський чат поруч у тому ж пакеті обробляється як раніше; помилка guard → виняток на пакет; ack callback виконується.
+4. **Деактивація (890):** деактивація користувача / зміна ролі → `revoked`, дані чату `NULL`.
+5. **Worker (896, vitest з фейками + pg):** відбір (лише `open`, після активації, ≤ 24 год, scope); тихі години в різних timezone; поріг дайджесту 3; ліміт 6/год; дедуплікація (повторний запуск не дублює); `403` → відв'язка й скасування; `429 retry_after`; backoff і `failed` після 5; `channel_inactive` не відв'язує; прапор вимкнено → лише прибирання; прибирання прострочених токенів і 30-денне видалення; тексти: немає ПД клієнтів, цін, `appointment_id` (snapshot-тест), назви з керівними символами обрізано; клієнтські тести `HttpChannelSender` зелені без змін.
+6. **Frontend (891):** §32.24.9.
+
+#### 32.24.11 Задачі етапу 2b
+
+| Задача | Агент | Обсяг | Залежить |
+|---|---|---|---|
+| TASK-889 | project-architect | ADR-025 §12 + цей розділ | — → `API-CONTRACT-INVENTORY-V3`; **gate G1** |
+| TASK-895 | database-engineer (`beauty-schema`) | міграція 2b §32.24.2, EF, GRANT, `schema.sql`, тести п.1 | 889 + G1 → `ARTIFACT-INVENTORY-SCHEMA-V3` |
+| TASK-890 | integrations-developer (`channels-integrations`) | `IStaffChatGate` у `InboundIngestCore`, обробник команд і `iy|in`, токени, API §32.24.8, `getMe`, прапори, хук деактивації, тести п.2–4 | 895 → `ARTIFACT-INVENTORY-TG-LINK-API` |
+| TASK-896 | backend-developer (`beauty-worker-jobs`) | `pollInventoryTelegram`, `sendTelegramText`, тексти, env, тести п.5 | 895 |
+| TASK-891 | frontend-developer (`beauty-admin-ui`) | §32.24.9, mock → http | 889 + G1 (mock); 890 (http) |
+| TASK-897 | qa-engineer (`beauty-qa`) | таблиця відповідності §32.24, наскрізний сценарій у dev-боті, ручний чекліст | 890, 891, 896 |
+| TASK-898 | security-reviewer (`beauty-security`) | токен/replay/brute-force, guard fail-closed, RLS, GRANT, шифрування `chat_id`, логи, тексти без ПД | 897 |
+| TASK-899 | documentation-writer (`beauty-docs`) | `database.md`, runbook (прапори, gate, відкат), known-issues, ADR-025 §10 | 898 |
+
+DAG: 889 → [G1] → 895 → {890 ∥ 896}; 891 — mock після G1, http після 890 → 897 → 898 → 899. **Human gates:** G1 — схема 2b і 2b-Q1…Q4 (до 895); G2 — перша прив'язка реального Telegram-акаунта поза локальним dev (staging, тестовий tenant) і `TelegramOwnerAlertsEnabled=true` там — після 898; G3 — прод-вмикання (обидва прапори + `TelegramL3Approved`) — **лише після закриття L3**; G4 — мердж `integrate/*`.
+
+#### 32.24.12 Відкриті питання 2b (дефолти діють до відповіді людини)
+
+**Блокують старт (G1):**
+
+| # | Питання | Дефолт |
+|---|---|---|
+| 2b-Q1 | Відправка через окрему службову чергу `beauty_staff_notifications` замість `beauty_messages` (ADR-025 §2.9 казав «наявний outbox») | Окрема черга: `beauty_messages.conversation_id` обов'язковий → довелось би створювати розмову, видиму в inbox, аналітиці, ліміті частоти розсилок і lease ШІ. Патерн ADR-003 і транспорт `HttpChannelSender` збережено |
+| 2b-Q2 | Шифрувати `chat_id` співробітника (клієнтські зберігаються відкрито) | Так: AES-GCM + HMAC для пошуку, ключ каналів (новий секрет не потрібен) |
+| 2b-Q3 | Текст згоди `inv-tg-v1` | Чернетка §32.24.7 для dev; прод — текст юриста (L3) |
+| 2b-Q4 | Адресати | Лише owner; admin з `inventory.manage = all` — окремим рішенням після L3 п.5 |
+
+**Не блокують:**
+
+| # | Питання | Дефолт |
+|---|---|---|
+| 2b-Q5 | Поріг дайджесту / ліміт частоти | > 3 алертів за запуск → дайджест; ≤ 6 повідомлень/год на адресата |
+| 2b-Q6 | Тихі години | 21:00–08:00 за timezone закладу алерту |
+| 2b-Q7 | Налаштування за видами алертів | Немає в 2b; усі три види |
+| 2b-Q8 | Власник як клієнт у тому ж боті | Прив'язаний чат — лише службовий |
+| 2b-Q9 | Канал вимкнено / видалено | Прив'язки лишаються, відправка `failed (channel_inactive)`; видалення каналу має спершу відкликати прив'язки (FK RESTRICT) |
+| 2b-Q10 | Строк журналу подій і тіл повідомлень | Журнал — строк tenant; тіла — 30 днів |
+| 2b-Q11 | Технічний запобіжник `Inventory:TelegramL3Approved` поза Development | Так |
+| 2b-Q12 | Посилання в повідомленні | `WORKER_ADMIN_BASE_URL`; не задано → без посилання |
+| 2b-Q13 | Кілька Telegram-ботів у tenant | `channelId` обов'язковий у `POST` (`422 telegram_channel_required`) |
+| 2b-Q14 | Відкриті алерти на момент активації | Не надсилаються; у відповіді «Готово» — лише їх кількість |
+| 2b-Q15 | QR-код deep-link для входу з десктопа | Ні в 2b |
+
+#### 32.24.13 Фактичні відхилення від §32.24 (стан на 2026-11-19, TASK-899)
+
+Звірено з кодом гілки `feature/inventory-stage2b`. «В роботі» — виправлення TASK-890/891/896/897 за звітом TASK-898; після їх злиття таблиця оновлюється.
+
+| № | Розділ контракту | Очікувано (текст) | Факт / план | Статус |
+|---|---|---|---|---|
+| 1 | §32.24.3 п.2, §32.24.8 POST | ліміт 5 / год на користувача | Ліміт рахується **після валідації тіла** (`consent`, `consentVersion`, `channelId`); невалідний запит ліміт не витрачає | Прийнято як факт; оновити контракт або узгодити |
+| 2 | §32.24.2 (b) | подія `declined` у журналі | Відмова в боті пишеться як `revoked` з `reason = declined` (`StaffChatGate`); CHECK `event` містить `declined` без використання | Узгодити: прибрати `declined` з CHECK (міграція) або писати його |
+| 3 | §32.24.5 п.3 | відбір з фільтром «заклад у scope адресата» | Воркер **не фільтрує за scope закладу**: адресат — лише owner (усі заклади), тож результат однаковий | Відхилення; фільтр додати до розширення на інші ролі (2b-Q4) |
+| 4 | §32.24.8 GET | `state` з чотирьох станів | Прострочений `issued` показується як `none` | Факт (пункт 1 таблиці §32.24.8 не описує `expired`) |
+| 5 | §32.24.2 `Down` | дозволений, видаляє 4 таблиці | `Down` **відмовляє** за історії (`inventory stage2b history exists`) | Захисний варіант; контракт виправлено |
+| 6 | §32.24.3 п.2 | пересланий `/start inv_` приймається як звичайний | (L1, в роботі) відхилення пересланого; причина `forwarded` **не входить** у CHECK `rejected` журналу — потрібна міграція (рішення database-engineer) | В роботі, потребує рішення |
+| 7 | §32.24.5 п.7 | логи `inventory_tg_*` | Фактичні імена `inventory_telegram_*` (контракт виправлено п.7 вище) | Вирівняно |
+| 8 | §32.24.8 DELETE | доступ з `module_disabled` | (L2, в роботі) DELETE без `RequireModule`, лише owner | В роботі |
+| 9 | §32.24.4 `/status` | текст зі станом прапора | (M2, в роботі) нейтральний текст без стану прапорів | В роботі |
+| 10 | §32.24.8 GET | без `claimedAt` | (L1, в роботі) `claimedAt` у DTO | В роботі |
+| 11 | §32.24.6 | запобіжник лише `Inventory:TelegramL3Approved` (backend) | (M1, в роботі) pre-L3 ключі staging і worker-запобіжник `WORKER_INVENTORY_TELEGRAM_L3_APPROVED` | В роботі |
+| 12 | §32.24.4 | відповіді бота без обмеження частоти | (L3, в роботі) `svc-reply:{channel}:{chat}` для відповідей на підроблені callback і неприв'язані чати | В роботі |
+| 13 | §32.24.4 | `/start inv_` одразу в клієнтський потік ні | (QA-1, QA-2, в роботі) нормалізація форми команди; повторна перевірка чату в пакеті | В роботі |
+| 14 | §32.24.4 | після активації — тиша | (L1, в роботі) попередження в чаті після активації, що розмова службова | В роботі |
+
+Перевірка назв ключів у коді (TASK-899, на момент запису): `Inventory:TelegramOwnerAlertsEnabled`, `Inventory:TelegramL3Approved`, `WORKER_INVENTORY_TELEGRAM_ENABLED` — є; pre-L3 ключі і `WORKER_INVENTORY_TELEGRAM_L3_APPROVED` — ще не в коді.
+
+### 32.25 Відкриті питання етапу 2a
+
+| # | Питання | Дефолт у цьому контракті |
+|---|---|---|
+| 2a-Q1 | Технічний збій кроку списання: візит завершується без списання (лише лог `Error`). Показувати це в адмінці окремим видом сповіщення? | Ні в 2a (лише лог); новий `kind` — зміною CHECK пізніше |
+| 2a-Q2 | Чи вважати пару «низькою», якщо рядка `beauty_stock_levels` немає (товар ще не надходив у заклад)? | Ні: лише пари з рівнем |
+| 2a-Q3 | Строк зберігання `resolved` сповіщень | Без очищення в 2a |
+| 2a-Q4 | Стан «прочитано» спільний для tenant чи персональний | Спільний (як inbox) |
+| 2a-Q5 | Сповіщення про прострочену партію (`bucket 0`) поза порогами 30/14/7 | Так, додано як `bucket 0` |
+
+### 32.26 Фактичні відхилення етапу 2a і виправлення за security-review (v0.36.1, 2026-11-19, TASK-894)
+
+Редакція v0.36.1 фіксує, що зроблено в коді (TASK-883…888, 892). Звірено з кодом; де код відрізняється від v0.36 — відхилення нижче є чинною поведінкою. Джерело — `docs/reviews/security-review-inventory-stage2a-2026-11.md`; ID знахідок — M1, L1, L2, L5 (виправлено в TASK-893), L3, L4 (у роботі).
+
+**Фактичні відхилення від тексту v0.36 (чинні):**
+
+| # | Тема | v0.36 | Фактично (код) |
+|---|---|---|---|
+| D1 | Неактивний товар у нормі (§32.16) | `product_inactive` | `422 product_not_for_salon_use` з `line` (неактивний і `sale` дають один код) |
+| D2 | `GET /service-materials` | повертає кожну послугу | послугу **без видимих наборів** для scope не повертає (набір поза scope або порожній для закладу не показується) |
+| D3 | `GET /alerts?locationId=` поза scope | scope → `404 alert_not_found` | `404` за правилом §32.2 для заклада в query (заклад поза scope не розкривається) |
+| D4 | Ключі дедуплікації (§32.19) | `low_stock:{loc}:{product}` з датою | `low_stock:{locationId}:{productId}:{localDate}`; `expiring:{batchId}:{bucket}`; `shortage:{operationId}:{productId}`. Ключ `low_stock` містить локальну дату закладу — повтор того самого дня не створює другого сповіщення |
+| D5 | Технічний збій складового кроку (§32.18) | `SAVEPOINT` на п.6 | `SAVEPOINT` до читань (п.5); крім того, складовий крок має `lock_timeout` (див. п.5 вище): очікування блокування понад ліміт — `55P03`, складовий крок відкочується, візит `completed` |
+| D6 | Вимикач `Inventory:AutoConsumptionEnabled` (§32.18 п.1) | `false` вимикає | **будь-яке значення, крім `true` (без урахування регістру), вимикає** (L1, виправлено в TASK-893). Відсутній ключ — увімкнено (за замовчуванням); присутнє порожнє значення теж вимикає. Попередня реалізація вважала нерозпізнане значення (`0`, `off`, `no`) увімкненим — це помилка |
+| D7 | Порядок блокувань (§32.18 п.7) | «товари FOR SHARE → рівні» | рівні `FOR UPDATE` → товари `FOR SHARE` → налаштування `FOR SHARE` (як в етапі 1; I1) |
+| D8 | Модульний гейт автосписання (§32.18 п.2) | RLS | явний фільтр `tenant_id` і порівняння `lower(module)` (L2, виправлено в TASK-893); винесено в `InventoryModuleGate` |
+| D9 | Перевірка ролі owner/admin на зміну норм (§32.16, §32.21) | сервісна перевірка після прив'язки тіла | рольовий фільтр на PUT/DELETE норм до прив'язки тіла: deputy отримує `403 forbidden_role`, а не `400/422` на некоректний JSON (L5, виправлено в TASK-893) |
+
+**Інші факти, що не змінюють контракт:** `shortage_quantity` без верхньої межі `MaxLevel` (переповнення практично недосяжне; I4); складовий крок не викликає `SaveChangesAsync` — лише raw SQL / `ExecuteUpdate`, `ChangeTracker.Clear()` у catch не відкидає незбережені зміни (I5, інваріант коментарем у коді); `LockLevelsAsync` створює рядки з `quantity = 0` до вставки заголовка (I6, 2a-Q2); `canEditInventoryNorms` у UI не перевіряє роль (I7, лише UX); `GET /service-materials` без пагінації (I8, обсяг обмежений); для `scope.All` чужий `locationId` у фільтрі сповіщень → 200 з порожнім списком (I9, без витоку); тести автосписання — `SkippableFact` (I10): CI має запускати з `BEAUTY_TEST_REQUIRE_DB=1`.
+
+**Вирівнювання з рішенням «тихе пропускання»:** технічний збій складового кроку не блокує візит (2a-Q1, прийнятий ризик, I3). Компенсація — лог `inventory_consumption_failed` (Error) і процедура в runbook (інвентаризація, §2b runbook).
+
+**Виправлено в TASK-893 (раніше відкладені):** L3 — воркер ковтав помилки закладу без логу; тепер лог `inventory_alerts_location_failed tenant={id} location={id} errorCode={code}` (без ПД) і `tenant=` у підсумковому логу. L4 — GRANT воркера звужено: `GRANT UPDATE (status, resolved_at, updated_at) ON beauty_staff_alerts` і колонковий `SELECT (id, tenant_id, is_active, min_stock)` на `beauty_products` (без `purchase_price`); обидва файли (`deploy/staging/db/grants.sql`, `scripts/dev/setup-db.ps1`) синхронно.
+
+### 32.26 Роздрібна ціна товару (v0.38, 2026-11-20, `API-CONTRACT-INVENTORY-V4`)
+
+Рішення користувача (human gate G1 схеми): роздрібна ціна винесена з етапу 3 в етап 1.x; **перевизначення ціни по закладах — етап 3** (тут не робиться).
+
+- **Схема:** `beauty_products.sale_price numeric(12,2) NULL`, CHECK `ck_beauty_products_sale_price` (`sale_price IS NULL OR sale_price BETWEEN 0 AND 1000000`, як `purchase_price`). Одна мережева ціна на tenant. Міграція `20261120084056_beauty_inventory_sale_price` (ADD COLUMN NULL; Down = DROP COLUMN, дані цін втрачаються — прийнято). Воркер колонку не читає (колонковий GRANT без змін).
+- **DTO:** `salePrice: number|null` у `ProductDto`/`ProductDetailDto` (список, деталі, by-barcode; завжди присутнє в JSON, `null` для `salon_use` і старих продажних товарів без ціни). Запит: `salePrice?: number` у `ProductRequest` (POST/PUT `/products`).
+- **Видимість і права:** `salePrice` бачать усі з `inventory.view` (це не собівартість), змінює `inventory.manage = all` (як решта каталогу). `purchasePrice` лишається за `inventory.costs` — права не змішуються. Нових маршрутів немає.
+- **Обов'язковість:** `purpose` = `sale|both` → `salePrice` обов'язкове (не `null`), `0..1000000`, ≤ 2 знаків (`0` допустимо — узгоджено з `purchasePrice`); відсутнє → `422 sale_price_required`, поза діапазоном/точністю → `422 invalid_price`. `purpose` = `salon_use` → значення ігнорується, зберігається `NULL` (зміна `sale|both` → `salon_use` обнуляє ціну). PUT — повна заміна (на відміну від `purchasePrice`, злиття з наявним немає).
+- **Існуючі дані:** продажні товари без ціни лишаються `NULL` і читаються без помилок; при першому PUT такого товару ціну треба вказати (інакше `sale_price_required`). Зміна `isActive` через повний PUT теж вимагає ціни.
+- Ідемпотентність, журнал операцій, залишки (`ProductRef`) і воркер не змінено.
+
+### 32.27 Дерево категорій товарів (v0.39, 2026-11-20, `API-CONTRACT-INVENTORY-V5`)
+
+Рішення користувача (human gate G1 схеми). Раніше `beauty_products.category` — вільний текст (≤ 100) із datalist на фронті. Тепер додається дерево категорій (до 3 рівнів); **стара текстова `category` лишається без змін** (не мігрується й не видаляється; прибирання — окремою задачею), дерево стартує **порожнім**.
+
+- **Схема:** `beauty_product_categories` (`id`, `tenant_id`, `parent_id NULL` = корінь, `name varchar(100)`, `sort_order int` за замовч. 0, `is_archived bool` за замовч. false, `created_at`, `updated_at`; RLS ENABLE+FORCE+`tenant_isolation`). Композитний FK `(tenant_id, parent_id)` → та сама таблиця, `ON DELETE RESTRICT`; CHECK імені (`btrim` 1..100) і `parent_id <> id`. Унікальний індекс `ux_beauty_product_categories_name (tenant_id, COALESCE(parent_id, nil-uuid), lower(name))` (корінь теж унікальний). `beauty_products.category_id uuid NULL` + композитний FK `(tenant_id, category_id)` → категорії, `RESTRICT`, частковий індекс. Міграція `20261120085617_beauty_inventory_product_categories` (ADD TABLE + ADD COLUMN NULL; Down = DROP — дані дерева втрачаються, **Down відмовляє** `RAISE EXCEPTION 'product categories exist'`, якщо в таблиці є рядки). GRANT: app-роль покрита `ALL TABLES`; воркеру доступ не потрібен.
+- **Права/доступ:** клас `[RequireModule beauty_inventory]` (вимкнено → `403 module_disabled`); читання `inventory.view ≥ own`; усі зміни `inventory.manage = all` (як каталог товарів; specialist-пресет → `403 forbidden_role`, deputy/admin/owner можуть). Записи під throttle `Inventory:WritePerUserPerMinute` (`429 rate_limited`), `Cache-Control: no-store`. Чужий/неіснуючий id (інший tenant) → `404 category_not_found` (IDOR). Зміни логуються як `inventory_catalog_changed entity=category` (окремого журналу змін довідники складу не мають).
+- **Маршрути** (`/api/beauty/inventory`):
+
+| Метод | Шлях | Тіло | Відповідь |
+|---|---|---|---|
+| GET | `/categories?includeArchived=false` | — | `200 {items: CategoryDto[]}` — плоский список усіх вузлів, порядок: `parentId` (корені першими), `sortOrder`, `name`; за замовч. без архівних |
+| POST | `/categories` | `{name, parentId?, sortOrder?}` | `201 CategoryDto` |
+| PUT | `/categories/{id}` | `{name, sortOrder?}` | `200 CategoryDto` — перейменування (+порядок); `parentId` у тілі ігнорується; без `sortOrder` порядок лишається |
+| PUT | `/categories/{id}/move` | `{parentId?, sortOrder?}` | `200 CategoryDto` — `parentId` = `null`/відсутній → у корінь; без `sortOrder` лишається |
+| POST | `/categories/{id}/archive` · `/unarchive` | — | `200 CategoryDto` (ідемпотентно) |
+| DELETE | `/categories/{id}` | — | `204`; `409 category_not_empty`, якщо є підкатегорії (у т.ч. архівні) або товари (у т.ч. архівні/неактивні); інакше фізичне видалення |
+
+- **`CategoryDto`:** `{id, parentId: guid|null, name, sortOrder, isArchived, productCount, childCount}`; `productCount` — прямі товари (усі), `childCount` — прямі підкатегорії (усі, у т.ч. архівні). Списки без архівних (`includeArchived=false`) **можуть містити вузли, чий батько архівний і тому не повернутий** — клієнт трактує такі як корені (або бере `includeArchived=true` для керування деревом).
+- **Валідація/коди:** `name` після `trim` 1..100 → інакше `422 invalid_name`; `sortOrder` ∈ −1 000 000..1 000 000 → `422 invalid_sort_order`; глибина ≤ 3 (корінь = 1; для move враховується висота всього піддерева) → `422 category_depth`; нащадок/сам вузол як новий батько → `422 category_cycle`; дубль імені під тим самим батьком без регістру (у межах tenant, корінь — окрема група) → `409 category_name_taken`; > 500 категорій на tenant → `422 category_limit`; батько для POST/move не знайдений (у т.ч. чужий) → `404 category_not_found`; **створення/переміщення під архівного батька → `422 category_archived`** (залишити вузол у тому ж архівному батьку, змінивши лише `sortOrder`, можна). Порядок перевірок для маршрутів з `{id}`: права → існування `{id}` (404) → валідація тіла → правила дерева. Зміни дерева серіалізуються advisory-блокуванням tenant (гонки не обходять глибину/цикл/ліміт).
+- **Архівування:** ховає категорію з вибору у формі (за замовч. список без архівних); товари зберігаються; **каскаду немає** — діти лишаються (видимі) під архівним батьком, їх архівують окремо.
+- **Товар:** `ProductDto`/`ProductDetailDto` + `categoryId: guid|null` і `categoryPath: string|null` (`"Волосся › Фарби"`, корінь → лист, роздільник ` › `; обчислюється на читанні, для архівних категорій теж повертається); старе `category` (текст) — як було. `ProductRequest.categoryId?`: `null`/відсутній → без категорії (PUT — повна заміна, як `salePrice`); не знайдена в tenant → `422 category_not_found`; архівна → `422 category_archived` (**але** товар, що вже в архівній категорії, редагується з тим самим `categoryId`). Текстове `category` у запиті підтримується як раніше. Фільтра списку товарів за `categoryId` поки немає.
+- **Зворотна сумісність:** `GET /categories` раніше повертав `{items: string[]}` (текстові категорії); тепер повертає вузли дерева. Старий список перенесено на `GET /products/categories` (та сама відповідь і права).
+- Нові коди помилок: `category_not_found` (404; 422 у запиті товару), `category_archived`, `category_depth`, `category_cycle`, `category_limit`, `invalid_sort_order` (422), `category_name_taken`, `category_not_empty` (409).
+
+## §33. Замовлення товарів клієнтами (ADR-026) (v0.41, 2026-11-20, `API-CONTRACT-PRODUCT-ORDERS-V1`, реалізовано етап 3a: TASK-901…905; QA/security і прод-вмикання — відкриті)
+
+Джерело рішень — **ADR-026** (`.claude/docs/adr/ADR-026-product-orders-mobile.md`, статус `proposed`; схема §33.15 чекає human gate). При розбіжності діє ADR; зміна семантики — новим ADR. Розділ **самодостатній для мобільного клієнта**: §33.1–§33.12 описують усе, що потрібно для реалізації застосунку, без читання інших розділів. §33.13+ — CRM, схема, склад, воркер, тести.
+
+- **Обсяг:** етап 3a складу — каталог товарів закладу для клієнта, замовлення гостем, резерв 15 хв, онлайн-оплата карткою (mock), самовивіз, видача й повернення в CRM. Не входить: доставка, касовий продаж, override цін по закладах, ПРРО, ПДВ, знижки, повернення після видачі (ADR-026 §2.1).
+- **Адитивно змінює:** §32.3 (CHECK типів руху/операції + `sale_return`, колонка `product_order_id`), §32.6 (`OperationSummaryDto.productOrderId`), §5/§9 (`beauty_payments` і `IPaymentService`, §33.16). Інші розділи не змінюються; нових ключів прав (§30.2) немає.
+- **Споживачі:** мобільний застосунок (`mobile/`, окрема команда), TASK-901…908 (§33.20).
+- **Дельта v0.42 (2026-11-21, ADR-027, `proposed`):** зображення товарів. `PublicProductDto` отримує адитивні поля `imageUrl` і `images` (§33.5), версія контракту — **`API-CONTRACT-PRODUCT-ORDERS-V1.1`** (minor, `MinAppVersion` без змін). CRM-маршрути фото, роздача файлів, схема `beauty_product_images` і поля `ProductDto`/`ProductDetailDto` (§32.6) описані в **§33.22**.
+- **Статус (v0.41):** реалізовано бекенд (міграція `20261120122321_beauty_product_orders`, `IPaymentService.ChargeAsync(PaymentCharge)` + `MockPaymentService`, P1–P5, CRM-маршрути), воркер `beauty.product-orders-expire`, CRM-екран (mock і http). Відкрито: TASK-906 (QA), TASK-907 (security-review), TASK-908 (цей документ, runbook — виконано частково на v0.41). Прод-вмикання — окремий gate (ADR-026 §7 п.5).
+
+**Уточнення реалізації (v0.41).** Код — джерело істини для відхилень нижче; вони доповнюють і, де сказано, замінюють текст §33.1–§33.17 та §33.19–§33.20 (зміна семантики — ADR, тут лише уточнення):
+
+1. **CRM-список (§33.13):** `number` приймається лише як ціле > 0, інакше `422 invalid_number` (не `invalid_range`). Якщо задано `number` без `from`/`to`, дата-фільтр за замовчуванням (30 діб) **не застосовується**.
+2. **Скасування оплаченого (CRM, §33.16):** збій повернення → `402 refund_failed`, claim `refund_started_at` знімається, замовлення лишається `paid`, склад без змін. Якщо повернення успішне, а транзакція БД зірвалася — замовлення лишається з `refund_started_at` (відображається як `refundInProgress = true`); повторний cancel після `PaymentStaleSeconds` доводить операцію до кінця (повтор `RefundAsync` з тим самим `paymentId` не списує вдруге).
+3. **Скасування неоплаченого:** (а) заявлена оплата (`paymentInProgress`) → `409 payment_in_progress` (для завислої оплати — `reconcile-payment`); (б) CRM-cancel закритого або простроченого замовлення → `409 order_closed`; публічний P5 на простроченому лишається `409 order_expired` (§33.8); (в) P5 на замовленні, скасованому персоналом, → `409 cannot_cancel` (як і для оплаченого).
+4. **Scope (CRM):** замовлення поза manage-scope, але в межах view-scope → `404 product_order_not_found` (не `403`); поза view-scope — теж `404`.
+5. **reconcile-payment (§33.13):** при виконанні спроби відповідь — `200 ProductOrderDto` з поточним станом. Коди `409 nothing_to_reconcile` (немає оплати в процесі) і `409 payment_in_progress` (оплата свіжіша за `PaymentStaleSeconds`) зберігаються як у коді; клієнт не повинен трактувати reconcile як завжди-`200`.
+6. **Порядок P2 (§33.6):** формат `Idempotency-Key`, honeypot і перевірка форми (п. 2–5) виконуються **до** пошуку повтору за ключем; captcha/integrity (п. 6) — після пошуку повтору, як і раніше; кроки 7–11 виконуються під advisory-lock tenant.
+7. **Оплата (§33.16, п. 4):** перехід платежу `pending → paid` фіксується **окремою короткою транзакцією** до фіналізації (`sale`, рівні, замовлення). Якщо фіналізація не відбулася, reconcile дозавершує її без повторного списання.
+8. **Воркер (§33.17):** `closed_at = reservation_expires_at`; час — `ctx.now()`; закриття пачками ≤ 500, до 20 пачок за один запуск; лог `product_orders_expire tenant=… expired=n stuck=n` (рівень Warning при `stuck > 0`); задача `beauty.product-orders-expire`.
+9. **ПД у CRM (§33.13):** `phone` (повний) — лише за `clients.contacts = full`, інакше `phoneMasked`; `clientId` — лише за `clients.view = all` і якщо клієнта прив'язано.
+10. **Frontend CRM (§33.13) і журнал складу (§33.14):** чипи статусу: `open` (за замовч.), `усі`, `видані`, `скасовані`, `повернені`, `прострочені`; журнал руху показує операції `sale` і `sale_return` (з посиланням на замовлення).
+
+**Прод-запобіжник і вмикання (уточнення §33.2–§33.3).** Запобіжник спрацьовує **лише** в середовищі `Production` або невизначеному: `ProductOrders:Enabled=true` + зареєстрований `MockPaymentService` → помилка старту. У `Development` і `Staging` mock дозволено. Блокери прод-вмикання: реальний провайдер (A3, ADR окремо), ПРРО (L1), ПДВ (L2), оферта (P3), gate 5 (ADR-026 §7).
+
+### 33.1 Загальне (публічний API)
+
+- **База:** `{API}/api/public/{tenantSlug}`; `tenantSlug` і `locationId` клієнт отримує з каталогу закладів (`GET /api/public/resolve/{publicCode}`, `POST /api/public/locations/nearby|search` → `PublicLocationRefDto`, §29.2).
+- **Без автентифікації** (без JWT, без cookie). JSON camelCase, `Content-Type: application/json; charset=utf-8`. Ліміт тіла запиту — 8 КБ (`[RequestSizeLimit]`; коректний клієнт його не досягає: 20 рядків ≈ 2 КБ).
+- **Помилка:** `{ "code": "snake_case", "message": "англ. текст для логів", ...extras }`. Клієнт показує текст **за `code`** (§33.11), а не `message`. Невідомий `code` → загальний текст «Щось пішло не так. Спробуйте пізніше».
+- **Типи:** `uuid` — рядок; гроші — JSON number, ≤ 2 знаки після коми, у гривнях **з ПДВ** (не покладатися на кількість знаків у серіалізації: `420`, `420.0` і `420.00` — те саме); кількість — ціле число; моменти — ISO-8601 UTC (`2026-11-20T10:15:00Z`); показувати в часовій зоні закладу (`timezone` з `PublicLocationRefDto`).
+- **Заголовки запиту** (кожен запит):
+
+| Заголовок | Значення | Обов'язковий |
+|---|---|---|
+| `Accept` | `application/json` | так |
+| `X-Booking-Client` | `ios` \| `android` (web — `web` або без заголовка) | так для застосунку (§29.4) |
+| `X-App-Version` | версія застосунку, `1.4.0` | так для застосунку |
+| `Idempotency-Key` | 16..128 символів `A-Za-z0-9._:-` (рекомендовано UUID v4) | лише `POST /product-orders` (§33.6) |
+| `X-Client-Integrity` | токен Play Integrity / App Attest | лише `POST /product-orders`, коли сервер у режимі `enforce` для ios/android (§29.5); в MVP режим `none` — заголовок можна не слати |
+| `X-Captcha-Token` | токен captcha (або поле `captchaToken` у тілі) | лише web, коли увімкнено (§29.5) |
+
+- **Заголовки відповіді:** усі маршрути §33 — `Cache-Control: no-store`; маршрути з токеном — ще `Referrer-Policy: no-referrer`; повтор ідемпотентного запиту — `Idempotent-Replayed: true`; `429` — `Retry-After: <секунди>`.
+- **Порядок перевірок** (детермінований): rate limit (`429`) → версія застосунку (`426`) → tenant (`404 not_found` / `403 tenant_suspended`) → вмикання (`404 product_orders_disabled`, §33.2) → тіло й заголовки (`422`) → бізнес-правила (`404/409/402/422`).
+- **Токен замовлення** `publicToken` — 43 символи base64url. Це **єдиний ключ доступу** до замовлення: зберігати в захищеному сховищі (Keychain / EncryptedSharedPreferences), не логувати, не відправляти в аналітику/краш-репорти, не вставляти в URL інших сервісів. У шляху передається як є (символи base64url URL-безпечні).
+
+### 33.2 Доступність функції (вмикання)
+
+Замовлення доступні, лише коли для tenant увімкнено модуль `beauty_inventory` **і** на сервері `ProductOrders:Enabled=true` (у prod — вимкнено до вибору платіжного провайдера й ПРРО; ADR-026 §2.2).
+
+| Відповідь | Коли | Що робить застосунок |
+|---|---|---|
+| `404 product_orders_disabled` | функцію вимкнено (модуль або прапор) — на каталозі, створенні, оплаті, скасуванні | **сховати** розділ «Товари» закладу (кешувати відповідь на 10 хв на `tenantSlug`); для створеного замовлення — показати «Замовлення товарів тимчасово недоступні» |
+| `404 not_found` | невідомий slug, у tenant вимкнено онлайн-запис, зіпсований slug; **для маршрутів з токеном — також невідомий/чужий/зіпсований токен** | заклад недоступний; для токена — прибрати замовлення з локального списку |
+| `403 tenant_suspended` | tenant призупинено | «Заклад тимчасово не приймає замовлення», без технічних деталей |
+| `426 upgrade_required` | ios/android з `X-App-Version` нижче мінімальної (§29.4) — на **будь-якому** публічному маршруті | блокуючий екран «Оновіть застосунок» з кнопкою в магазин |
+
+`GET /product-orders/{publicToken}` працює **навіть коли функцію вимкнено** (лише читання): клієнт бачить свої замовлення.
+
+### 33.3 Конфігурація (сервер; клієнт отримує потрібні значення з каталогу)
+
+| Ключ | За замовч. | Діапазон | Призначення |
+|---|---|---|---|
+| `ProductOrders:Enabled` | відсутній = **вимкнено** | лише `true` (без регістру) вмикає; будь-що інше вимикає | загальний вимикач; у `Production` з `MockPaymentService` значення `true` → **помилка старту** |
+| `ProductOrders:ReservationMinutes` | `15` | 5..60 | TTL резерву від створення |
+| `ProductOrders:PaymentStaleSeconds` | `120` | 30..900 | після цього оплата «в процесі» вважається завислою й може бути перевірена повторно (§33.7) |
+| `ProductOrders:MaxPaymentAttempts` | `5` | 1..10 | спроб оплати на замовлення |
+| `ProductOrders:MaxPendingPerPhone` | `2` | 1..10 | активних неоплачених замовлень на телефон у tenant |
+| `ProductOrders:MaxCreatesPerPhonePerHour` | `5` | 1..50 | створень на телефон за годину (будь-який статус) |
+| `ProductOrders:MaxCreatesPerLocationPerHour` | `60` | 0..1000 (`0` = вимкнено) | створень у заклад за годину |
+| `ProductOrders:MaxOrderTotal` | `50000` | 1..1000000 | максимальна сума замовлення, грн |
+
+Константи: ≤ 20 рядків; кількість у рядку — ціле 1..10; ≤ 500 товарів у каталозі закладу. Невалідне значення ключа → помилка старту. Rate limit і захист — спільні з публічним записом (`PublicBooking:RateLimit:*`, `PublicBooking:Protection:*`, `PublicBooking:MinAppVersion:*`, §29.5–§29.7).
+
+### 33.4 Публічні маршрути (`/api/public/{tenantSlug}`)
+
+| # | Метод | Шлях | Rate-limit (на IP, хв) | Тіло | Успіх |
+|---|---|---|---|---|---|
+| P1 | GET | `/locations/{locationId}/products` | `public-read` 120 | — | `200 PublicProductCatalogDto` |
+| P2 | POST | `/product-orders` | `public-write` 10 | `CreateProductOrderRequest` + `Idempotency-Key` | `201 {publicToken, order}`; повтор → `200` + `Idempotent-Replayed: true` |
+| P3 | GET | `/product-orders/{publicToken}` | `public-token` 30 | — | `200 PublicProductOrderDto` |
+| P4 | POST | `/product-orders/{publicToken}/pay` | `public-write` 10 | `{}` | `200 {order}` |
+| P5 | POST | `/product-orders/{publicToken}/cancel` | `public-write` 10 | `{}` | `200 {order}` |
+
+Ліміти IP **спільні** з публічним записом (той самий лічильник `public-write` для записів і замовлень). Перевищення → `429 rate_limited` + `Retry-After`.
+
+### 33.5 DTO (публічні)
+
+```ts
+type Unit = "pcs" | "ml" | "g" | "l" | "kg" | "pack";          // шт, мл, г, л, кг, уп
+type OrderStatus = "pending_payment" | "paid" | "fulfilled" | "cancelled" | "expired" | "refunded";
+type CloseReason = "client" | "staff" | "expired" | "stock_unavailable";
+
+interface PublicProductDto {
+  id: string;                 // uuid товару
+  name: string;               // 1..200
+  unit: Unit;
+  price: number;              // роздрібна ціна за одиницю, грн, з ПДВ, > 0
+  categoryPath: string | null;// "Волосся › Догляд" (корінь → лист, роздільник " › "), null = без категорії
+  inStock: boolean;           // у цьому закладі можна замовити щонайменше 1 одиницю зараз
+  // V1.1 (ADR-027, §33.22), адитивно. Сервер до V1.1 цих полів не віддає: відсутнє поле / null трактувати як «немає фото» / [].
+  imageUrl?: string | null;   // абсолютний URL прев'ю (400 px) першого фото галереї; null = фото немає
+  images?: PublicProductImageDto[]; // уся галерея за порядком CRM; сервер V1.1 завжди віддає масив (можливо порожній)
+}
+
+interface PublicProductImageDto {  // V1.1
+  url: string;                // абсолютний URL, довша сторона ≤ 1600 px, image/webp
+  thumbUrl: string;           // абсолютний URL, довша сторона ≤ 400 px, image/webp
+  width: number; height: number; // розмір варіанта url (для пропорцій плейсхолдера)
+}
+
+interface PublicProductCatalogDto {
+  location: { id: string; name: string; address: string | null };
+  currency: "UAH";
+  reservationMinutes: number; // 15
+  maxLines: number;           // 20
+  maxQuantityPerLine: number; // 10
+  items: PublicProductDto[];  // сортування: categoryPath (null в кінці, без регістру), name (без регістру), id
+  truncated: boolean;         // true, якщо товарів > 500 (віддано перші 500)
+}
+
+interface CreateProductOrderRequest {
+  locationId: string;
+  customer: { name: string; phone: string };     // name 2..100 після trim; phone — див. §33.6
+  lines: { productId: string; quantity: number }[]; // 1..20 рядків, productId без повторів, quantity — ціле 1..10
+  expectedTotal?: number;     // сума, яку бачив клієнт; розбіжність → 409 price_changed
+  captchaToken?: string;      // лише web
+  website?: string;           // honeypot для web-форм: має бути відсутнім або ""
+}
+
+interface PublicProductOrderLineDto {
+  productId: string; name: string; unit: Unit;    // знімок на момент замовлення
+  quantity: number; unitPrice: number; lineTotal: number;
+}
+
+interface PublicProductOrderDto {
+  number: number;             // №1042 — показати клієнту для видачі
+  status: OrderStatus;        // ЕФЕКТИВНИЙ статус (§33.9)
+  location: { id: string; name: string; address: string | null };
+  lines: PublicProductOrderLineDto[];
+  total: number; currency: "UAH";
+  createdAt: string;
+  reservationExpiresAt: string | null; // лише для pending_payment
+  paidAt: string | null; fulfilledAt: string | null;
+  closedAt: string | null;             // для cancelled | expired | refunded
+  closeReason: CloseReason | null;     // для cancelled | expired | refunded
+  refundAmount: number | null;         // лише refunded (= total у V1)
+  paymentInProgress: boolean;          // оплату розпочато, результат ще не зафіксовано
+  paymentAttemptsLeft: number;
+  canPay: boolean;                     // показувати кнопку «Оплатити»
+  canCancel: boolean;                  // показувати кнопку «Скасувати»
+}
+```
+
+У відповідях **немає** імені й телефону клієнта, id клієнта, внутрішніх id замовлення/платежу, кількостей на складі, закупівельних цін. Нових полів у V1 не додається без підвищення версії контракту; клієнт має **ігнорувати невідомі поля** (сумісність уперед). **V1.1** (ADR-027) додає лише `PublicProductDto.imageUrl` і `images` (§33.22.3): адитивно й nullable, клієнт V1 працює без змін.
+
+**Приклад P1:**
+```http
+GET /api/public/salon-x/locations/7d1c5a9e-3b0f-4c55-9a51-0b8c2d3e4f10/products
+X-Booking-Client: ios
+X-App-Version: 1.4.0
+```
+```json
+{
+  "location": { "id": "7d1c5a9e-3b0f-4c55-9a51-0b8c2d3e4f10", "name": "Salon X Поділ", "address": "вул. Сагайдачного, 10" },
+  "currency": "UAH", "reservationMinutes": 15, "maxLines": 20, "maxQuantityPerLine": 10,
+  "items": [
+    { "id": "b3f0a1c2-1111-4a6b-8c9d-0e1f2a3b4c5d", "name": "Шампунь відновлювальний 250 мл", "unit": "pcs", "price": 420.00, "categoryPath": "Волосся › Догляд", "inStock": true },
+    { "id": "c4a1b2d3-2222-4b7c-9d0e-1f2a3b4c5d6e", "name": "Маска для волосся 200 мл", "unit": "pcs", "price": 650.50, "categoryPath": "Волосся › Догляд", "inStock": false },
+    { "id": "d5b2c3e4-3333-4c8d-0e1f-2a3b4c5d6e7f", "name": "Крем для рук", "unit": "pcs", "price": 199.00, "categoryPath": null, "inStock": true }
+  ],
+  "truncated": false
+}
+```
+Помилки P1: `404 location_not_found` (заклад не існує в tenant, неактивний, або `locationId` не uuid), §33.2.
+
+**Приклад P2:**
+```http
+POST /api/public/salon-x/product-orders
+Idempotency-Key: 6f1c2f7e-8b4a-4e3d-9c21-5a7b8c9d0e1f
+X-Booking-Client: ios
+X-App-Version: 1.4.0
+Content-Type: application/json
+```
+```json
+{ "locationId": "7d1c5a9e-3b0f-4c55-9a51-0b8c2d3e4f10",
+  "customer": { "name": "Олена", "phone": "067 123 45 67" },
+  "lines": [ { "productId": "b3f0a1c2-1111-4a6b-8c9d-0e1f2a3b4c5d", "quantity": 2 },
+             { "productId": "d5b2c3e4-3333-4c8d-0e1f-2a3b4c5d6e7f", "quantity": 1 } ],
+  "expectedTotal": 1039.00 }
+```
+`201`:
+```json
+{ "publicToken": "Qm9vS3Rva2VuRXhhbXBsZU9ubHlOb3RSZWFsMDEyMzQ1Ng",
+  "order": {
+    "number": 1042, "status": "pending_payment",
+    "location": { "id": "7d1c5a9e-3b0f-4c55-9a51-0b8c2d3e4f10", "name": "Salon X Поділ", "address": "вул. Сагайдачного, 10" },
+    "lines": [
+      { "productId": "b3f0a1c2-1111-4a6b-8c9d-0e1f2a3b4c5d", "name": "Шампунь відновлювальний 250 мл", "unit": "pcs", "quantity": 2, "unitPrice": 420.00, "lineTotal": 840.00 },
+      { "productId": "d5b2c3e4-3333-4c8d-0e1f-2a3b4c5d6e7f", "name": "Крем для рук", "unit": "pcs", "quantity": 1, "unitPrice": 199.00, "lineTotal": 199.00 } ],
+    "total": 1039.00, "currency": "UAH",
+    "createdAt": "2026-11-20T10:00:00Z", "reservationExpiresAt": "2026-11-20T10:15:00Z",
+    "paidAt": null, "fulfilledAt": null, "closedAt": null, "closeReason": null, "refundAmount": null,
+    "paymentInProgress": false, "paymentAttemptsLeft": 5, "canPay": true, "canCancel": true } }
+```
+
+**Приклад P4 (успіх):** `POST /api/public/salon-x/product-orders/{publicToken}/pay`, тіло `{}` → `200 { "order": { ..., "status": "paid", "paidAt": "2026-11-20T10:02:11Z", "reservationExpiresAt": null, "canPay": false, "canCancel": false } }`.
+
+**Приклад P4 (відмова картки):** `402`
+```json
+{ "code": "payment_failed", "message": "Card payment failed.",
+  "order": { "number": 1042, "status": "pending_payment", "reservationExpiresAt": "2026-11-20T10:15:00Z", "paymentAttemptsLeft": 4, "canPay": true, "canCancel": true, "...": "..." } }
+```
+
+### 33.6 Створення замовлення (P2)
+
+**Порядок перевірок:**
+1. §33.1 (429 → 426 → tenant → `product_orders_disabled`).
+2. Тіло розбирається (`422 invalid_request` — не JSON, не той тип полів).
+3. `Idempotency-Key`: відсутній → `422 idempotency_key_required`; не відповідає формату → `422 invalid_idempotency_key`. Ключ уже є в tenant: те саме канонічне тіло → **`200`** з тим самим `{publicToken, order}` (поточний стан замовлення) і `Idempotent-Replayed: true`; інше тіло → `422 idempotency_key_reused`. Паралельні запити з одним ключем → одне замовлення, решта `200`. Ключ діє без строку в межах tenant. Канонічне тіло: `locationId`, `customer.name` (trim), нормалізований телефон, рядки, відсортовані за `productId`, `expectedTotal`.
+4. Honeypot: непорожнє `website` → `422 invalid_request` (нічого не створюється).
+5. Форма: `customer.name` 2..100 після trim, без керівних символів → `422 invalid_name`; телефон → `422 invalid_phone`; `lines` порожній → `422 invalid_lines`, > 20 → `422 too_many_lines`; повтор `productId` → `422 duplicate_line`; `quantity` не ціле або поза 1..10 → `422 invalid_quantity`; `expectedTotal` < 0 або > 2 знаків → `422 invalid_expected_total`. Помилки рядків мають `line` (0-based індекс).
+6. Captcha (web) / integrity (ios/android) за режимом §29.5 → `422 captcha_failed` / `422 integrity_failed`. Повтор з тим самим `Idempotency-Key` їх не повторює (п.3 раніше).
+7. Заклад: не існує в tenant / неактивний → `404 location_not_found`.
+8. Товари: кожен має існувати в tenant, бути активним, `purpose ∈ sale|both`, мати ціну > 0 і не бути вимкненим у закладі; інакше `422 product_unavailable` з `productIds: string[]` (усі непридатні разом).
+9. Сума рядків за поточними цінами > `MaxOrderTotal` → `422 order_total_too_large`.
+10. `expectedTotal` передано і ≠ поточній сумі → `409 price_changed` з `total` (актуальна сума).
+11. Транзакція: advisory-блокування tenant → ліміти (на заклад за годину, активні неоплачені на телефон, створення на телефон за годину; перевищення → `422 order_limit_reached`) → `FOR UPDATE` рівнів складу пар (заклад, товар) за зростанням `product_id` → наявність `available ≥ quantity` для кожного рядка; нестача → `422 insufficient_stock` з `productIds: string[]` (**без** кількостей; клієнт показує «немає потрібної кількості») → номер, токен, вставка замовлення й рядків → `201`.
+
+**Телефон** нормалізується до E.164 (як публічний запис): приймаються `+CC…`, `00CC…`, `0XXXXXXXXX` (10 цифр → `+38…`), `CC…` (11..15 цифр); пробіли, дужки, дефіси ігноруються; решта → `422 invalid_phone`.
+
+**Сервер ігнорує** в тілі будь-які поля статусу, ціни, клієнта, джерела. Ціна рядка = поточна роздрібна ціна (знімок), сума рахується сервером. Email і згода на маркетинг не приймаються. Картка клієнта в CRM створюється/знаходиться за телефоном **лише після успішної оплати**.
+
+**Резерв:** від створення до `reservationExpiresAt` (= `createdAt + reservationMinutes`) обрані кількості недоступні іншим клієнтам. Після цього неоплачене замовлення стає `expired`, резерв знімається автоматично.
+
+### 33.7 Оплата (P4)
+
+Тіло V1 — `{}` (у dev/staging оплата — **mock**: дані картки не вводяться; реальний провайдер змінить крок оплати новою версією контракту, і стара версія застосунку отримає `426`, ADR-026 §4). **Mock для QA:** якщо сума замовлення має копійки `.13` (напр. `100.13`), mock відхиляє оплату → `402 payment_failed`.
+
+| Результат | Відповідь | Стан замовлення |
+|---|---|---|
+| оплачено | `200 {order}` | `paid` |
+| уже оплачено раніше (повтор після втраченої відповіді) | `200 {order}` + `Idempotent-Replayed: true` | `paid` / `fulfilled` |
+| картку відхилено | `402 {code: "payment_failed", order}` | `pending_payment`, спробу витрачено; повтор — поки `canPay` |
+| товар зник під час оплати (заклад списав) | `409 {code: "stock_unavailable", order}` | `refunded` (`closeReason = stock_unavailable`, `refundAmount = total`) **або**, якщо повернення ще не підтверджене, `pending_payment` з `paymentInProgress = true` |
+| оплата вже йде (паралельний запит, < 120 с) | `409 {code: "payment_in_progress", order}` | без змін |
+| час резерву минув | `409 {code: "order_expired", order}` | `expired` |
+| спроби вичерпано | `422 {code: "payment_attempts_exceeded", order}` | `pending_payment` до закінчення резерву |
+| замовлення закрите (скасоване тощо) | `409 {code: "order_closed", order}` | без змін |
+| невідомий токен | `404 not_found` | — |
+
+**Провайдер monobank (ADR-028, §33.23):** при `Payments:Provider=monobank` успішний P4 відповідає `200 {order, paymentUrl}` - замовлення `pending_payment` з `paymentInProgress = true`; клієнт відкриває `paymentUrl` (лише https) і далі опитує P3. Повторний P4 до `PaymentStaleSeconds` -> `409 payment_in_progress`; після - reconcile за статусом рахунку (`payment_failed`, якщо рахунок `failure|expired`). Поле `paymentUrl` відсутнє з mock.
+
+Гарантії сервера: не більше одного списання грошей на замовлення; якщо гроші списано, замовлення гарантовано стане `paid` або `refunded` (повтор `POST /pay` після `PaymentStaleSeconds` або дія адміністратора завершує завислу оплату). **Застосунок не повторює `/pay` наосліп** після мережевої помилки — спершу `GET` (§33.10, крок D).
+
+### 33.8 Скасування клієнтом (P5)
+
+Лише неоплачене замовлення (`pending_payment`, без оплати в процесі). Тіло `{}`.
+- успіх → `200 {order}` зі статусом `cancelled`, `closeReason = "client"`; резерв знято;
+- уже скасоване клієнтом → `200 {order}` + `Idempotent-Replayed: true`;
+- оплачене / видане / повернуте → `409 {code: "cannot_cancel", order}` (скасувати оплачене може лише заклад);
+- оплата в процесі → `409 payment_in_progress`; минув час → `409 order_expired`; функцію вимкнено → `404 product_orders_disabled`.
+
+### 33.9 Статуси й що показувати
+
+**Ефективний статус:** сервер віддає `expired`, щойно минув `reservationExpiresAt` неоплаченого замовлення без оплати в процесі (навіть якщо фонове закриття ще не відпрацювало). Час для відображення — з відповіді сервера; не порівнювати з годинником пристрою для зміни статусу, лише для підказки «до HH:MM».
+
+| `status` | Умова | Текст (uk, пропозиція; остаточний — у content-шарі застосунку) | Дії |
+|---|---|---|---|
+| `pending_payment` | `paymentInProgress = false` | «Очікує оплати. Товар зарезервовано до {HH:MM}» | «Оплатити» (`canPay`), «Скасувати» (`canCancel`) |
+| `pending_payment` | `paymentInProgress = true` | «Оплата обробляється…» | «Оновити» |
+| `paid` | — | «Оплачено. Заберіть у закладі {name}, {address}. Покажіть номер №{number}» | — |
+| `fulfilled` | — | «Видано {дата}» | — |
+| `cancelled` | `closeReason = client` | «Ви скасували замовлення» | «Замовити знову» |
+| `cancelled` | `closeReason = staff` | «Заклад скасував замовлення» | «Замовити знову» |
+| `expired` | — | «Час на оплату минув, резерв знято» | «Замовити знову» (заново з каталогу) |
+| `refunded` | `closeReason = staff` | «Заклад скасував замовлення. {refundAmount} ₴ повернуто на картку (зарахування залежить від банку)» | — |
+| `refunded` | `closeReason = stock_unavailable` | «Товар закінчився під час оплати. {refundAmount} ₴ повернуто на картку» | «Замовити знову» |
+
+«Замовити знову» = перейти в каталог закладу з попередніми товарами в кошику (наявність перевіряється заново).
+
+### 33.10 Послідовність екранів і викликів (мобільний клієнт)
+
+**A. Заклад → розділ «Товари».** Після вибору закладу (`resolve`/`nearby`/`search`) застосунок викликає P1.
+- `200` → показати розділ; згрупувати за `categoryPath` (null → «Інше»); `inStock = false` → «Немає в наявності», кнопка «Додати» неактивна. Кількість залишку не показується (її немає в API).
+- `404 product_orders_disabled` → розділ **не показувати** (кеш 10 хв); інші коди — §33.2.
+
+**B. Кошик** (локально, лише один заклад; зміна закладу — підтвердження й очищення). Обмеження з P1: ≤ `maxLines` позицій, кількість 1..`maxQuantityPerLine`. Ціни в кошику — з останньої відповіді P1; при відкритті кошика старше 10 хв — повторити P1.
+
+**C. Оформлення.** Поля: ім'я, телефон (маска `+380`). Показати суму, заклад з адресою й текст «Оплата карткою онлайн. Самовивіз із закладу. Товар резервується на {reservationMinutes} хв після оформлення». Кнопка «Оформити і оплатити».
+- `Idempotency-Key` = новий UUID v4 **при відкритті екрана оформлення**; повтор після мережевої помилки / `5xx` / тайм-ауту — **з тим самим ключем і тим самим тілом**; будь-яка зміна полів чи кошика → новий ключ.
+- `201`/`200` → **одразу** зберегти `{tenantSlug, publicToken, number, createdAt, locationName}` у захищене сховище («Мої замовлення»), очистити кошик → крок D (автоматично викликати P4).
+- `422 insufficient_stock` → позначити `productIds` у кошику «Немає потрібної кількості», оновити P1, повернути в кошик.
+- `422 product_unavailable` → прибрати `productIds` з кошика з поясненням, оновити P1.
+- `409 price_changed` → оновити P1, показати нову суму (`total`), попросити підтвердити (новий ключ).
+- `422 order_limit_reached` → «Забагато незавершених замовлень. Оплатіть або скасуйте попередні в "Мої замовлення"».
+- `422 invalid_name|invalid_phone` → помилка під полем; `422 captcha_failed|integrity_failed` → «Не вдалося перевірити застосунок. Спробуйте пізніше»; `429` → «Забагато спроб, зачекайте {Retry-After} с».
+
+**D. Оплата.** P4 з `{}`; тайм-аут клієнта 30 с.
+- `200` → екран «Оплачено» (§33.9 `paid`).
+- `402 payment_failed` → «Оплата не пройшла. Спробуйте ще раз» + «Оплатити ще раз» (поки `canPay`), показати «Резерв до {HH:MM}».
+- `409 stock_unavailable` → екран статусу (`refunded` або «Оплата обробляється»).
+- `409 order_expired` → «Час на оплату минув» + «Замовити знову».
+- `409 payment_in_progress` → опитування P3 (нижче).
+- `422 payment_attempts_exceeded` → «Вичерпано спроби оплати. Оформіть нове замовлення».
+- **Мережева помилка / тайм-аут / `5xx`:** **не** повторювати P4 одразу. Викликати P3: `paid` → успіх; `paymentInProgress = true` → опитувати P3 через 5, 10, 20, 40 с; якщо через 2 хв досі в процесі — **один** раз викликати P4 (сервер сам завершить завислу оплату); `canPay = true` → показати «Оплатити ще раз».
+
+**E. «Мої замовлення».** Список із захищеного сховища; деталь — P3 при відкритті й pull-to-refresh (фонового опитування немає, крім кроку D). `404 not_found` → прибрати з локального списку. Замовлення в термінальному статусі старше 90 днів застосунок може видалити локально.
+
+### 33.11 Коди помилок (публічні)
+
+| HTTP | `code` | Маршрути | Extras | Текст для UI (uk, пропозиція) |
+|---|---|---|---|---|
+| 402 | `payment_failed` | P4 | `order` | Оплата не пройшла. Спробуйте ще раз |
+| 403 | `tenant_suspended` | усі | — | Заклад тимчасово не приймає замовлення |
+| 404 | `not_found` | усі (slug), P3–P5 (токен) | — | Не знайдено |
+| 404 | `product_orders_disabled` | P1, P2, P4, P5 | — | (сховати розділ) / Замовлення товарів тимчасово недоступні |
+| 404 | `location_not_found` | P1, P2 | — | Заклад недоступний |
+| 409 | `price_changed` | P2 | `total` | Ціни змінилися. Перевірте суму |
+| 409 | `stock_unavailable` | P4 | `order` | Товар закінчився під час оплати. Кошти повертаються |
+| 409 | `payment_in_progress` | P4, P5 | `order` | Оплата обробляється… |
+| 409 | `order_expired` | P4, P5 | `order` | Час на оплату минув |
+| 409 | `order_closed` | P4 | `order` | Замовлення вже закрите |
+| 409 | `cannot_cancel` | P5 | `order` | Оплачене замовлення може скасувати лише заклад |
+| 422 | `insufficient_stock` | P2 | `productIds` | Немає потрібної кількості деяких товарів |
+| 422 | `product_unavailable` | P2 | `productIds` | Деякі товари більше недоступні |
+| 422 | `order_limit_reached` | P2 | — | Забагато незавершених замовлень |
+| 422 | `order_total_too_large` | P2 | — | Сума замовлення завелика |
+| 422 | `payment_attempts_exceeded` | P4 | `order` | Вичерпано спроби оплати |
+| 422 | `captcha_failed`, `integrity_failed` | P2 | — | Не вдалося перевірити застосунок |
+| 422 | `idempotency_key_required`, `invalid_idempotency_key` | P2 | — | Технічна помилка. Спробуйте ще раз |
+| 422 | `idempotency_key_reused` | P2 | — | Замовлення вже надіслано з іншими даними. Оновіть екран |
+| 422 | `invalid_request`, `invalid_name`, `invalid_phone`, `invalid_lines`, `too_many_lines`, `duplicate_line`, `invalid_quantity`, `invalid_expected_total` | P2 | `line` (де застосовно) | тексти полів форми |
+| 426 | `upgrade_required` | усі | — | Оновіть застосунок |
+| 429 | `rate_limited` | усі | заголовок `Retry-After` | Забагато запитів. Зачекайте |
+| 5xx | — | усі | — | Сервіс тимчасово недоступний (повтор за правилами §33.10) |
+
+### 33.12 Ліміти й захист (зведення для клієнта)
+
+Rate limit за IP (IPv6 — /64): P1 120/хв, P3 30/хв, P2/P4/P5 разом 10/хв (спільно з публічним записом). Замовлення: ≤ 20 рядків, ≤ 10 шт у рядку, сума ≤ 50 000 грн, ≤ 2 неоплачених замовлення на телефон, ≤ 5 створень на телефон за годину, ≤ 60 на заклад за годину, ≤ 5 спроб оплати на замовлення, резерв 15 хв. Значення можуть змінюватися конфігурацією сервера — застосунок бере `maxLines`, `maxQuantityPerLine`, `reservationMinutes` з P1, а решту сприймає через коди помилок.
+
+### 33.13 Адмін-API CRM (`/api/beauty/inventory/product-orders`)
+
+Клас-рівень §32.5: `[Authorize(Staff)]` + `[RequireModule("beauty_inventory")]` + `inventory.view ≥ own`; `Cache-Control: no-store`; порядок фільтрів §30.5. Scope закладу — §32.2 (поза scope → `404 product_order_not_found`, `locationId` у query поза scope → `404 location_not_found`). «Лім.» — `Inventory:WritePerUserPerMinute`. **Від `ProductOrders:Enabled` CRM-маршрути не залежать** (вимкнення функції не блокує видачу й повернення вже оплачених).
+
+| Метод | Шлях | Право | Тіло / відповідь |
+|---|---|---|---|
+| GET | `/product-orders?status&locationId&from&to&number&cursor&take` | `inventory.view ≥ own` + scope | `{items: ProductOrderSummaryDto[], hasMore, nextCursor?}`; `status` ∈ `open` (за замовч. = ефективні `pending_payment`+`paid`) \| `pending_payment` \| `paid` \| `fulfilled` \| `cancelled` \| `expired` \| `refunded` \| `all` (фільтр за **ефективним** статусом); `from/to` за `createdAt`, за замовч. 30 діб, ≤ 366 (`422 invalid_range`); `number` — ціле > 0 (`422 invalid_number`), без `from`/`to` дата-фільтр за замовчуванням не застосовується (v0.41, п. 1); `number` — точний номер; сортування `created_at DESC, id DESC`; `take` 1..200 (50) |
+| GET | `/product-orders/counts` | `inventory.view ≥ own` | `{paid: number}` — оплачені до видачі в закладах scope, обмежено 1000 (бейдж «99+», опитування 60 с) |
+| GET | `/product-orders/{id}` | `inventory.view ≥ own` + scope | `ProductOrderDto` |
+| POST | `/product-orders/{id}/fulfill` | `inventory.manage ≥ own` + scope | `{}` → `200 ProductOrderDto` (`paid` → `fulfilled`); повтор на `fulfilled` → `200` noop; Лім. |
+| POST | `/product-orders/{id}/cancel` | `inventory.manage ≥ own` + scope | `{reason?: string ≤ 300}` → `200 {order: ProductOrderDto, refundAmount: number}`: неоплачене → `cancelled` (`closeReason = staff`, `refundAmount = 0`); `paid` → повернення 100% + `sale_return` → `refunded`; Лім. |
+| POST | `/product-orders/{id}/reconcile-payment` | `inventory.manage ≥ own` + scope | `{}` → `200 ProductOrderDto` з поточним станом (завершує завислу оплату, §33.16; v0.41 п. 5); `409 nothing_to_reconcile`, `409 payment_in_progress` — як у коді; Лім. |
+
+**Помилки:** `404 product_order_not_found`; `409 order_not_paid` (fulfill не з `paid`), `409 order_fulfilled` (cancel виданого — поза 3a), `409 order_closed` (cancel закритого), `409 payment_in_progress` (cancel/reconcile під час свіжої оплати, < `PaymentStaleSeconds`), `409 refund_in_progress` (fulfill/cancel під час повернення), `409 nothing_to_reconcile`; `402 refund_failed` (замовлення лишається `paid`, склад без змін); `422 invalid_reason`, `invalid_status`, `invalid_range`, `invalid_number`, `invalid_cursor`; `429 rate_limited`.
+
+```
+ProductOrderSummaryDto { id, number, status (ефективний), location: {id, name},
+                         customer: { name, phone?: string, phoneMasked?: string },   // phone лише за clients.contacts = full (§30.5)
+                         lineCount, itemCount (Σ quantity), total, currency,
+                         createdAt, reservationExpiresAt|null, paidAt|null, fulfilledAt|null,
+                         closedAt|null, closeReason|null, paymentInProgress, refundInProgress }
+ProductOrderDto        = ProductOrderSummaryDto & {
+                         lines: [{ product: ProductRef, name, unit, quantity, unitPrice, lineTotal }], // name/unit — знімок
+                         refundAmount|null, cancelNote|null,
+                         fulfilledBy: {id, name}|null, cancelledBy: {id, name}|null,
+                         clientId?: uuid,                     // лише за clients.view = all і якщо прив'язано
+                         payment: { status: "pending"|"paid"|"failed"|"refunded", attempts }|null,
+                         saleOperationId|null, returnOperationId|null, source: "web"|"ios"|"android" }
+```
+Цін закупівлі в DTO немає; суми замовлення бачать усі з `inventory.view` (роздрібні, як `salePrice`). Перегляд деталі ПД у лог не пише.
+
+**Frontend CRM (TASK-905):** пункт «Замовлення» в розділі «Склад» (`/beauty/inventory/orders`) з бейджем `counts.paid`; список з чіпами статусів (`open` за замовч., `усі`, `видані`, `скасовані`, `повернені`, `прострочені`) і закладів, пошук за номером; деталь (бокова панель): рядки, сума, клієнт (ім'я, телефон/маска), хронологія; дії «Видано» (підтвердження), «Скасувати й повернути {total} ₴» (діалог з причиною), «Перевірити оплату» (лише `paymentInProgress`); кнопки дій — лише за `canManage` закладу (`/scope`). Коди помилок — у `errors.ts` (`BY_CODE`). Mock-клієнт відтворює переходи статусів і `refund_failed`.
+
+### 33.14 Зміни наявних DTO складу (адитивно)
+
+- `OperationSummaryDto` + `productOrderId: uuid|null` (лише `sale|sale_return`). `GET /operations?kind=` приймає `sale|sale_return`; `GET /movements?type=` — `sale|sale_return`. UI: «Продаж (замовлення №{n})», «Повернення продажу».
+- `MovementDto.type` може бути `sale_return`.
+
+### 33.15 Схема (міграція `beauty_product_orders`, адитивна, без backfill даних; **human gate**)
+
+Конвенції §32.3 (`Base`/`TenantFk`, композитні FK `(tenant_id, x_id)`, текст + CHECK, `ck_/ix_/ux_`, гроші `numeric(12,2)`).
+
+**`beauty_product_orders`:**
+- `location_id uuid NOT NULL` (FK `beauty_locations` RESTRICT); `order_number integer NOT NULL` CHECK `> 0`, UNIQUE `ux_beauty_product_orders_number (tenant_id, order_number)` (генерується `max + 1` під advisory-блокуванням tenant у транзакції створення);
+- `public_token_hash varchar(64) NOT NULL`, UNIQUE `(tenant_id, public_token_hash)`; `idempotency_key_hash varchar(64) NOT NULL`, `idempotency_request_hash varchar(64) NOT NULL`, UNIQUE `(tenant_id, idempotency_key_hash)`;
+- `status varchar(16) NOT NULL DEFAULT 'pending_payment'` CHECK ∈ `pending_payment|paid|fulfilled|cancelled|expired|refunded`;
+- `source varchar(8) NOT NULL` CHECK ∈ `web|ios|android` (мітка `X-Booking-Client`, лише метрика);
+- `guest_name varchar(100) NOT NULL` CHECK `char_length(btrim(guest_name)) BETWEEN 2 AND 100`; `guest_phone varchar(16) NOT NULL` CHECK `guest_phone ~ '^\+[1-9][0-9]{7,14}$'`; `client_id uuid NULL` (FK `beauty_clients` RESTRICT; заповнюється при оплаті);
+- `total_amount numeric(12,2) NOT NULL` CHECK `> 0 AND <= 1000000`; `currency char(3) NOT NULL DEFAULT 'UAH'` CHECK `= 'UAH'`;
+- `reservation_expires_at timestamptz NOT NULL`; `payment_attempts smallint NOT NULL DEFAULT 0` CHECK `0..10`; `payment_started_at timestamptz NULL`; `refund_started_at timestamptz NULL`;
+- `payment_id uuid NULL` (FK `beauty_payments` RESTRICT — успішний платіж); `paid_at`, `fulfilled_at`, `closed_at timestamptz NULL`; `fulfilled_by_user_id`, `cancelled_by_user_id uuid NULL` (FK `users` RESTRICT); `close_reason varchar(24) NULL` CHECK ∈ `client|staff|expired|stock_unavailable`; `cancel_note varchar(300) NULL`; `refund_amount numeric(12,2) NULL`;
+- `created_at`, `updated_at`;
+- CHECK узгодженості: `ck_…_closed`: `(status IN ('cancelled','expired','refunded')) = (closed_at IS NOT NULL AND close_reason IS NOT NULL)`; `ck_…_expired`: `(status = 'expired') = (close_reason IS NOT DISTINCT FROM 'expired')`; `ck_…_cancelled`: `status <> 'cancelled' OR close_reason IN ('client','staff')`; `ck_…_refunded`: `status <> 'refunded' OR (close_reason IN ('staff','stock_unavailable') AND payment_id IS NOT NULL AND refund_amount = total_amount)`; `ck_…_refund_amount`: `refund_amount IS NULL OR status = 'refunded'`; `ck_…_paid`: `status NOT IN ('paid','fulfilled') OR (paid_at IS NOT NULL AND payment_id IS NOT NULL)`; `ck_…_fulfilled`: `(status = 'fulfilled') = (fulfilled_at IS NOT NULL AND fulfilled_by_user_id IS NOT NULL)`; `ck_…_payment_started`: `payment_started_at IS NULL OR status = 'pending_payment'`; `ck_…_refund_started`: `refund_started_at IS NULL OR status = 'paid'`;
+- індекси: `(tenant_id, created_at DESC, id DESC)`, `(tenant_id, location_id, created_at DESC, id DESC)`, `ix_…_pending (tenant_id, location_id) WHERE status = 'pending_payment'`, `ix_…_expiry (tenant_id, reservation_expires_at) WHERE status = 'pending_payment'`, `ix_…_paid (tenant_id, location_id) WHERE status = 'paid'`, `(tenant_id, guest_phone, created_at DESC)`, `(tenant_id, client_id) WHERE client_id IS NOT NULL`.
+
+**`beauty_product_order_lines`** (**append-only**):
+- `order_id` (FK `beauty_product_orders` RESTRICT), `line_no smallint NOT NULL` CHECK `1..20`, `product_id` (FK `beauty_products` RESTRICT), `product_name varchar(200) NOT NULL`, `unit varchar(8) NOT NULL` CHECK ∈ `pcs|ml|g|l|kg|pack`, `quantity integer NOT NULL` CHECK `1..10`, `unit_price numeric(12,2) NOT NULL` CHECK `> 0 AND <= 1000000`, `line_total numeric(12,2) NOT NULL` CHECK `line_total = unit_price * quantity`, `created_at`;
+- UNIQUE `(tenant_id, order_id, product_id)`, UNIQUE `(tenant_id, order_id, line_no)`; індекс `(tenant_id, product_id)`.
+
+**`beauty_payments`** (зміна): `appointment_id` → `NULL`; `product_order_id uuid NULL` (FK `beauty_product_orders` RESTRICT); CHECK `ck_beauty_payments_subject`: `num_nonnulls(appointment_id, product_order_id) = 1`; індекс `(tenant_id, product_order_id) WHERE product_order_id IS NOT NULL`. Для замовлень `method = 'card'`; рядок на кожну спробу (`pending → paid|failed`, `paid → refunded`). EF: `Payment.AppointmentId` → `Guid?`, `ProductOrderId Guid?`.
+
+**`beauty_stock_operations`** (зміна): `kind` CHECK + `sale_return`; `product_order_id uuid NULL` (FK RESTRICT); CHECK `ck_beauty_stock_operations_product_order`: `(kind IN ('sale','sale_return')) = (product_order_id IS NOT NULL)`; UNIQUE `ux_beauty_stock_operations_product_order (tenant_id, product_order_id, kind) WHERE product_order_id IS NOT NULL` (одна операція продажу й одна повернення на замовлення).
+
+**`beauty_stock_movements`** (зміна): `type` CHECK + `sale_return`; CHECK знака: `sale_return` → `quantity > 0` (решта без змін). `is_shortage` для `sale|sale_return` завжди `false` (наявний `ck_beauty_stock_movements_shortage` це вже гарантує).
+
+**RLS:** ENABLE + FORCE + `tenant_isolation` на двох нових таблицях; `DO`-блок перевірки FORCE. Нових політик і функцій немає.
+
+**GRANT** (у міграції не виконується; синхронно `scripts/dev/setup-db.ps1` і `deploy/staging/db/grants.sql`, тест `staging-grants-sync`):
+```sql
+-- Замовлення товарів (ADR-026): замовлення не видаляються; рядки замовлень append-only
+REVOKE DELETE ON beauty_product_orders FROM beautycrm_app;
+REVOKE UPDATE, DELETE ON beauty_product_order_lines FROM beautycrm_app;
+-- Воркер: лише косметичне закриття прострочених неоплачених (TTL) і підрахунок зависих оплат
+GRANT SELECT (id, tenant_id, status, reservation_expires_at, payment_started_at) ON beauty_product_orders TO beautycrm_worker;
+GRANT UPDATE (status, closed_at, close_reason, updated_at) ON beauty_product_orders TO beautycrm_worker;
+```
+Воркер не отримує доступу до рядків, платежів, клієнтів, складу.
+
+`worker/src/testing/schema.sql` перегенерувати (без BOM, LF). **Down:** `RAISE EXCEPTION`, якщо є рядки в `beauty_product_orders`, платежі з `product_order_id` або рухи/операції `sale|sale_return`; інакше повертає CHECK-и, `NOT NULL` на `appointment_id` і видаляє таблиці. Up → Down → Up на копії.
+
+### 33.16 Алгоритми (backend)
+
+**Наявність (P1, P2):** `available = Σ quantity непрострочених партій пари (expires_on IS NULL OR expires_on >= localToday закладу) − reserved`; `reserved = Σ quantity рядків замовлень закладу зі status = 'pending_payment' AND (reservation_expires_at > now OR payment_started_at IS NOT NULL)`. У P2 — під `FOR UPDATE` наявних рядків `beauty_stock_levels` (порядок `product_id` за зростанням); рядка немає → `available = 0`, рядок **не** створюється. P1 рахує те саме без блокувань одним запитом.
+
+**Ефективний статус:** `status = 'pending_payment' AND payment_started_at IS NULL AND reservation_expires_at <= now` → `expired` (єдина функція Application для публічного й CRM API і для фільтрів).
+
+**Створення (P2):** транзакція READ COMMITTED: `pg_advisory_xact_lock` за tenant (простір `product_orders`) → повторна перевірка ідемпотентного ключа → ліміти → блокування рівнів → наявність → `order_number = COALESCE(max, 0) + 1` → `INSERT` замовлення й рядків (знімки назви, одиниці, ціни) → commit. Токен: `base64url(HMAC-SHA256(PublicBooking:TokenKey, "product_order." + tenantId + "." + orderId))` (детермінований — повтор віддає той самий токен); у БД — `SHA-256(token)`.
+
+**Оплата (P4)** — ADR-026 §2.7 дослівно:
+1. claim: `UPDATE … SET payment_started_at = now, payment_attempts = payment_attempts + 1 WHERE id = $1 AND status = 'pending_payment' AND payment_started_at IS NULL AND reservation_expires_at > now AND payment_attempts < MaxPaymentAttempts` + `INSERT beauty_payments(product_order_id, amount = total, method = 'card', status = 'pending')`; 0 рядків → відповідь за станом (§33.7), або reconcile, якщо `payment_started_at < now − PaymentStaleSeconds`;
+2. `IPaymentService.ChargeAsync(new PaymentCharge(paymentId, PaymentPurpose.ProductOrder, orderId, total, "UAH"))` — **поза транзакцією**;
+3. відмова → платіж `failed`, `payment_started_at = NULL` → `402`;
+4. успіх → (а) окрема коротка транзакція: платіж `paid` (+`provider_payment_id`, `paid_at`) — v0.41 п. 7, reconcile дозавершує (б); (б) одна транзакція фіналізації: `SELECT … FOR UPDATE` замовлення; `FOR UPDATE` рівнів пар `(location_id, product_id)` за зростанням; на кожен рядок FEFO **без прострочених**; `INSERT` операції `kind = 'sale'` (`product_order_id`, `created_by_user_id NULL`, без хешів ідемпотентності) і рухів `sale` (−take, `batch_id`, `unit_cost` партії); партії й `level.quantity` −; `ResolveClientAsync(name, phone, phone_source = web_form)` → `client_id`; замовлення `paid`, `paid_at`, `payment_id`, `payment_started_at = NULL` → commit → `200`;
+5. FEFO не вистачає → rollback; окремо платіж `paid`; `RefundAsync(paymentId, total)`: успіх → замовлення `refunded` (`close_reason = stock_unavailable`, `closed_at`, `refund_amount = total`, `payment_id`, `payment_started_at = NULL`), платіж `refunded` → `409 stock_unavailable`; збій → стан лишається «в процесі», лог Error `product_order_compensation_failed` → `409 stock_unavailable` з `paymentInProgress = true`;
+6. **reconcile** (повтор P4 після `PaymentStaleSeconds` або CRM `reconcile-payment`): перехоплення `UPDATE … SET payment_started_at = now WHERE id = $1 AND payment_started_at = $old`; останній платіж замовлення `pending` → повторний `ChargeAsync` з **тим самим** `PaymentId` → п.3/п.4; `paid` → п.4 (FEFO) → за потреби п.5.
+
+**Скасування адміном оплаченого:** claim `UPDATE … SET refund_started_at = now WHERE status = 'paid' AND (refund_started_at IS NULL OR refund_started_at < now − PaymentStaleSeconds)` → `RefundAsync(payment_id, total)` (100%, без комісій §11) → збій: `refund_started_at = NULL`, `402 refund_failed` → успіх: транзакція `FOR UPDATE` замовлення → рівні → операція `kind = 'sale_return'` (`created_by_user_id` = актор) і для **кожного руху `sale`** цього замовлення рух `sale_return` `+|q|` з тим самим `batch_id` і `unit_cost`; `batch.quantity += |q|`, `level.quantity += |q|`; дефіцит не змінюється; платіж `refunded`; замовлення `refunded` (`close_reason = staff`, `cancelled_by_user_id`, `cancel_note`, `refund_amount = total`, `closed_at`, `refund_started_at = NULL`). Видача (`fulfill`) — умовний `UPDATE … WHERE status = 'paid' AND refund_started_at IS NULL`.
+**Скасування неоплаченого** (клієнт або адмін): `UPDATE … SET status = 'cancelled', close_reason = 'client'|'staff', closed_at = now WHERE status = 'pending_payment' AND payment_started_at IS NULL AND reservation_expires_at > now`; рівні не блокуються (зняття резерву лише збільшує доступність).
+
+**Порядок блокувань** (без циклів): advisory tenant → рівні (лише створення); замовлення → рівні → товари/налаштування `FOR SHARE` (оплата, повернення); рівні (операції складу, автосписання); воркер — лише рядки замовлень (`SKIP LOCKED`).
+
+**Інваріанти** (додаються до §32.17, перевіряють тести): (1) на замовлення ≤ 1 операція `sale` і ≤ 1 `sale_return`; (2) `paid|fulfilled` ⇔ є операція `sale`, `Σ |sale| за товаром = quantity рядка`; (3) `refunded` (staff) ⇒ рухи `sale_return` дзеркальні рухам `sale` (та сама партія, та сама кількість); (4) `refunded` (stock_unavailable) ⇒ операції `sale` немає; (5) ≤ 1 платіж `paid|refunded` на замовлення; (6) інваріанти §32.17 пар заклад×товар тримаються після кожного сценарію.
+
+**`IPaymentService`** — ADR-026 §2.7: `PaymentPurpose`, `PaymentCharge`, перевантажена `ChargeAsync(PaymentCharge)` з реалізацією за замовчуванням `not_supported`; `MockPaymentService`: успіх `mock_pay_{PaymentId:N}`, відмова для сум з копійками `.13`. Запобіжник старту: `Production`/невизначене середовище + `ProductOrders:Enabled=true` + зареєстровано `MockPaymentService` → виняток старту з поясненням.
+
+### 33.17 Воркер `pollProductOrders`
+
+- `worker/src/scheduler/pollers.ts`, реєстрація в `main.ts` як `beauty.product-orders-expire`, **раз на хвилину**; `PollContext.productOrdersEnabled` ← `WORKER_PRODUCT_ORDERS_ENABLED` (лише `true` без регістру; за замовчуванням вимкнено; `.env.worker.example`); модульний гейт `beauty_inventory` (аналог `isInventoryEnabled`); час — `ctx.now()`.
+- На tenant: `UPDATE beauty_product_orders SET status = 'expired', close_reason = 'expired', closed_at = reservation_expires_at, updated_at = now WHERE id IN (SELECT id … WHERE status = 'pending_payment' AND payment_started_at IS NULL AND reservation_expires_at <= now − interval '1 minute' ORDER BY reservation_expires_at LIMIT 500 FOR UPDATE SKIP LOCKED)`; пачки ≤ 500, не більше 20 пачок за один запуск (v0.41 п. 8); лічильник зависих: `status = 'pending_payment' AND payment_started_at < now − interval '30 minutes'`.
+- Лог: `product_orders_expire tenant={id} expired={n} stuck={n}` (`stuck > 0` → Warning). Без ПД, токенів, сум.
+- Вимкнений воркер **не порушує** коректності (ефективний статус і резерв рахуються за часом), лише залишає `pending_payment` у БД.
+
+### 33.18 Безпека, логи
+
+- Анонімні маршрути — лише P1–P5; tenant за slug (§12), RLS FORCE, композитні FK; нових політик і SECURITY DEFINER немає.
+- Токен: 256 біт, HMAC з контекстом `product_order.`, у БД SHA-256, однакова `404 not_found`; `no-store`, `no-referrer`; шлях з токеном не зберігати в access-логах проксі (§12).
+- `order_number` не приймається жодним публічним маршрутом.
+- ПД: публічні DTO без імені й телефону; у CRM телефон за `clients.contacts`, `clientId` за `clients.view = all`; клієнт CRM створюється лише після оплати; ім'я наявного клієнта не перезаписується.
+- Логи backend (без імені, телефону, токена, сум, `Idempotency-Key`): `product_order_created order={id} location={id} lines={n} source={web|ios|android} replayed={bool}`, `product_order_payment order={id} attempt={n} result={paid|failed|stock_unavailable|in_progress|reconciled|replayed}`, `product_order_compensation_failed order={id}` (Error), `product_order_fulfilled order={id} user={id}`, `product_order_cancelled order={id} by={client|staff} refund={bool}`, `product_order_refund_failed order={id} user={id}` (Warning). Тег Activity `beauty.product_order.result`.
+
+### 33.19 Тест-вимоги
+
+Час — лише `TimeProvider`/`FakeTimeProvider` і `ctx.now()`; без реального годинника.
+1. **Міграція (901):** Up → Down → Up; `Down` відмовляє за даних; FORCE на 2 таблицях; усі CHECK §33.15 (статус ↔ мітки, `num_nonnulls`, знак `sale_return`, `line_total`, E.164); UNIQUE (номер, токен, ключ, операція на замовлення); крос-tenant RLS; append-only рядків (42501 на `UPDATE`/`DELETE`), `DELETE` замовлень заборонено; колонкові GRANT воркера (SELECT інших колонок → 42501); `schema-drift`, `staging-grants-sync`.
+2. **Публічний API (902, HTTP на PostgreSQL):** вмикання (модуль off / прапор off / `"1"` / порожнє → `404 product_orders_disabled`; GET за токеном працює); `426` раніше за tenant; `403 tenant_suspended`; однакова `404 not_found` для чужого/зіпсованого токена; видимість (`salon_use`, без ціни, ціна 0, неактивний, вимкнений у закладі — приховано; `inStock` з урахуванням прострочених партій і резерву); набір полів DTO (немає ПД і кількостей — тест серіалізації); кожен код §33.11.
+3. **Ідемпотентність (902):** повтор → `200` + той самий токен і номер; інше тіло → `idempotency_key_reused`; паралельні повтори → одне замовлення; повтор не повторює captcha.
+4. **Гонки (902, реальна БД):** два паралельні P2 на останню одиницю → `201` + `422 insufficient_stock`; P2 і ручне списання паралельно → без дедлоку; два паралельні P4 → один Charge (лічильник фейку), другий `409 payment_in_progress`; P4 і P5 паралельно → рівно один виграє; P4 і воркер на межі TTL → узгоджений стан; adm cancel і fulfill паралельно → рівно один.
+5. **Оплата (902):** успіх (FEFO без прострочених, межа локальної півночі `Europe/Kyiv`; операція `sale`; клієнт прив'язаний/створений лише тут); `402` і повтор; вичерпання спроб; `order_expired`; нестача після списання → повернення 100% і `refunded/stock_unavailable`; збій повернення → `paymentInProgress`, reconcile; ін'єкція збою між Charge і фіналізацією → reconcile повторює Charge з тим самим `PaymentId` (фейк рахує одне списання) і доводить до `paid`; mock `.13` → `402`; prod-запобіжник старту.
+6. **CRM (903):** права (`inventory.view = own` бачить лише свої заклади; specialist не має дій → `403 forbidden_role {permission: "inventory.manage"}`); `phone`/`phoneMasked` за `clients.contacts`; `clientId` лише за `clients.view = all`; fulfill; cancel неоплаченого; cancel оплаченого → `sale_return` у ті самі партії, рівні відновлено, дефіцит не змінено; `refund_failed` → нічого не змінено; `order_fulfilled`; reconcile; `counts`; фільтр за ефективним статусом; рядки `AuthzBaselineMatrixTests`; `no-store`; ліміт запису.
+7. **Інваріанти (902/903):** §33.16 (1)–(6) після кожного сценарію 4–6, і randomized-тест етапу 1, розширений P2/P4/cancel.
+8. **Воркер (904):** закриває лише прострочені без оплати в процесі; `SKIP LOCKED`; ліміт 500; модуль/прапор вимкнено → нічого; лог без ПД; стан після воркера збігається з ефективним статусом API.
+9. **Регресія запису (902):** оплата й скасування запису з `beauty_payments.appointment_id` nullable працюють як раніше (наявні тести зелені).
+10. **Frontend CRM (905):** vitest чистої логіки (ефективний статус від переданого часу, доступність дій, бейдж «99+», мапінг кодів); гейтинг за модулем і правами.
+
+### 33.20 Задачі (орієнтовні ID; PM підтверджує)
+
+| Задача | Агент | Обсяг | Залежить / артефакти |
+|---|---|---|---|
+| TASK-900 | project-architect | ADR-026 + цей розділ | — → `API-CONTRACT-PRODUCT-ORDERS-V1`; **human gate схеми й ПД** |
+| TASK-901 | database-engineer (`beauty-schema`) | міграція §33.15, EF-сутності (`Payment.AppointmentId Guid?`), RLS FORCE, CHECK, GRANT/REVOKE в обох файлах, `schema.sql`, тести §33.19 п.1 | 900 + gate → `ARTIFACT-PRODUCT-ORDERS-SCHEMA` |
+| TASK-902 | backend-developer (`beauty-booking-api`) | `IPaymentService` (`PaymentCharge`) + mock + запобіжник; `ProductOrdersOptions`; `PublicProductOrdersController` (P1–P5); сервіс замовлень (наявність, створення, оплата, компенсація, reconcile, ефективний статус); складова фіналізація `sale` і `sale_return` (поруч з `EfBeautyStore.InventoryOps.cs`); тести п.2–5, 7, 9 | 901 → `ARTIFACT-PRODUCT-ORDERS-PUBLIC-API` |
+| TASK-903 | backend-developer | CRM-маршрути §33.13, `OperationSummaryDto.productOrderId`, фільтри `sale|sale_return`, тести п.6–7 | 902 (спільний сервіс) → `ARTIFACT-PRODUCT-ORDERS-CRM-API` |
+| TASK-904 | backend-developer (`beauty-worker-jobs`) | `pollProductOrders` §33.17, порт/фейк, env, тести п.8 | 901 |
+| TASK-905 | frontend-developer (`beauty-admin-ui`) | екран «Замовлення» + бейдж §33.13, mock → http, тести п.10 | 900 (mock); 903 (http) |
+| TASK-906 | qa-engineer (`beauty-qa`) | таблиця відповідності ADR-026/§33 → тести; наскрізні сценарії; ручний чекліст staging (mock `.13`, TTL, повернення, reconcile) | 902–905 |
+| TASK-907 | security-reviewer (`beauty-security`) | анонімна поверхня, токени, ліміти, carding, ідемпотентність оплати, компенсація, ПД, GRANT воркера, prod-запобіжник; звіт у `docs/reviews/` | 906 |
+| TASK-908 | documentation-writer (`beauty-docs`) | `database.md`, runbook (прапори, gate, ввімкнення на staging, reconcile, відкат), known-issues, статус ADR-026 | 907 |
+| (зовн.) | мобільна команда (`mobile/`) | клієнт P1–P5, екрани §33.9–§33.10 | `API-CONTRACT-PRODUCT-ORDERS-V1` (mock на своєму боці) → staging після 902 + gate 4 |
+
+DAG: 900 → [gate] → 901 → {902 ∥ 904} → 903 → 906 → 907 → 908; 905 — mock після 900, http після 903. Human gates: ADR-026 і схема; ПД гостя; міграція на staging/prod; `ProductOrders:Enabled=true` і `WORKER_PRODUCT_ORDERS_ENABLED=true` на staging; prod-продаж (провайдер A3, ПРРО L1, ПДВ L2, оферта P3); мердж `integrate/*`.
+
+### 33.21 Відкриті питання
+
+ADR-026 §9 (P1–P7). Дефолти цього контракту: P1 — без очищення ПД; P2 — повернення після видачі поза системою; P3 — блокує prod; P4 — лише бейдж; P5 — покупки не в картці клієнта; P6 — значення §33.3; P7 — потрібен `beauty_booking`. Зміна дефолту — правкою §33 до старту TASK-901/902.
+
+### 33.22 Зображення товарів (ADR-027, v0.42, 2026-11-21, `API-CONTRACT-PRODUCT-ORDERS-V1.1`; статус ADR — `accepted`, реалізовано в гілці (TASK-911…916); human gates G3–G7 відкриті)
+
+Джерело рішень — **ADR-027** (`.claude/docs/adr/ADR-027-product-images-and-file-storage.md`). Якщо цей розділ розходиться з ADR, діє ADR. Фактичні відхилення від реалізації (коди 413/415, семафори, таймаут, grace очищувача 7 днів для страй-варіантів, бюджет пам'яті) записані в ADR-027 §12 і в **§33.22.11**. Розділ адитивний: наявні поля, коди й маршрути §32/§33 не змінюються.
+
+#### 33.22.1 Обсяг і вмикання
+
+- Галерея фото товару: завантажує CRM (`inventory.manage = all`), читають CRM, публічний каталог P1 і мобільний застосунок. Файли лежать на диску сервера (docker volume), URL публічні без авторизації.
+- **Вмикання:** функція працює, лише якщо задано `Media:RootPath`. Без нього CRM-маршрути фото повертають `404 product_images_disabled`, DTO віддають `imageUrl = null`, `images = []`, а роздача віддає `404`. Модуль `beauty_inventory` потрібен для CRM-маршрутів (клас-рівень §32.5). Від `ProductOrders:Enabled` фото не залежать: P1 і так закритий цим прапором.
+
+#### 33.22.2 Конфігурація
+
+| Ключ | За замовч. | Діапазон | Призначення |
+|---|---|---|---|
+| `Media:RootPath` | відсутній = вимкнено | абсолютний шлях | тека тому. Якщо задано, при старті перевіряються існування й запис; провал = помилка старту |
+| `Media:PublicBaseUrl` | — (обов'язковий за наявності `RootPath`) | origin `https://…` без шляху (у Development дозволено `http`) | база абсолютних URL |
+| `Media:MaxUploadBytes` | `10485760` | 1048576..20971520 | тіло файлу |
+| `Media:MaxImagesPerProduct` | `8` | 1..20 | фото на товар |
+| `Media:MaxImagesPerTenant` | `5000` | 1..100000 | квота tenant-а |
+| `Media:MaxPixels` | `25000000` | 1000000..50000000 | ширина × висота джерела |
+| `Media:MaxConcurrentProcessing` | `1` | 1..4 | паралельні обробки на процес |
+| `Media:UploadsPerUserPerMinute` | `20` | 1..120 | rate limit upload за користувачем |
+| `Media:SweepMode` | `off` | `off` \| `dry-run` \| `delete` | очищувач сиріт (§33.22.7) |
+| `Media:MaxConcurrentUploads` | `3` | 1..16 | глобальний неблокувальний ліміт одночасних upload на процес до читання тіла; перевищення → `503 media_busy` (§33.22.11) |
+| `Media:PublicPermitPerMinute` | `600` | 1..100000 | ліміт `public-media` на IP за хвилину (/64 для IPv6) |
+
+Невалідне значення дає помилку старту. Старт також перевіряє бюджет пам'яті: `Media:MaxPixels × 8 × Media:MaxConcurrentProcessing ≤ 256 МБ`, інакше помилка старту. Константи: варіанти `400` і `1600` (довша сторона, без збільшення), WebP lossy q80, мінімальна сторона джерела 200 px, максимальна 10 000 px.
+
+#### 33.22.3 Публічний каталог (P1, дельта §33.5)
+
+`PublicProductDto` + `imageUrl: string | null` (= `thumbUrl` першого фото) і `images: PublicProductImageDto[]` (`{url, thumbUrl, width, height}`, порядок `sort_order, created_at, id`, не більше `MaxImagesPerProduct`). Сервер завжди віддає `width` і `height`; мобільний клієнт приймає їх як опціональні (`width?`, `height?`) і відкидає елементи з не-https URL. Обидва URL абсолютні: `{Media:PublicBaseUrl}/api/public/media/p/{key}-{400|1600}.webp`. Набір товарів, сортування, `truncated`, ліміт 500 і коди P1 не змінюються.
+
+**Вимоги до клієнта (мобільний):** поле відсутнє або `null` → «немає фото» (плейсхолдер); у списку показувати `imageUrl`, у деталі — галерею `images[].url`, а `thumbUrl` використовувати для мініатюр. Кешувати на диску без обмеження строку (`immutable`). Додаткових заголовків (`X-Booking-Client`, `X-App-Version`) запит зображення **не потребує**. Помилку `404` на зображенні показувати як плейсхолдер, без повторів. URL не будувати самостійно, брати лише з DTO.
+
+Приклад елемента P1:
+```json
+{ "id": "b3f0a1c2-1111-4a6b-8c9d-0e1f2a3b4c5d", "name": "Шампунь відновлювальний 250 мл", "unit": "pcs", "price": 420.00,
+  "categoryPath": "Волосся › Догляд", "inStock": true,
+  "imageUrl": "https://beauty.example.com/api/public/media/p/3f9a0c1e7b2d4a6f8e1c5b7d9a0f2e4c-400.webp",
+  "images": [ { "url": "https://beauty.example.com/api/public/media/p/3f9a0c1e7b2d4a6f8e1c5b7d9a0f2e4c-1600.webp",
+                "thumbUrl": "https://beauty.example.com/api/public/media/p/3f9a0c1e7b2d4a6f8e1c5b7d9a0f2e4c-400.webp",
+                "width": 1200, "height": 1600 } ] }
+```
+
+#### 33.22.4 Роздача файлів `GET|HEAD /api/public/media/p/{file}`
+
+- Без автентифікації, без slug, без `[PublicClient]`/`426`, без `[PublicTenant]`, **без звернення до БД**. Rate limit `public-media`.
+- `file` має повністю відповідати `^(?<key>[0-9a-f]{32})-(?<size>400|1600)\.webp$`. Шлях на диску: `{root}/p/{key[0..1]}/{key}-{size}.webp`, збирається лише з груп regex. Після `GetFullPath` префікс `root` обов'язковий, symlink дає відмову.
+- `200`: `Content-Type: image/webp`, `Cache-Control: public, max-age=31536000, immutable`, `ETag: "{key}-{size}"`, `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'; sandbox`, `Cross-Origin-Resource-Policy: cross-origin`, `Content-Disposition: inline`. Range дозволено.
+- Невалідне ім'я, файлу немає, файл видалено: однакова `404`, порожнє тіло, `Cache-Control: no-store`.
+- Призупинення tenant-а, архівування товару й вимкнення модуля роздачу не блокують (ADR-027 §2.3). Блокує лише видалення фото.
+
+#### 33.22.5 CRM-маршрути (`/api/beauty/inventory`)
+
+Клас-рівень §32.5 (`[Authorize(Staff)]` + `[RequireModule("beauty_inventory")]` + `inventory.view ≥ own`), `Cache-Control: no-store`, порядок фільтрів §30.5. Дії змінюють мережевий каталог, тому вимагають `inventory.manage = all` (як `POST/PUT /products`; у UI це `InventoryScopeDto.canEditCatalog`). Нестача права → `403 forbidden_role {permission: "inventory.manage"}`.
+
+| Метод | Шлях | Право | Тіло → відповідь |
+|---|---|---|---|
+| POST | `/products/{id}/images` | `inventory.manage = all` | `multipart/form-data`, рівно одна частина-файл з іменем `file` (інші частини ігноруються) → `201 ProductImageDto` (`Location` не віддається) |
+| DELETE | `/products/{id}/images/{imageId}` | `inventory.manage = all` | → `204` |
+| PATCH | `/products/{id}/images/order` | `inventory.manage = all` | `{ imageIds: uuid[] }` — точна перестановка поточного набору → `200 { images: ProductImageDto[] }` (`sort_order` = індекс) |
+
+Rate limit: upload — `Media:UploadsPerUserPerMinute` і `Inventory:WritePerUserPerMinute`; DELETE/PATCH — `Inventory:WritePerUserPerMinute`. Ліміт тіла: upload — `MaxUploadBytes + 64 КБ` (Kestrel і `MultipartBodyLengthLimit`), PATCH — 4 КБ.
+
+**Дельта §32.6 (адитивно):**
+```
+ProductImageDto   { id, url, thumbUrl, width, height, sizeBytes, sortOrder, createdAt }
+ProductDto        + imageUrl: string|null          // thumbUrl першого фото; null = немає або функцію вимкнено
+ProductDetailDto  + images: ProductImageDto[]      // уся галерея, порядок sort_order, created_at, id
+```
+
+**Порядок перевірок upload** (детермінований, фіксують тести): права (`403`) → функція ввімкнена (`404 product_images_disabled`) → товар під RLS (`404 product_not_found`) → тип запиту multipart з частиною `file` (`422 file_required`) → розмір (`413 file_too_large`) → швидкий підрахунок лімітів (`422 too_many_images {limit}`, `422 image_quota_exceeded {limit}`) → сигнатура формату (`415 unsupported_image_type`) → розміри (`422 image_dimensions_invalid {minSide, maxSide, maxPixels}`) → декодування (`422 image_decode_failed`) → черга обробки (`503 media_busy` + `Retry-After: 5`) → запис файлів → транзакція з повторною перевіркою лімітів (`422 too_many_images` / `image_quota_exceeded`, файли видаляються).
+
+**Помилки:** `404 product_not_found` (немає товару або чужий tenant), `404 product_image_not_found` (немає фото або фото іншого товару), `404 product_images_disabled`, `413 file_too_large` (також від nginx, тоді тіло — HTML: клієнт обробляє за статусом), `415 unsupported_image_type`, `422 file_required`, `422 too_many_images`, `422 image_quota_exceeded`, `422 image_dimensions_invalid`, `422 image_decode_failed`, `422 invalid_image_order` (не перестановка: дублікати, чужі або відсутні id, інша кількість), `429 rate_limited`, `503 media_busy`.
+
+**IDOR:** товар шукається під RLS FORCE; фото — за `id = imageId AND product_id = id`; PATCH приймає лише перестановку власного набору товару; композитний FK `(tenant_id, product_id)`. Будь-яка невідповідність дає `404`/`422` без розкриття існування чужих об'єктів.
+
+**Frontend CRM:** галерея в картці товару (`canEditCatalog`): вибір файлу (`accept="image/jpeg,image/png,image/webp"`), зменшення в браузері до довшої сторони ≤ 2560 перед відправкою, прогрес, видалення з підтвердженням, перетягування для порядку (оптимістично, при `422 invalid_image_order` — перечитати товар), прев'ю `imageUrl` у списку. `FormData` без ручного `Content-Type`. Коди — у `errors.ts` (`BY_CODE`).
+
+#### 33.22.6 Схема (міграція `beauty_product_images`, адитивна; **human gate G1/G3**)
+
+Конвенції §32.3 (`Base`/`TenantFk`, композитні FK, `ck_/ix_/ux_`).
+
+**`beauty_product_images`:**
+- `id uuid` PK; `tenant_id uuid NOT NULL` (FK `tenants` RESTRICT); `product_id uuid NOT NULL`, FK `(tenant_id, product_id)` → `beauty_products (tenant_id, id)` **ON DELETE CASCADE**;
+- `storage_key char(32) NOT NULL` CHECK `ck_beauty_product_images_storage_key`: `storage_key ~ '^[0-9a-f]{32}$'`; UNIQUE **глобально** `ux_beauty_product_images_storage_key (storage_key)`;
+- `mime varchar(32) NOT NULL` CHECK `mime = 'image/webp'`; `size_bytes integer NOT NULL` CHECK `size_bytes > 0 AND size_bytes <= 10485760` (сума варіантів);
+- `width smallint NOT NULL`, `height smallint NOT NULL`, CHECK `BETWEEN 1 AND 1600` (варіант 1600);
+- `sort_order smallint NOT NULL` CHECK `BETWEEN 0 AND 99`; `CONSTRAINT ux_beauty_product_images_order UNIQUE (tenant_id, product_id, sort_order) DEFERRABLE INITIALLY DEFERRED` (сирий SQL: EF не створює deferrable UNIQUE);
+- `created_by_user_id uuid NOT NULL` (FK `users` RESTRICT); `created_at timestamptz NOT NULL DEFAULT now()`;
+- індекс `ix_beauty_product_images_product (tenant_id, product_id, sort_order)`.
+
+**RLS:** ENABLE + FORCE + `tenant_isolation` (`tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid` в `USING` і `WITH CHECK`), `DO`-блок перевірки FORCE (патерн `20261120122321`). Нових політик і функцій немає.
+
+**GRANT** (не в міграції; синхронно `scripts/dev/setup-db.ps1` і `deploy/staging/db/grants.sql`, тест `staging-grants-sync`):
+```sql
+-- Фото товарів (ADR-027): рядок незмінний, крім порядку; воркер доступу не має
+REVOKE UPDATE ON beauty_product_images FROM beautycrm_app;
+GRANT SELECT, INSERT, DELETE ON beauty_product_images TO beautycrm_app;
+GRANT UPDATE (sort_order) ON beauty_product_images TO beautycrm_app;
+```
+(Якщо default privileges видають app-ролі `UPDATE` на всі таблиці, `REVOKE` залишає тільки колонковий `UPDATE (sort_order)`. Database-engineer звіряє з поточним шаблоном grants.) Для `beautycrm_worker` і `beautycrm_catalog` — нічого.
+
+EF: `ProductImage : TenantEntity` (`ProductId`, `StorageKey`, `Mime`, `SizeBytes`, `Width`, `Height`, `SortOrder`, `CreatedByUserId`; `CreatedAt` з базового класу або явно). `worker/src/testing/schema.sql` перегенерувати (без BOM, LF). **Down:** `RAISE EXCEPTION 'product images exist'`, якщо є хоч один рядок, інакше `DROP TABLE`. Up → Down → Up на копії.
+
+#### 33.22.7 Алгоритми (backend)
+
+- **Ключ:** 16 байт `RandomNumberGenerator.GetBytes` → lowercase hex (32 символи). Не `Guid.NewGuid` (не гарантує CSPRNG за специфікацією).
+- **Обробка (`IImageProcessor`; з 2026-11-22 реалізація на SkiaSharp (MIT) — відмінності в ADR-027 §12.4, нижче початковий опис для ImageSharp):** конфігурація лише з JPEG/PNG/WebP; тип за сигнатурою; `Identify` → перевірка розмірів; `DecoderOptions { MaxFrames = 1 }`; `MemoryAllocator` з `AllocationLimitMegabytes = 256` (ліміт однієї алокації) і `MaximumPoolSizeMegabytes = 64`; піксель `Rgba32`; `AutoOrient()`; зняття EXIF/XMP/IPTC/ICC/CICP; ресайз `ResizeMode.Max` до 1600 і 400 без збільшення; `WebpEncoder { FileFormat = Lossy, Quality = 80, SkipMetadata = true }`; `SemaphoreSlim(MaxConcurrentProcessing)` з очікуванням ≤ 10 с (`503 media_busy`); таймаут обробки 20 с (`422 image_decode_failed`, §33.22.11).
+- **Upload — «файл, потім транзакція»:** маркер `{root}/t/{tenantId}/{key}` → варіанти `*.webp.tmp` (`CreateNew`, `Flush(true)`) → `File.Move(tmp, final, overwrite: false)` → транзакція: `SELECT … FROM beauty_products WHERE id = $1 FOR NO KEY UPDATE` → `count(product) < MaxImagesPerProduct` і `count(tenant) < MaxImagesPerTenant` → `sort_order = COALESCE(max, -1) + 1` → `INSERT` → commit. Збій після запису: варіанти й маркер видаляються (best effort). Рядок ніколи не з'являється раніше за файли.
+- **Delete:** транзакція `FOR NO KEY UPDATE` товару → `DELETE … WHERE id = $imageId AND product_id = $id` → commit → **потім** видалення варіантів і маркера (best effort; збій → Warning, залишки прибирає очищувач).
+- **Reorder:** транзакція `FOR NO KEY UPDATE` товару → поточний набір id → перевірка перестановки → один `UPDATE … SET sort_order = v.ord FROM (VALUES …) v` (deferrable UNIQUE перевіряється при commit).
+- **Порядок блокувань:** рядок `beauty_products` (`FOR NO KEY UPDATE`) — єдине блокування операцій з фото, транзакція коротка (обробка зображення відбувається до неї). `NO KEY` не конфліктує з FK-перевірками (`FOR KEY SHARE`) складу й замовлень. З `FOR SHARE` товару (оплата/повернення, §33.16) взаємне очікування коротке, але циклів немає: фото-транзакції інших рядків не блокують.
+- **P1:** один додатковий запит `SELECT product_id, storage_key, width, height FROM beauty_product_images WHERE product_id = ANY(@ids) ORDER BY product_id, sort_order, created_at, id`, групування в пам'яті, обрізання до `MaxImagesPerProduct`.
+- **Очищувач `MediaOrphanSweeper`** (`BackgroundService` в API; кожні 6 год, перший запуск через 10 хв після старту; `pg_try_advisory_lock` простору `media_sweep`; працює лише за `SweepMode ≠ off`):
+  1. tenant-и — валідні uuid серед імен тек `{root}/t/*`;
+  2. на tenant: tenant-контекст як у запиті (`app.tenant_id`) → tenant невидимий (`SELECT EXISTS … tenants WHERE id = <tenant>` → `false`) → **пропуск** (Warning). Реалізатор має перевірити, що app-роль бачить свій рядок `tenants` у цьому контексті; якщо ні — використати наявний механізм перевірки статусу tenant-а → `SELECT storage_key FROM beauty_product_images` → `live`;
+  3. кандидати: маркери з `mtime < now − 24 год` і ключем `∉ live`; `*.tmp` старші за 1 год; файли `p/**` з валідним ім'ям, але без маркера в жодному tenant-і, старші за **7 днів** (`StrayGrace`, було 24 год; §33.22.11); файли з невалідними іменами не видаляються (Warning);
+  4. запобіжники: помилка БД або ФС → tenant пропускається; кандидатів > 50% маркерів tenant-а (за > 20 маркерів) або > 500 за запуск → **нічого не видаляється** (Error `media_sweep_aborted`); для страй-варіантів додатково: відсутня `t/`, жодного маркера при наявних варіантах, або страй > 50% валідних (за > 20) → `media_sweep_aborted` без видалення страй; `dry-run` лише логує кількості;
+  5. видалення: варіанти → маркер; лог `media_sweep tenant={id} mode={m} markers={n} candidates={n} deleted={n}`; `live ∖ маркери ≠ ∅` → Warning `media_missing_files tenant={id} count={n}`.
+  Час — `TimeProvider` (тести — `FakeTimeProvider`, `mtime` задається явно).
+
+#### 33.22.8 Безпека, логи, деплой
+
+- Публічна поверхня — лише `GET|HEAD /api/public/media/p/{file}`. `t/` і будь-які інші шляхи тома не обслуговуються. Оригінал не зберігається, віддається тільки вихід енкодера.
+- Логи (без `storage_key`, імен файлів клієнта, вмісту): `product_image_uploaded product={id} image={id} bytes={n} w={w} h={h} ms={t}`, `product_image_rejected product={id} code={code}`, `product_image_deleted product={id} image={id}`, `product_image_file_cleanup_failed image={id}` (Warning), `media_sweep …`, `media_sweep_aborted reason={…}` (Error). Тег Activity `beauty.product_image.result`.
+- Деплой (TASK-915, застосування — G4/G5): том `beauty_staging_media` → `api:/data/media` (rw; `read_only` кореня лишається); одноразово `chown 1654:1654` і `chmod 0750` тома; `api.env`: `Media__RootPath=/data/media`, `Media__PublicBaseUrl=https://beauty.<DOMAIN>`, `Media__SweepMode=dry-run`; nginx — новий `location ~ ^/api/beauty/inventory/products/[0-9a-fA-F-]{36}/images$` з `client_max_body_size 11m` (решта лишається 2m); рекомендовано `mem_limit` api 768m; бекап — `pg_dump`, одразу після нього `tar` тома (`docker run --rm -v beauty_staging_media:/m:ro …`); відновлення — `pg_restore`, потім розпакування в порожній том. Basic auth для `/api/public/media/` — ADR-027 Q1 (дефолт — як для `/api/public/`).
+
+#### 33.22.9 Тест-вимоги
+
+1. **Міграція (911):** Up → Down → Up; `Down` відмовляє за наявності рядків; FORCE; CHECK ключа (довжина, регістр, символи), `mime`, `size_bytes`, розмірів, `sort_order`; глобальний UNIQUE ключа (зокрема між двома tenant-ами); deferrable UNIQUE порядку (перестановка двох фото одним `UPDATE` проходить, дубль після commit — `23505`); CASCADE при видаленні товару (на копії, під owner); крос-tenant RLS; app-роль: `UPDATE` інших колонок, крім `sort_order` → `42501`; воркер `SELECT` → `42501`; `schema-drift`, `staging-grants-sync`.
+2. **Обробка (912, unit на фікстурах, без мережі):** JPEG з EXIF-орієнтацією 6 → пікселі повернуто, EXIF/GPS у результаті відсутні; PNG з альфою → WebP з альфою; анімований WebP → один кадр; GIF/SVG/HEIC/текст з розширенням `.jpg` → `415`; 1×10 000 і 199×199 → `422 image_dimensions_invalid`; «бомба» (заголовок 30 000×30 000) → `422` без повного декодування (контроль часу й пам'яті); зіпсований JPEG → `422 image_decode_failed`; мале зображення не збільшується; детермінізм розмірів варіантів.
+3. **CRM API (912, HTTP на PostgreSQL, тимчасова тека):** права (specialist / `inventory.manage = own` → `403`; owner/admin → OK); `product_images_disabled` без `RootPath`; чужий tenant → `404 product_not_found`; фото іншого товару → `404 product_image_not_found`; ліміт 8 і квота tenant-а (зокрема паралельні upload на 8-му фото → рівно один успіх, файли того, хто програв, видалено); reorder: перестановка → OK, дубль / чужий id / неповний набір → `422 invalid_image_order`; delete → файли й маркер зникли, повтор → `404`; ін'єкція збою БД після запису файлів → рядка немає, файлів немає; ін'єкція збою видалення файлу → `204`, файл лишився (його прибере очищувач); `no-store`; rate limit; `413` за розміром.
+4. **Роздача (912):** `200` і всі заголовки §33.22.4; `HEAD`; невалідні імена (`../`, `%2e%2e`, верхній регістр, інший `size`, `.jpg`, 31/33 символи, `t/...`) → `404`; symlink у теці `p/` → `404`; відсутній файл → `404` + `no-store`; маршрут не відкриває з'єднання з БД (фейк, що рахує з'єднання); `426` не застосовується; rate limit `public-media`.
+5. **P1 (912):** `imageUrl`/`images` для товарів з фото, `null`/`[]` без фото й за вимкненої функції; порядок; обрізання до `MaxImagesPerProduct`; один додатковий запит (без N+1); тест серіалізації: поля V1 без змін, нові поля абсолютні URL з `PublicBaseUrl`.
+6. **Очищувач (912):** `off` нічого не робить; `dry-run` нічого не видаляє; `delete`: сирота старша за 24 год видаляється, молодша — ні; живий ключ не видаляється; `*.tmp` > 1 год видаляється; невидимий tenant → пропуск; помилка БД на tenant-і → пропуск; поріг 50% / 500 → відмова без жодного видалення; файли з невалідними іменами не чіпаються; `media_missing_files`.
+7. **Frontend CRM (913):** vitest чистої логіки (вибір і перевірка файлу, розрахунок зменшення, оптимістичний порядок і відкат, мапінг кодів, ховання дій без `canEditCatalog`); mock-клієнт відтворює `415`, `413`, `too_many_images`, `invalid_image_order`.
+8. **Регресія:** наявні тести P1 (§33.19 п.2) і CRUD товарів (§32) зелені; `AuthzBaselineMatrixTests` доповнено трьома маршрутами фото.
+
+#### 33.22.10 Задачі й відкриті питання
+
+Задачі TASK-910…917 і DAG — ADR-027 §10. Human gates — ADR-027 §6 (G1 схема, G2 ліцензія ImageSharp, G3 міграція, G4 інфраструктура, G5 бекап, G6 `SweepMode=delete`, G7 мердж). Відкриті питання — ADR-027 §7 (Q1 basic auth для `/api/public/media/` на staging, Q2 ліміти, Q3 фото в рядках замовлення, Q4 фото майстрів, Q5 розміри/якість). Дефолти діють до відповіді людини.
+
+#### 33.22.11 Фактичні відхилення реалізації (уточнення, без зміни API)
+
+Клієнти не змінюються: HTTP-коди, поля й маршрути §33.22.3–§33.22.5 збігаються з кодом. Це деталі поведінки, які впливають на тлумачення помилок і налаштування.
+
+1. **413 і 415** — через `ErrorKind.PayloadTooLarge` / `UnsupportedMediaType` (`ResultMapping`). Тіло `413` від nginx може бути HTML; клієнт обробляє за статусом.
+2. **Вхідний семафор upload** — `Media:MaxConcurrentUploads` (3, 1..16). Перевіряється **до** читання тіла. Відмова → `503 media_busy` + `Retry-After: 5`. Далі файл буферизується в пам'ять з лімітом `MaxUploadBytes` (до 3 одночасних буферів за замовчуванням).
+3. **Черга обробки** — `Media:MaxConcurrentProcessing`, очікування 10 с → `503 media_busy` + `Retry-After: 5`.
+4. **Таймаут обробки 20 с** — `422 image_decode_failed` (не 503). Рядок і файли не створюються.
+5. **Пам'ять** — `AllocationLimitMegabytes = 256` це ліміт однієї алокації; пул 64 МБ; піксель `Rgba32`; JPEG `TargetSize` не застосовується (декодування на повний розмір). Старт перевіряє `MaxPixels × 8 × MaxConcurrentProcessing ≤ 256 МБ`. Сирий буфер тіла в цей бюджет не входить.
+6. **Очищувач** — grace страй-варіантів (файли без маркера) **7 днів**, а не 24 год; маркери — 24 год. Додаткові запобіжники: відсутня або порожня `t/` при наявних варіантах; страй > 50%. Лог `media_sweep_aborted reason=markers_root_missing | no_markers | stray_ratio | run_limit | tenant_ratio`.
+7. **`PublicPermitPerMinute`** — налаштовується (`Media:PublicPermitPerMinute`, 600 за замовчуванням).
+8. **Після commit** — `CancellationToken.None`: скасування запиту не залишає файли живого рядка без відповіді.
+9. **Mobile** — `width`/`height` опціональні на клієнті; URL мають бути `https`; невалідний елемент відкидається.
+
+Повний перелік і причини — ADR-027 §12.
+
+### 33.23 Оплата через monobank acquiring (ADR-028, v0.43, 2026-11-22, тестовий режим)
+
+**Конфіг (сервер):** `Payments:Provider` = `mock` (за замовч.) | `monobank`; `Monobank__Token` (лише секрет, тестовий токен з api.monobank.ua); `Monobank:TestMode` = `true` (обов'язково, інакше помилка старту); `Monobank:PublicBaseUrl` - публічна https-адреса API; `Monobank:InvoiceValiditySeconds` 60..3600 (300); `Monobank:ApiBaseUrl` (https://api.monobank.ua); `Monobank:AppReturnUrl` (`beautycrm://order`).
+
+**P4 (адитивно до §33.7):** `200 {order, paymentUrl}`. Рахунок: `amount` у копійках, `ccy = 980`, `merchantPaymInfo.reference` = `PaymentId` (32 hex), `redirectUrl` = `{PublicBaseUrl}/api/public/payments/return`, `webHookUrl` = `{PublicBaseUrl}/api/public/{tenantSlug}/payments/monobank/webhook`, `paymentType = debit`. Один рахунок на `beauty_payments.id` (`provider = monobank`, `provider_payment_id` = `invoiceId`).
+
+**Вебхук** `POST /api/public/{tenantSlug}/payments/monobank/webhook` (без JWT, rate limit `public-read`, тіло ≤ 64 КБ): `X-Sign` (base64 DER ECDSA-SHA256 над сирим тілом, ключ `GET /api/merchant/pubkey`) невалідний -> `401`; валідний -> `200` завжди. Статуси: `success` -> фіналізація (§33.16 п.4, нестача -> компенсація); `failure|expired|reversed` -> платіж `failed`, claim знято; `created|processing|hold` -> без змін. Ігнор (лог): невідомий `reference`, `invoiceId` не збігається з платежем, сума не збігається. Оплата на закрите замовлення -> повернення 100%.
+
+**Повернення:** `POST /api/merchant/invoice/cancel` (`extRef` = `PaymentId`, сума в копійках); `reversed` = уже повернено. Записи (передоплата) і платежі `mock_*` - mock.
+
+**Сторінка повернення** `GET /api/public/payments/return` - HTML без стану (CSP `default-src 'none'`, `no-store`), веде на `Monobank:AppReturnUrl`. Slug `payments` зарезервовано.
+
+**Застосунок:** `paymentUrl` -> системний браузер (`Linking.openURL`), опитування P3 за §33.10 D, перезапит P3 при поверненні на передній план; повторний P4 сторінку вдруге не відкриває.
+
+**Логи:** `monobank_invoice_created payment={id} test={bool}`, `payment_webhook provider=monobank payment={id} status={s} outcome={o}`, `payment_webhook_rejected reason=bad_signature|invalid_body`, `payment_webhook_ignored reason=…`, `product_order_payment_orphan`. Токен, тіло вебхука й підпис не логуються.
+
+## §34. Кольори категорій послуг (v0.43, 2026-11-24, `API-CONTRACT-SERVICE-CATEGORIES-V1`)
+
+Категорії послуг лишаються вільним текстом у `beauty_services.category`. Таблиця `beauty_service_categories` лише зіставляє **назву категорії** з **ключем кольору палітри** (без FK; категорія без запису = колір не задано, клієнт показує нейтральний). Адитивно: наявні ендпоінти й DTO не змінюються. Права — як у послуг (§30.6.7): модуль `beauty_catalog`, `[Authorize(Staff)]`.
+
+**Палітра (ключі):** `hair`, `nails`, `face`, `brows`, `spa`, `blue`, `rose`, `olive`, `slate`. Набір зафіксований у CHECK `ck_beauty_service_categories_color` і в `CatalogService.CategoryColors`; розширення = міграція + код.
+
+### §34.1. `GET /api/beauty/service-categories`
+Право `services.catalog >= view` (як `GET /services`). `200 [{ "name": string, "color": string }]` — лише категорії із заданим кольором поточного tenant (RLS), сортування за `name`.
+
+### §34.2. `PUT /api/beauty/service-categories`
+Право `services.catalog = edit` (як `POST/PUT /services`); без права — `403`. Тіло: `{ "name": string, "color": string | null }`.
+- `name`: trim, 1..100 символів; зіставлення **без урахування регістру** (upsert за `lower(name)`). При оновленні назва **перезаписується останньою заданою** написанням (`HAIR` після `Hair` -> зберігається `HAIR`).
+- `color`: ключ палітри -> створити/оновити запис; `null` -> видалити запис (скинути колір; ідемпотентно, відсутній запис - теж `200`).
+- Відповідь `200 { "name", "color" }`; для скидання `{ "name", "color": null }` (`name` - у trim-вигляді із запиту).
+- Помилки (формат проєкту `{ code, message }`, `Error.Validation` -> **`422`**, не `400`): `invalid_name` (порожня/пробільна/>100/відсутня), `invalid_color` (поза палітрою; порожній рядок теж). `401` без токена.
+
+### §34.3. Схема
+`beauty_service_categories(id, tenant_id, name varchar(100), color varchar(16), created_at, updated_at)`; CHECK name (`btrim` 1..100) і color (палітра); унікальний індекс `ux_beauty_service_categories_name` на `(tenant_id, lower(name))`; RLS ENABLE+FORCE `tenant_isolation`. Міграція `20261124195020_beauty_service_categories` (Down = DROP). Воркер таблицю не читає. Перейменування/видалення категорії послуги колір не чіпає: запис лишається, поки його не скинуть `PUT ... null`.
+
+### §34.4. Тести
+`ServiceCategoriesApiTests` (upsert/регістр/null/422/ізоляція tenant/права), `ServiceCategoriesMigrationTests` (RLS, CHECK, унікальність, Up->Down->Up).
+
+## §35. Мова спілкування Telegram-бота: English / Українська (v0.44, 2026-12-01)
+
+### §35.1. Правила
+- Мови: `en` (типова), `uk` і `pl` (польська, додано 2026-12-06: словник `ChatStrings.Pl`, кнопка `i:lpl`, міграція `beauty_conversation_language_pl` розширює CHECK до `NULL|en|uk|pl`; формат як в uk: 24 год, `31.10`, `900 ₴`; меню команд Telegram додатково з `language_code=pl`; worker `i18n.pl.ts`). Нижче «en|uk» читати як «en|uk|pl». Нова розмова без вибору й `NULL` у БД = `en`; невідоме значення читається як `en` (`ChatLanguages.Normalize`). Нова розмова без вибору й `NULL` у БД = `en`; невідоме значення читається як `en` (`ChatLanguages.Normalize`).
+- Перший `/start` у чаті без обраної мови (`language IS NULL`) не вітає, а показує двомовне запрошення з кнопками мови; після вибору приходить підтвердження + привітання обраною мовою. Наступні `/start` — лише привітання.
+- Вибір: команда `/language` (синоніми `/lang`, `/mova`) показує кнопки «🇬🇧 English / 🇺🇦 Українська» (stateless-дієслова `i:len` / `i:luk`, дозволені й у handoff); у каналі без кнопок працює текст «English» / «Українська» (також «language»/«мова» показують меню). Підтвердження приходить уже НОВОЮ мовою з головним меню новою мовою.
+- Мова зберігається на розмові (клієнт/чат): `beauty_conversations.language varchar(5) NULL`, CHECK `ck_beauty_conversations_language` (`NULL | en | uk`). Міграція `20261201192424_beauty_conversation_language`: існуючі розмови отримують `uk` (поведінка до зміни), нові — `NULL` (= en). RLS не змінювалась: колонка в таблиці з `tenant_isolation`; UPDATE іде в транзакції ходу під `app.tenant_id`.
+- Тексти: словники `ChatStrings.Uk` / `ChatStrings.En` (`backend/.../AI/Beauty/Conversations/I18n/`) з однаковим набором ключів і плейсхолдерів (перевіряє `ChatLanguageTests`). Нові тексти додаються лише парою. Форматування дат, місяців, 12/24-год часу, тривалості й цін — `ChatFormat` (uk: `31.10`, `14:30`, `900 ₴`; en: `Oct 31`, `2:30 PM`, `₴900`; інша валюта: `900 USD`).
+- ШІ: до контексту ходу додається службовий рядок «МОВА ЧАТУ» (відповідати мовою чату, доки клієнт не напише іншою); підсумок запису формує код тією ж мовою. Системні промпти й guard-и залишаються українськими (LLM-facing).
+- Меню команд Telegram: `setMyCommands` без `language_code` — англійською (типове), з `language_code=uk` — українською; є `/language`.
+- Розпізнавання вводу двомовне: «Так/Yes», «Стоп/Stop», «Записатися/Book» тощо; шаблони в історії розмови (межа епізоду, «підтверджено», «скасовано») впізнаються будь-якою мовою.
+
+### §35.2. Worker (`worker/src/i18n.ts`)
+Словники uk/en і формати для текстів, що йдуть у чат клієнта: нагадування (Telegram), підтвердження запису, запит відгуку, winback, рядок відписки. Мова береться з `beauty_conversations.language` розмови, якою йде повідомлення (`findTelegramConversation` / `clientSql` → `ClientInfo.language`). Email-нагадування та текст кампаній (авторський шаблон менеджера) не локалізуються автоматично: email — українською, кампанія — як написав менеджер.
+
+### §35.3. Не локалізовано (свідомо)
+Тіла службових повідомлень для inbox менеджера (`PhoneBodyRedacted`, `BodyLabel`) — персонал бачить українською; підписи прев'ю кампаній у кабінеті; системні промпти ШІ.
+
+### §35.4. Тести
+`ChatLanguageTests` (повнота словників, відсутність кирилиці в en, нормалізація, дефолт en, `/language`, кнопки `i:len`/`i:luk`, текстовий вибір, збереження на рівні чату, меню команд), worker `i18n.test.ts`.
+
+## §36. Підключення месенджерів (SaaS) і inbox для всіх каналів — етапи 1–2 (ADR-029, v0.45, 2026-12-02, `API-CONTRACT-CHANNELS-V2`, статус: proposed)
+
+Розділ доповнює §9, §14.4, §22.6.5, §23.9 і має пріоритет над ними там, де вони суперечать. Помилка має формат `{code, message}`. Позначка ⚠ означає значення, яке треба звірити з документацією Meta (ADR-029 §6).
+
+### §36.1. Можливості каналу (`ChannelCapabilities.For(type)`; worker: `channel-capabilities.ts`; фікстура `shared/channel-contracts/capabilities.json`)
+| Поле | telegram | instagram | facebook | whatsapp | viber | widget | email |
+|---|---|---|---|---|---|---|---|
+| `routing` | `per_channel` | `meta_shared` | `meta_shared` | `meta_shared` | `per_channel` | `none` | `none` |
+| `externalAccountKind` | `bot_id` | `ig_account_id` | `page_id` | `phone_number_id` | `viber_account_id` | `null` | `null` |
+| `connectable` (етапи 1–2: є whoami-верифікатор) | true | true | false | false | false | false | false |
+| `inboxReply` | true | true | false | false | false | false | false |
+| `aiAssistant` | **true** | false | false | false | false | false | false |
+| `inlineButtons` / `replyKeyboard` / `contactRequest` / `locationRequest` / `commands` / `callbackAck` | true | false | false | false | false | false | false |
+| `replyWindowHours` | null | 24 | 24 | 24 | null ⚠ | null | null |
+| `textLimit` `{max, unit}` | `4096 utf16` | `1000 utf8_bytes` ⚠ | `2000 utf16` ⚠ | `4096 utf16` ⚠ | `7000 utf16` ⚠ | null | null |
+| `sendReceiptId` | true | true ⚠ | false | false | false | false | false |
+Глобальний ліміт відповіді 3500 кодових точок (§22.6.5) лишається. `aiAssistant` змінюється лише на етапі 4, `inboxReply` для facebook, whatsapp і viber — на етапах 3+/5/6, і завжди через новий рядок цього контракту.
+
+### §36.2. Схема (міграція `beauty_channel_connections`, адитивна, без backfill; власник — database-engineer)
+`beauty_channels`:
+- `external_account_id varchar(128) NULL`, CHECK `ck_beauty_channels_external_account_id`: `external_account_id IS NULL OR external_account_id ~ '^[0-9A-Za-z_.:-]{1,128}$'`;
+- `external_account_label varchar(100) NULL` — лише для показу (`@username`, назва бота), не для маршрутизації;
+- `external_account_verified_at timestamptz NULL`;
+- `last_inbound_at timestamptz NULL`;
+- `last_error varchar(64) NULL`, CHECK: `last_error IS NULL OR last_error ~ '^[a-z0-9_]{1,64}$'` (лише код, без тексту провайдера);
+- `last_error_at timestamptz NULL`, CHECK `(last_error IS NULL) = (last_error_at IS NULL)`;
+- `CREATE UNIQUE INDEX ux_beauty_channels_type_external_account ON beauty_channels (type, external_account_id) WHERE external_account_id IS NOT NULL` — **глобальний, без `tenant_id`**; для наявних рядків NULL, тому індекс не падає;
+- політика RLS (permissive, лише SELECT, як `channel_webhook_lookup`):
+  ```sql
+  CREATE POLICY channel_external_lookup ON beauty_channels FOR SELECT USING (
+    external_account_id IS NOT NULL
+    AND type = NULLIF(current_setting('app.channel_lookup_type', true), '')
+    AND external_account_id = NULLIF(current_setting('app.channel_lookup_external_id', true), ''));
+  ```
+  GUC ставляться **лише** через `set_config(..., true)` (транзакційно) на окремому з'єднанні в `ChannelDirectory`. Жоден інший код їх не ставить.
+
+`beauty_conversations`:
+- `contact_display_name varchar(100) NULL`, CHECK `contact_display_name IS NULL OR char_length(contact_display_name) BETWEEN 1 AND 60`.
+
+`beauty_messages`:
+- індекс `ix_beauty_messages_last_inbound (tenant_id, conversation_id, sent_at DESC) WHERE direction = 'inbound'` (для вікна відповіді в списку inbox).
+
+Міграція GRANT не додає. Роль воркера отримує лише колонковий `GRANT UPDATE (last_error, last_error_at) ON beauty_channels TO beautycrm_worker` (`scripts/dev/setup-db.ps1`, `deploy/staging/db/grants.sql`; на наявних середовищах застосовується окремо, при розгортанні). Без нього відправлення працює, але воркер не записує помилку каналу (лог `channel_last_error_update_failed`). Down видаляє політику, індекси й колонки. Тести міграції: Up на БД з наявними каналами (усі NULL), друга прив'язка того самого `(type, id)` в іншому tenant дає 23505, Up→Down→Up, RLS (§36.4).
+
+### §36.3. API каналів (дельта §9/§14.4; право `ChannelsSettings: Edit`)
+- **`PUT /api/beauty/channels/{id}`** приймає додатково `externalAccountId?` (лише для перевірки збігу, на етапах 1–2 не обов'язкове).
+  - Якщо в запиті є `token` і `connectable` (перевірка за `capabilities`): whoami до провайдера (тайм-аут 5 с) → `external_account_id`, `external_account_label`, `external_account_verified_at=now`, `last_error=NULL`. Токен зберігається лише після успішної перевірки.
+  - Telegram: `webhookSecret` задає лише сервер (32 байти, base64url). Він генерується при збереженні `token`, якщо секрету ще немає або токен належить іншому (чи ще не прив'язаному) боту. Непорожній `webhookSecret` у запиті → `422 secret_not_applicable`. `setWebhook(url=Channels:Telegram:WebhookBaseUrl + webhookPath, secret_token)` викликається best-effort, лише якщо задано `Channels:Telegram:WebhookBaseUrl`. Збій записується як `last_error=telegram_set_webhook_failed`, відповідь PUT від нього не залежить.
+  - Instagram: після збереження `token` сервер викликає `POST https://graph.instagram.com/{version}/me/subscribed_apps?subscribed_fields=messages` (Bearer, тайм-аут 5 с, успіх = 2xx і `success: true`). Без цієї підписки Meta не надсилає події акаунта. Збій записується як `last_error=instagram_subscribe_failed`, канал зберігається; повтор — повторне збереження токена. У mock-режимі виклику немає.
+  - Помилки:
+    - `422 token_invalid` — провайдер відхилив токен;
+    - `502 provider_unavailable` — мережа, 5xx або тайм-аут;
+    - `422 external_account_mismatch`;
+    - `409 external_account_in_use` — акаунт прив'язаний до будь-якого іншого каналу платформи; однакова відповідь, tenant не розкривається;
+    - `409 external_account_change_forbidden` — інший акаунт на каналі з розмовами;
+    - `422 secret_not_applicable` — непорожні `appSecret`/`verifyToken`/`webhookSecret` для `routing=meta_shared`; непорожній `webhookSecret` для `telegram`.
+- **`POST /api/beauty/channels/{id}/disconnect`** → `204`. В одній транзакції: `is_active=false`, токен прибирається з `credentials_encrypted`, `external_account_*` і `last_error*` = NULL. Відключений id акаунта лишається в `credentials_encrypted` (`previousAccountId`), тож `external_account_change_forbidden` діє й після disconnect. Розмови лишаються. Невідомий або чужий канал → `404 channel_not_found`.
+- **`ChannelDto`** (адитивно): `externalAccountId?`, `externalAccountLabel?`, `externalAccountVerifiedAt?`, `lastInboundAt?`, `lastError?`, `lastErrorAt?`, `capabilities` (об'єкт §36.1 у camelCase). `webhookPath` для `meta_shared` = `/api/beauty/webhooks/meta`.
+- `last_error` (коди): `token_invalid`, `token_missing`, `telegram_set_webhook_failed`, `instagram_subscribe_failed`. Ставиться при постійній помилці відправлення з кодом `token_missing`/`token_invalid`. Очищається при успішному перепідключенні (PUT з токеном). Успішна відправка (.NET і worker) очищає лише `token_invalid`/`token_missing` умовним UPDATE `WHERE last_error IN (…)`; `telegram_set_webhook_failed` та `instagram_subscribe_failed` лишаються до успішного повторного збереження токена.
+- Відправлення в Meta: HTTP 400 з `error.is_transient=true` або кодом 1, 2, 4, 17, 613 — тимчасова помилка (повтор); код 190 — `token_invalid`.
+- `last_inbound_at` оновлюється при прийомі: `UPDATE … SET last_inbound_at = now() WHERE id=@id AND (last_inbound_at IS NULL OR last_inbound_at < now() - interval '1 minute')`.
+
+### §36.4. Webhook Meta (публічний, `[AllowAnonymous]`)
+| Метод | Шлях | Поведінка |
+|---|---|---|
+| GET | `/api/beauty/webhooks/meta?hub.mode=subscribe&hub.verify_token&hub.challenge` | `verify_token` == `Channels:Meta:VerifyToken` (сталий час), `challenge` ~ `^[A-Za-z0-9_-]{1,128}$` → `200 text/plain` challenge; інакше `403`. БД не чіпається. |
+| POST | `/api/beauty/webhooks/meta` | порядок нижче |
+
+POST, строго в такому порядку:
+1. Rate limit, політика `webhooks`: `Webhooks:RateLimit:PermitPerMinutePerIp` (за замовч. 600), IP з довіреного ланцюга (§14.2 H3) → `429 rate_limited`. Діє на всі `/api/beauty/webhooks/*`.
+2. `RequestSizeLimit` 1 МБ.
+3. `X-Hub-Signature-256: sha256=<hex>`: HMAC-SHA256 над **сирими байтами** тіла (не над перекодованим рядком) ключем `AppSecret`, потім `AppSecretPrevious`, якщо його задано. Відсутній або невірний підпис → `401 invalid_signature`; тіло не розбирається, БД не читається. Якщо `AppSecret` не налаштовано → `404` (функція вимкнена), Error-лог один раз.
+4. JSON → `object`: `instagram`→`instagram`, `page`→`facebook`, `whatsapp_business_account`→`whatsapp` ⚠. Невідомий `object` → `200 {accepted:0}`. Невалідний JSON → `400 bad_payload`.
+5. Ключ маршрутизації події: instagram/page — `entry.id` ⚠; whatsapp — `entry.changes[].value.metadata.phone_number_id` ⚠ (`entry.id` — це WABA). Події групуються за `(type, key)`. На етапах 1–2 розбирається лише `instagram`; інші типи пропускаються з лічильником `type_not_supported`.
+6. Для групи: `ChannelDirectory.ResolveByExternalAsync(type, key)`. Окреме з'єднання, транзакція, `set_config('app.channel_lookup_type', …, true)`, `set_config('app.channel_lookup_external_id', …, true)`, `SELECT id, tenant_id, type, credentials_encrypted, is_active FROM beauty_channels WHERE type=@t AND external_account_id=@k`. Немає рядка або `is_active=false` → група пропускається, Information-лог `meta_webhook_unknown_account type={t} key_hash={sha256[:8]}`.
+7. Для знайденого каналу: **новий** `IServiceScope` → `TenantContext.SetTenant(channel.TenantId)` → `ChannelRequestContext.Begin` → `IMetaEntryParser.ParseEntries(type, events)` (адаптер; подія з `recipient.id != key` відкидається; `is_echo` пропускається до етапу 3) → `InboundIngestCore.IngestAsync` (вже перевірений шлях, без повторного `VerifySignature`) → оновлення `last_inbound_at`.
+8. Відповідь `200 {accepted: n}`. Тимчасовий збій будь-якої групи (БД, тайм-аут) → після обробки решти груп `500`; повтор безпечний (ключ `{channel}:{channelId:N}:{mid}`). `TenantMismatchException`/`TenantScopeMissingException` не перехоплюються (`500` + Error).
+
+Застарілі маршрути: `/api/beauty/webhooks/{instagram|facebook|whatsapp}/{channelId}` (GET і POST) → `404 channel_not_found`, якщо не задано `Channels:Meta:AllowLegacyPerChannelWebhook=true` (за замовч. `false`, видалити на етапі 3). Telegram (`/webhooks/telegram/{id}`) — без змін.
+
+Звірено з документацією Meta 2026-12-02: `object=instagram`; `entry[].id` - id Instagram professional account (той самий, що `user_id` з `GET /me`, відповідь `{"data":[{user_id,username}]}`); `entry[].messaging[]` з `sender.id`, `recipient.id`, `timestamp`, `message.{mid,text,is_echo,is_self,is_deleted}`; підпис `X-Hub-Signature-256` над тілом; повтори доставки до 36 год. Пропускаються також `is_self`, `is_deleted` і події без тексту. Не перевірено на живому застосунку: яким секретом (App Secret чи Instagram App Secret) підписуються події Instagram Login.
+
+Обов'язкові тести безпеки:
+- без підпису або з невірним підписом БД не читається (лічильник з'єднань/запитів у тесті);
+- POST з entry двох tenant → повідомлення кожного лише у своєму tenant;
+- невідомий id → 200 і нічого не збережено;
+- під `app.tenant_id` tenant A без lookup-GUC канал B не видно;
+- з lookup-GUC видно лише рядок з точним `(type, id)` (`LIKE`/порожнє значення нічого не відкривають);
+- `AppSecretPrevious` працює;
+- 429.
+
+### §36.5. Конфігурація
+| Ключ (env `__`) | За замовч. | Призначення |
+|---|---|---|
+| `Channels:Meta:AppId` | — | id застосунку (whoami / OAuth етапу 3) |
+| `Channels:Meta:AppSecret` | — | **секрет**, лише env / secret store; HMAC webhook |
+| `Channels:Meta:AppSecretPrevious` | — | секрет на час ротації |
+| `Channels:Meta:VerifyToken` | — | **секрет**; GET handshake |
+| `Channels:Meta:GraphApiVersion` | `v21.0` ⚠ | спільне для .NET і worker (`Channels__Meta__GraphApiVersion`) |
+| `Channels:Meta:AllowLegacyPerChannelWebhook` | `false` | перехідний прапорець |
+| `Channels:Telegram:WebhookBaseUrl` | — | https-база для `setWebhook`; порожньо = не викликати |
+| `Webhooks:RateLimit:PermitPerMinutePerIp` | 600 | §36.4 п. 1 |
+Секрети не логуються. `.env.example` містить лише назви. Runbook оновлює documentation-writer.
+
+### §36.6. Прийом без ШІ і стан розмови (дельта §22.8)
+- `AiWillHandle(channel) = ChatAssistant:Enabled && channel.is_active && caps.aiAssistant && settings.assistant.enabled == true`.
+- **Ingest** (`EfChannelMessageRepository.SaveInboundAsync`): якщо `!AiWillHandle`, вхідне вставляється зі статусом `held`, і в тій самій транзакції `awaiting_staff_since = coalesce(awaiting_staff_since, now)`. Винятки без змін:
+  - відписка (`processed`, §26);
+  - ack-only;
+  - службові чати власника (не зберігаються).
+- **Конвеєр** (`ConversationTurnProcessor`, гілка рядка ~230): замість `skipped` виконується `HoldAsync` (`held` + `awaiting_staff_since`) **без** повідомлення клієнту. Умова gate лишається тією самою, лише `Type != Telegram` замінюється на `!caps.aiAssistant`.
+- Нова рядок таблиці §22.8: «вхідне, ШІ не обробляє» → `ai_state` без змін, `awaiting_staff_since = coalesce(…, now)`, вхідні `held`, клієнту нічого.
+- Ім'я відправника: `InboundMessage.SenderName` → очищення (спільний хелпер із `SafeProfileName`: ≤ 60 кодових точок, без керівних символів, схоже на інструкцію → null) → `contact_display_name`, оновлюється лише якщо значення змінилось. Instagram на етапах 1–2 імені не дає (профіль — етап 3). Видалення або знеособлення клієнта очищає `contact_display_name` його розмов.
+
+### §36.7. Inbox (дельта §22.6.5)
+- **Список і деталі:** до елемента додається `lastInboundAt?` і `replyWindowEndsAt?`. `replyWindowEndsAt` присутній лише для каналу з `replyWindowHours` і з хоча б одним вхідним: `max(inbound.sent_at) + replyWindowHours`. `title` = ім'я клієнта → `contact_display_name` → «Клієнт {канал}». Фільтр `channelType` вже є (значення БД).
+- **Деталі:** `conversation.textLimit: {max, unit: "utf16"|"utf8_bytes"}` (для каналу без `inboxReply` поле відсутнє). `replyBlockedReason` ∈ `channel_unsupported` (немає `inboxReply`) > `channel_inactive` > `reply_window_closed`. Вікно вважається закритим, якщо `now >= replyWindowEndsAt - 60 с` або вхідних немає.
+- **POST `/reply`**, порядок перевірок:
+  1. роль;
+  2. `Idempotency-Key`;
+  3. текст (`422 invalid_text`, 3500 кодових точок);
+  4. розмова (`404`);
+  5. `409 channel_unsupported`;
+  6. `409 channel_inactive`;
+  7. `422 invalid_length` (`textLimit` каналу; повідомлення називає ліміт);
+  8. повтор ключа (повтор після закриття вікна однаково повертає `202`);
+  9. `409 reply_window_closed`;
+  10. `429`;
+  11. транзакція (без змін).
+- **`failureCode`:** додано `reply_window_closed` і `token_invalid`. Повний список: `bot_blocked|chat_not_found|channel_inactive|token_missing|token_invalid|reply_window_closed|send_failed`.
+- **Frontend:**
+  - значок каналу в списку й заголовку;
+  - фільтр «Канал»;
+  - банер «Вікно відповіді закрите (24 год після останнього повідомлення клієнта)»;
+  - якщо до кінця вікна менше 3 год, показується «залишилось N год»;
+  - лічильник символів за `textLimit`.
+
+### §36.8. Відправлення (.NET і worker)
+- **Коди:** `ChannelSendCodes` / `CHANNEL_ERROR_CODES` отримують `reply_window_closed` і `token_invalid` (HTTP 401 або `error.code=190` від Meta ⚠, 401 від Telegram). `IsKnown` / `isChannelErrorCode` їх розпізнають. `CALL_TASK_CODES` не змінюється.
+- **Вікно:** якщо `now - lastInbound > 24 год` або `lastInbound` відсутній, кидається permanent з кодом `reply_window_closed` (точна межа без відступу; відступ 60 с діє лише в inbox).
+- **Instagram:** URL `https://graph.instagram.com/{GraphApiVersion}/me/messages` (Instagram API with Instagram Login; звірено з документацією Meta 2026-12-02, зафіксовано фікстурою). Тіло `{recipient:{id}, message:{text}}` (без `messaging_type`), `Authorization: Bearer`. `message_id` з відповіді `{recipient_id, message_id}` стає externalMessageId.
+- **Фікстури** `shared/channel-contracts/send/*.json`, мінімум:
+  - telegram ok (message_id), 403 → `bot_blocked`, 400 chat not found, 429 → transient + retryAfter, 500 → transient;
+  - instagram ok (message_id), вікно закрите, токен відсутній → `token_missing`, 401 → `token_invalid`, 500 → transient;
+  - неактивний канал → `channel_inactive`.
+
+### §36.9. Тільки Telegram на етапах 1–2
+Див. ADR-029 §2.9. Зокрема: ШІ (gate не знімається до етапу 4), кнопки/клавіатури/команди/контакт/гео, керований запис, мова бота, нагадування/кампанії/згода (етап 7), джерело запису `telegram` (етап 4).
+
+### §36.10. Задачі (ID підтверджує PM)
+| # | Агент | Обсяг | Файли | Залежить від |
+|---|---|---|---|---|
+| C1 | database-engineer | §36.2 міграція, EF-конфіг, тести міграції й RLS | `Data/Entities/BeautyEntities.cs`, `Data/BeautyDbContext.cs`, `Data/Migrations/*_beauty_channel_connections.cs`, `Tests/Data/ChannelConnectionsMigrationTests.cs`, `…RlsTests.cs` | — |
+| C2 | backend-developer | `ChannelCapabilities` + заміна перевірок Telegram (inbox, конвеєр) | `Application/Features/BeautyChannels/ChannelCapabilities.cs`, `Inbox/InboxService.cs`, `AI/Beauty/Conversations/ConversationTurnProcessor.cs` | контракт |
+| C3 | integrations-developer | whoami-верифікатори (Telegram getMe, Instagram /me, mock), PUT/disconnect, генерація секрету Telegram і setWebhook | `Application/Features/BeautyChannels/ChannelSettingsService.cs`, `Data/Beauty/EfBeautyStore.Channels.cs`, `Integrations/Channels/*AccountVerifier*.cs`, `Api/Controllers/ChannelsWebhooksAiController.cs` | C1, C2 |
+| C4 | integrations-developer | Meta webhook §36.4 (контролер, `ResolveByExternalAsync`, scope на групу, `IMetaEntryParser` для Instagram, legacy-прапорець, rate limit), `last_inbound_at` | `Integrations/Channels/ChannelRuntime.cs`, `InstagramAdapter.cs`, `ChannelServices.cs`, `Api/Controllers/MetaWebhookController.cs`, `Api/Program.cs` (rate limit) | C1 |
+| C5 | backend-developer | §36.6 (held/awaiting на ingest і в конвеєрі, `contact_display_name`), §36.7 API inbox | `Integrations/Channels/ChannelRuntime.cs` (`EfChannelMessageRepository`), `ConversationTurnProcessor.cs`, `Inbox/InboxService.cs`, `Inbox/InboxModels.cs` | C1, C2 |
+| C6 | integrations-developer | §36.8: коди, receipt Instagram, спільні фікстури, раннери тестів у .NET і worker; `channel-capabilities.ts` | `Abstractions.cs`, `InstagramAdapter.cs`, `worker/src/adapters/channel-sender.ts`, `worker/src/adapters/channel-capabilities.ts`, `worker/src/jobs/beauty-common.ts`, `shared/channel-contracts/**`, `Tests/Channels/SendContractTests.cs`, `worker/src/adapters/channel-sender.contract.test.ts` | C2 |
+| C7 | frontend-developer | налаштування: прибрати `webhookSecret: null`, показати акаунт/статус/помилку, «Відключити», коди помилок; inbox §36.7 UI; mock-клієнти | `frontend/features/beauty-admin/api/http-client.ts`, `api/mock-client.ts`, `api/mock-inbox.ts`, `types.ts`, `components/channels-screen.tsx`, `inbox-screen.tsx`, `inbox-thread.tsx` + тести | контракт (паралельно з mock) |
+| C8 | security-reviewer | рев'ю C1, C3, C4, C5 | `docs/reviews/` | C1–C6 |
+| C9 | documentation-writer | runbook (env, Meta-застосунок), індекс ADR, `.env.example` | `.claude/docs/runbook.md`, `.claude/docs/adr/README.md` | C4 |
+
+## §37. Валюта закладу (ADR-030, v0.46, 2026-12-06, `API-CONTRACT-LOCATION-CURRENCY-V1`, статус: accepted)
+
+Джерело рішень — **ADR-030 §2.4** (`.claude/docs/adr/ADR-030-admin-i18n-polish-and-location-currency.md`, `accepted` 2026-12-06). При розбіжності діє ADR. Розділ адитивно доповнює: заклади (§16, уточнення TASK-697 v0.16), §18 (`LocationDto`), §28.11 (`LocationRequest`), §33 (валюта замовлень товарів: §33.13, §33.15, §33.16 п. 2). Там, де ці розділи кажуть «UAH» як єдину валюту, діє цей розділ. Помилка має формат `{code, message, ...extras}`. Мова інтерфейсу сюди не входить: у V1 вона живе лише в cookie `beauty_locale` (ADR-030 §2.2), backend її не знає.
+
+### §37.1. Модель і схема (міграція `beauty_location_currency`, адитивна, без backfill; власник — database-engineer; застосування на staging і будь-який `Down` — human gate)
+```sql
+ALTER TABLE beauty_locations
+  ADD COLUMN currency char(3) NOT NULL DEFAULT 'UAH',
+  ADD CONSTRAINT ck_beauty_locations_currency CHECK (currency IN ('UAH','PLN'));
+
+ALTER TABLE beauty_product_orders
+  DROP CONSTRAINT ck_beauty_product_orders_currency,           -- було: currency = 'UAH'
+  ADD  CONSTRAINT ck_beauty_product_orders_currency CHECK (currency IN ('UAH','PLN'));
+```
+- `ADD COLUMN … DEFAULT` не перезаписує таблицю (PostgreSQL 11+). Наявні заклади отримують `UAH`. Дефолт `UAH` у БД лишається назавжди, бо це зворотна сумісність для mobile, control plane (§27) і старих клієнтів, які поля не шлють.
+- **Whitelist, не regex.** Допустимі лише `UAH` і `PLN`, верхній регістр, ISO 4217. Нова валюта означає нову міграцію CHECK, новий рядок цього розділу й тести форматування.
+- **Семантика сум.** Колонок валюти в інших таблицях немає. Усі грошові `decimal` без власної валюти (`service_prices.price` з `location_id`, `appointments.price_original/price_final`, ціни продажу й собівартість складу, суми закладу в аналітиці) означають суми **у валюті свого закладу**. Суми без закладу (мережеві ціни `service_prices.location_id IS NULL`, купони з фіксованою знижкою, кампанії, огляд і аналітика мережі) означають суми **у валюті мережі**, тобто спільній валюті закладів tenant (§37.4). Конвертації валют немає.
+- **Знімок валюти замовлення товару.** `beauty_product_orders.currency` = `beauty_locations.currency` закладу замовлення на момент створення, у транзакції створення P2 (§33.16). Після вставки значення не змінює жоден маршрут, воркер чи міграція. EF: `Location.Currency` (string, обов'язкове); константа `ProductOrderService.Currency = "UAH"` видаляється.
+- **EF-модель:** `Location.Currency` може мати `HasDefaultValue("UAH")` для відповідності схемі, але при створенні значення завжди явно задає `LocationService` (§37.3). Дефолт БД діє лише для рядків, вставлених поза сервісом (seed, SQL control plane).
+- **`Down`:** `RAISE EXCEPTION`, якщо існує хоч один рядок `beauty_locations` або `beauty_product_orders` з `currency <> 'UAH'`. Інакше повертає `CHECK (currency = 'UAH')` у `beauty_product_orders` і видаляє колонку. Up → Down → Up перевіряється на копії.
+
+### §37.2. RLS і GRANT
+- Нових таблиць, політик, функцій і `SECURITY DEFINER` немає. Колонка лежить в існуючій tenant-таблиці: чинна політика `tenant_isolation` (ENABLE + FORCE) на `beauty_locations` покриває її без змін, `DO`-блок перевірки FORCE не потрібен.
+- `beautycrm_app`: табличні GRANT на `beauty_locations` і `beauty_product_orders` покривають нову колонку й новий CHECK. Нових GRANT немає.
+- `beautycrm_worker`: прав не змінювати. Воркер у V1 валюту не використовує (тексти нагадувань і розсилок поза обсягом, ADR-030 §5).
+- **`beautycrm_catalog` колонку `currency` НЕ отримує.** Його доступ до `beauty_locations` — колонкові GRANT (міграція `20261109075625_beauty_public_location_catalog`), тож нова колонка йому автоматично недоступна. Додавати її до GRANT заборонено без окремого рішення про публічний `/book` (ADR-030 §5). `scripts/dev/setup-db.ps1` і `deploy/staging/db/grants.sql` не змінюються, тест `staging-grants-sync` лишається зеленим.
+- DB-тест: під роллю `beautycrm_catalog` запит `SELECT currency FROM beauty_locations` → `42501 permission denied`. Під `beautycrm_app` з `app.tenant_id` іншого tenant рядки закладів (і їхня валюта) не видні.
+- `worker/src/testing/schema.sql` перегенерувати за конвенцією (без BOM, LF).
+
+### §37.3. API закладів (`/api/beauty`, дельта §16 v0.16, §18, §28.11)
+**DTO:**
+```ts
+type Currency = "UAH" | "PLN";
+
+// LocationDto: адитивне поле, завжди присутнє, для всіх staff-ролей (owner, admin, specialist)
+interface LocationDto { id; name; address?; phone?; timezone: string; currency: Currency; isActive; workingHours; latitude; longitude; }
+
+// LocationRequest (POST /locations, PUT /locations/{id}): адитивне необов'язкове поле
+interface LocationRequest { name; address?; phone?; timezone; isActive?; latitude?; longitude?; currency?: Currency | null; }
+```
+- `currency` є в **усіх** staff-відповідях, що серіалізують `LocationDto`: `GET /locations`, `201` на `POST /locations`, `200` на `PUT /locations/{id}` і `PUT /locations/{id}/working-hours` та інших місцях, де повертається цей DTO (backend-developer перелічує їх у task log).
+- **Не змінюються:** `PublicLocationDto`, `PublicLocationRefDto`, `GET /api/public/{slug}/locations`, публічний каталог закладів (§29), AI-tool `list_locations`. Публічний `/book` поза обсягом V1.
+- `timezone` у `LocationDto` і далі обов'язковий (колонка `NOT NULL`). Правила `invalid_timezone` і `timezone_locked` не змінюються.
+
+**Семантика поля:**
+| Маршрут | `currency` відсутнє або `null` | `"UAH"` / `"PLN"` | інше значення |
+|---|---|---|---|
+| `POST /locations` | `UAH` | задається | `422 invalid_currency` |
+| `PUT /locations/{id}` | без змін | те саме, що в БД → без змін і без перевірок 409; інше → зміна з перевірками нижче | `422 invalid_currency` |
+
+«Інше значення» — будь-що, крім точних рядків `"UAH"`/`"PLN"`: нижній регістр (`"pln"`), пробіли, число, об'єкт. Нормалізації немає. Дефолти за мовою інтерфейсу (§37.6) ставить **лише frontend**: backend мови не знає, і його дефолт завжди `UAH`.
+
+**Помилки:**
+| HTTP | `code` | Маршрути | Extras | Коли |
+|---|---|---|---|---|
+| 422 | `invalid_currency` | POST, PUT | — | значення поза whitelist |
+| 409 | `currency_locked` | PUT | — | валюта змінюється, а в закладу є хоч один рядок у `beauty_appointments` (будь-який статус, зокрема скасовані й минулі), `beauty_product_orders` (будь-який статус) або `beauty_payments`, пов'язаний із записом чи замовленням цього закладу |
+| 409 | `currency_mismatch` | POST, PUT | `networkCurrency: Currency` | після операції в tenant були б заклади (активні **й неактивні**, крім цього) з іншою валютою |
+
+**Порядок перевірок.** `POST`: роль (`403 forbidden_role`) → 422 полів у чинному порядку, `invalid_currency` після `invalid_timezone` → `409 location_name_taken` → `409 currency_mismatch`. `PUT`: роль → 422 (так само) → `404 location_not_found` → блокування → `409 location_name_taken` → `has_future_appointments` → `timezone_locked` → `currency_locked` → `currency_mismatch`. Будь-який 409 означає, що нічого не змінено, зокрема інші поля запиту.
+
+**Гонки.** `POST` (завжди) і `PUT` зі зміною валюти беруть у транзакції `pg_advisory_xact_lock` за tenant у просторі `location_currency`, потім `FOR UPDATE` рядка закладу (для PUT), і лише після цього рахують `currency_mismatch` і `currency_locked`. Advisory-блокування уточнює ADR-030 §2.4 («`FOR UPDATE` рядків закладів»): блокування рядків не закриває гонку двох перших закладів у порожньому tenant, бо блокувати ще нічого. Створення запису вже тримає `FOR SHARE` на рядку закладу (§16 v0.16), тож запис не розминеться з `currency_locked`. Для замовлень товарів див. §37.5. Порядок блокувань без циклів: advisory `location_currency` → рядок закладу.
+
+### §37.4. Інваріант V1: одна валюта на tenant
+- Усі заклади tenant (активні й неактивні) мають одну валюту. Сервер гарантує це кодом `409 currency_mismatch` (§37.3). CHECK на рівні БД немає, бо обмеження між рядками CHECK не виражає.
+- **Валюта мережі** — спільна валюта закладів tenant. Якщо закладів ще немає (онбординг), це `UAH`. Окремого ендпоінта немає: клієнт бере `currency` будь-якого закладу з `GET /locations?includeInactive=true` (для specialist — з активних).
+- Причина: мережеві ціни, купони з фіксованою сумою, кампанії й аналітика мережі підсумовують суми різних закладів. Без моделі конвертації змішаний tenant дав би хибні суми.
+- Наслідок (прийнятий): змінити валюту tenant з кількома закладами через API в V1 неможливо, бо кожен окремий `PUT` дає `currency_mismatch`. Tenant з одним закладом без історії змінює валюту одним `PUT`. Польський бізнес заводиться як новий tenant з першим закладом у `PLN`.
+- Control plane (§27) і онбординг, які створюють заклад без поля, отримують `UAH`. PL demo-tenant (I18N-10) задає `PLN` явно.
+- Зняття інваріанта (змішані UA і PL заклади в одному tenant) потребує нового ADR з моделлю мережевих сум за валютами (ADR-030 §5).
+
+### §37.5. Замовлення товарів і онлайн-оплата (дельта §33)
+- **Знімок.** P2 у транзакції створення після advisory-блокування tenant (`product_orders`, §33.16) читає заклад з `FOR SHARE` і бере `currency` звідти. Порядок блокувань: advisory `product_orders` → рядок закладу `FOR SHARE` → рівні складу. Зміна валюти закладу (`FOR UPDATE`) і створення замовлення серіалізуються, а `currency_locked` бачить уже вставлене замовлення.
+- `PaymentCharge` (§33.16 п. 2) отримує `order.currency` замість літерала `"UAH"`.
+- **Онлайн-оплата лише для `UAH`.** Правило не залежить від провайдера (`mock` і `monobank` однаково): для замовлення з `currency <> 'UAH'` сервер **ніколи** не викликає `ChargeAsync` і `RefundAsync` і не створює рядків `beauty_payments`.
+- **Гілка «онлайн-оплата недоступна» (публічний API, P1–P5).** Для закладу з `currency <> 'UAH'` маршрути P1 (каталог), P2 (створення), P4 (оплата) і P5 (скасування) відповідають `404 product_orders_disabled` з extra `reason: "online_payment_unavailable"`. Застосунок поводиться за чинним §33.2 і §33.10 A: розділ «Товари» закладу не показується. P3 (читання за токеном) працює як раніше. Причини:
+  1. стан-машина ADR-026 не має переходу до `paid`/`fulfilled` без онлайн-платежу, тож створене замовлення лише заблокувало б склад на 15 хв і прострочилося б;
+  2. публічні DTO §33.5 типізовані `currency: "UAH"`, а mobile поза обсягом V1. Через цю гілку не-UAH сума до публічного клієнта не потрапляє, і версія `API-CONTRACT-PRODUCT-ORDERS-V1.1` не змінюється.
+- **Запобіжник.** Якщо попри це існує замовлення з `currency <> 'UAH'` (seed, ручний SQL), то P4 і CRM `reconcile-payment` відповідають `409 {code: "online_payment_unavailable", order}`: claim не виконується, спроба не витрачається, платіж не створюється. Скасування неоплаченого (P5 і CRM cancel) та ефективний статус `expired` працюють за §33.
+- **CRM (§33.13):** `ProductOrderSummaryDto.currency: Currency`, тобто знімок, а не поточна валюта закладу. UI форматує `total`, `unitPrice`, `lineTotal` і `refundAmount` у `order.currency`. Склад і каталог товарів у CRM (§32) працюють для будь-якої валюти, а суми показуються у валюті закладу.
+- `MonobankPaymentService` не змінюється. `unsupported_currency` (`ccy 980` лише для UAH) лишається останнім запобіжником. Поява цього коду в лозі для не-UAH замовлення означає дефект і має пройти через `resolve-known-issue`.
+- `ProductOrders:MaxOrderTotal` і далі задано в гривнях і діє для UAH-замовлень.
+- **Не в V1:** оплата в закладі («самовивіз з оплатою на місці») для `PLN` потребує ADR, що уточнює ADR-026 (перехід `pending_payment → fulfilled` без онлайн-платежу, продаж під час видачі, довший резерв). Польський платіжний провайдер (Przelewy24, BLIK) потребує окремого ADR. Онлайн-оплата запису (`paymentMethod = card`, §5) для не-UAH закладу поза обсягом разом з `/book`. У PL demo-tenant онлайн-запис і клієнтські канали вимкнені або працюють на mock (ADR-030 Q8).
+
+### §37.6. Frontend адмінки (I18N-07)
+- **Типи:** `type Currency = "UAH" | "PLN"`; `Location.timezone: string` і `Location.currency: Currency` **обов'язкові**; `ProductOrder*.currency: Currency`.
+- **Fallback замість `?? "UTC"`.** У `frontend/lib/i18n/config.ts`: `CURRENCIES`, `FALLBACK_TIME_ZONE = "Europe/Kyiv"`, `FALLBACK_CURRENCY = "UAH"`, `requireTimeZone(v)`, `requireCurrency(v)`. `requireTimeZone` повертає `v`, якщо це непорожній рядок, який приймає `Intl.DateTimeFormat(undefined, {timeZone: v})`. Інакше повертає `FALLBACK_TIME_ZONE` і в dev (`NODE_ENV !== "production"`) пише `console.warn`, бо відсутність поля означає порушення контракту. `requireCurrency` працює так само з whitelist. Усі `?? "UTC"` в адмінці (`api/http-client.ts`, `api/http-inventory.ts`, `mock-analytics.ts`) замінюються цими функціями. `?? "UTC"` у `beauty-booking` (`/book`) не чіпати.
+- **Дефолти форми нового закладу** (backend їх не знає):
+  | Мова UI | `timezone` | `currency` |
+  |---|---|---|
+  | `pl` | `Europe/Warsaw` | `PLN`, якщо в tenant ще немає закладів; інакше валюта мережі |
+  | `uk` | `Europe/Kyiv` | `UAH`, якщо в tenant ще немає закладів; інакше валюта мережі |
+
+  Користувач може змінити обидва поля. Дефолт валюти за валютою мережі не дає гарантованого `currency_mismatch`. Поле «Валюта» — select з whitelist (підписи зі словника, напр. «Гривня (UAH)» / «Złoty (PLN)»). Форма шле `currency` завжди: у POST — обране значення, у PUT — поточне або змінене (те саме значення означає noop).
+- **Тексти помилок** (ключі в namespace `locations`; uk-текст нижче, pl — у словнику). `BY_CODE` у `beauty-auth/errors.ts` отримує ці коди:
+  - `invalid_currency` — «Оберіть валюту зі списку»;
+  - `currency_locked` — «Валюту не можна змінити: у закладі вже є записи, замовлення товарів або платежі»;
+  - `currency_mismatch` — «Усі заклади мережі мають одну валюту ({networkCurrency}). Різні валюти в одній мережі поки не підтримуються»;
+  - `online_payment_unavailable` (CRM reconcile) — «Онлайн-оплата недоступна для валюти цього закладу».
+- **Валюта відображення** (`useMoneyFormat()`, ADR-030 §2.4): для сум, прив'язаних до закладу, береться `location.currency`; для замовлення — `order.currency`; для мережевих і беззакладних сум — валюта мережі (§37.4), а без закладів — `UAH`. Якщо попри інваріант валюти закладів різні, суми показуються з ISO-кодом і в dev пишеться `console.warn`.
+
+### §37.7. Mock-режим (`NEXT_PUBLIC_USE_MOCK=1`)
+- Наявні фікстури закладів отримують `currency: "UAH"` і `timezone: "Europe/Kyiv"` явно. Інших змін у даних немає.
+- Mock-клієнт відтворює правила §37.3–§37.4: `422 invalid_currency`; `409 currency_locked`, якщо в mock-даних є записи або замовлення закладу; `409 currency_mismatch` з `networkCurrency`. Новий заклад без `currency` отримує `UAH`.
+- Фікстура `LocationDto` для тестів:
+```json
+{ "id": "5b0c7e2a-6d1f-4c3b-9a8e-2f1d0c9b8a71", "name": "Salon Mokotów", "address": "ul. Puławska 12, Warszawa", "phone": null,
+  "timezone": "Europe/Warsaw", "currency": "PLN", "isActive": true, "workingHours": null, "latitude": null, "longitude": null }
+```
+  Дані синтетичні, реальних адрес і телефонів не використовувати.
+
+### §37.8. Тест-вимоги
+- **DB (I18N-03):** дефолт `UAH` для наявних і нових рядків; CHECK відхиляє `'EUR'`, `'pln'`; CHECK `beauty_product_orders` приймає `PLN`; RLS-ізоляція без змін; `beautycrm_catalog` → `42501` на `currency`; `Down` з `RAISE` за наявності `PLN`-рядків і успішний за їх відсутності; Up → Down → Up.
+- **Backend (I18N-04):** POST без поля → `UAH`; `invalid_currency` для всіх видів «іншого значення» (§37.3); PUT з тією самою валютою за наявності записів → `200`; `currency_locked` окремо для запису (зокрема скасованого), замовлення й платежу; `currency_mismatch` з неактивним закладом іншої валюти й `networkCurrency` у тілі; гонка двох паралельних POST перших закладів з різними валютами в порожньому tenant → один `201`, один `409 currency_mismatch`; гонка PUT зміни валюти й P2 → або замовлення відхилено/створено до зміни й PUT отримує `currency_locked`, або зміна пройшла до замовлення; знімок валюти замовлення; P1/P2/P4/P5 для `PLN`-закладу → `404 product_orders_disabled` + `reason`; запобіжник P4 і reconcile для `PLN`-замовлення → `409 online_payment_unavailable`, без виклику `IPaymentService` (spy) і без рядка `beauty_payments`; `PublicLocationDto` не містить `currency`.
+- **Frontend (I18N-07):** `requireTimeZone`/`requireCurrency` (валідне значення, відсутнє, невалідне, warn лише в dev); дефолти форми за мовою й за валютою мережі; тексти трьох 409 і `invalid_currency`; форматування сум закладу `PLN` і замовлення за знімком.
+
+### §37.9. Задачі (ID із ADR-030 §7; призначає PM)
+| # | Агент | Обсяг | Залежить від |
+|---|---|---|---|
+| I18N-03 | database-engineer | §37.1–§37.2: міграція, EF `Location.Currency`, тестова схема воркера, DB-тести §37.8 | цей контракт |
+| I18N-04 | backend-developer | §37.3–§37.5: `LocationService` (валідація, `currency_locked`, `currency_mismatch` під advisory-блокуванням), `LocationDto`, знімок валюти в P2 з `FOR SHARE`, гілка `online_payment_unavailable`, тести §37.8 | I18N-03 |
+| I18N-07 | frontend-developer | §37.6–§37.7: типи, `requireTimeZone`/`requireCurrency`, форма закладу, тексти помилок, `useMoneyFormat`, mock. Спершу на mock, інтеграція після I18N-04 | цей контракт, I18N-05 |
+| I18N-10 | database-engineer | PL demo-tenant: заклад `PLN` + `Europe/Warsaw`, синтетичні дані | I18N-04 |
+

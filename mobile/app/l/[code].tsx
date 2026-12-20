@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useTranslation } from "react-i18next";
-import { humanizeBookingError } from "@beauty/booking-core";
+import { bookingErrorText } from "@/lib/bookingErrors";
 import { catalogApi, localStore } from "@/services";
 import { isNotFound } from "@/api/catalog";
 import { normalizePublicCode } from "@/lib/deeplink";
@@ -34,7 +34,7 @@ export default function DeepLinkLocation() {
       if (needsSwitchConfirmation(saved?.publicCode, resolved.publicCode)) return setPending(resolved);
       await choose(resolved, "replace");
     })()
-      .catch((e) => setError(isNotFound(e) ? t("location.notFound") : humanizeBookingError(e)));
+      .catch((e) => setError(isNotFound(e) ? t("location.notFound") : bookingErrorText(e)));
   }, [raw, choose, t]);
 
   return (

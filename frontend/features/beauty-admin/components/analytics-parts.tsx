@@ -1,35 +1,80 @@
 "use client";
 
-import { useRef, useState, type KeyboardEvent } from "react";
-import { thousands, pointFullLabel, pointLabel } from "../analytics/series";
+import { useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useT } from "@/lib/i18n";
+import { useAnalyticsText } from "../use-i18n-helpers";
 import { PRESETS, validateRange, type DateRange, type RangePreset, type RangeState } from "../analytics/ranges";
-import type { DeltaView } from "../analytics/delta";
+import { computeDelta, type DeltaView } from "../analytics/delta";
 import type { AnalyticsKpi } from "../analytics/kpis";
-import { moneyExact } from "../format";
-import type { NetworkSeries, SeriesPoint } from "../types";
-import { FIELD_INPUT, FIELD_LABEL, PrimaryButton, SecondaryButton } from "./ui";
+import { FIELD_INPUT, FIELD_LABEL, PrimaryButton } from "./ui";
+import { Icon } from "./icons";
+import { SHADOW_SM } from "./overview/card";
 
-/** Текст дельти: напрямок передає і стрілка, і знак числа, і текст для зчитувачів (не лише колір, §19.3). */
-export function DeltaText({ view }: { view: DeltaView | null }) {
+/** Текст дельти: напрямок передає і стрілка, і знак числа, і текст для зчитувачів (не лише колір, §19.3). `badge` - пілюля з фоном (KPI-картки). */
+export function DeltaText({ view, badge = false }: { view: DeltaView | null; badge?: boolean }) {
   if (!view) return null;
-  const color = view.tone === "good" ? "text-[#145A32]" : view.tone === "bad" ? "text-[#9B1C1C]" : "text-(--muted)";
+  const tone = view.tone === "good" ? "text-[#145A32]" : view.tone === "bad" ? "text-[#9B1C1C]" : "text-(--on-surface-variant)";
+  const bg = badge ? (view.tone === "good" ? "rounded-full bg-[#E3F3E8] px-2 py-0.5" : view.tone === "bad" ? "rounded-full bg-[#FBE4E2] px-2 py-0.5" : "rounded-full bg-(--surface-container) px-2 py-0.5") : "";
   return (
-    <span className={`text-[13px] font-semibold ${color}`} data-tone={view.tone}>
+    <span className={`t-label-md font-semibold ${tone} ${bg}`} data-tone={view.tone}>
       <span aria-hidden="true">{view.text}</span>
       <span className="sr-only">{view.sr}</span>
     </span>
   );
 }
 
+/** Пілюля «↗ +14,2% до попер. періоду»: зміна виручки відносно попереднього періоду (формула §19.3); поза текстом є sr-підпис. */
+export function ComparePill({ cur, prev }: { cur: number; prev: number }) {
+  const { t, fmt } = useAnalyticsText();
+  const d = computeDelta(cur, prev);
+  if (!d) return null;
+  const dir = d.abs > 0 ? 1 : d.abs < 0 ? -1 : 0;
+  const pct = d.pct === null ? "—" : `${d.pct > 0 ? "+" : d.pct < 0 ? "−" : ""}${fmt.number(Math.abs(d.pct), { maximumFractionDigits: 1 })}%`;
+  const tone = dir > 0 ? "text-[#145A32]" : dir < 0 ? "text-[#9B1C1C]" : "text-(--on-surface-variant)";
+  return (
+    <span data-testid="compare-pill" data-tone={dir > 0 ? "good" : dir < 0 ? "bad" : "neutral"} className={`t-label-lg flex min-h-11 items-center gap-1.5 rounded-xl bg-(--surface-container) px-3 ${tone}`}>
+      <span aria-hidden="true">{dir > 0 ? "↗" : dir < 0 ? "↘" : "→"}</span>
+      <span>{t("compare.pill", { pct })}</span>
+      <span className="sr-only">{t(dir > 0 ? "compare.up" : dir < 0 ? "compare.down" : "compare.same")}</span>
+    </span>
+  );
+}
+
+/** Таблиця в стилі Atelier (вкладки «Заклади» й «Акції»): світла шапка, ряди з роздільниками, прокрутка з клавіатури. */
+export function AtelierTable({ headers, children, minWidth = 560, caption }: { headers: string[]; children: ReactNode; minWidth?: number; caption: string }) {
+  return (
+    <div className="overflow-x-auto" role="region" aria-label={caption} tabIndex={0}>
+      <table className="w-full border-collapse text-left text-sm" style={{ minWidth }}>
+        <caption className="sr-only">{caption}</caption>
+        <thead>
+          <tr className="bg-(--surface-low)">
+            {headers.map((h) => (
+              <th key={h} scope="col" className="t-label-sm px-3 py-3 font-semibold tracking-wider text-(--outline) uppercase">
+                {h}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>{children}</tbody>
+      </table>
+    </div>
+  );
+}
+
+/** Прості KPI (вкладки «Заклади» й «Акції»): картки в стилі Atelier без графічних акцентів. */
 export function AnalyticsKpiGrid({ items }: { items: AnalyticsKpi[] }) {
   return (
-    <div className="grid gap-4" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(min(210px, 100%), 1fr))" }}>
+    <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 xl:grid-cols-4">
       {items.map((k) => (
-        <div key={k.label} className="flex flex-col gap-1.5 rounded-2xl bg-white p-[18px]">
-          <div className="text-[13px] text-(--muted)">{k.label}</div>
-          <div className="beauty-display text-2xl font-medium">{k.value}</div>
-          {k.delta ? <DeltaText view={k.delta} /> : null}
-          {k.note ? <div className="text-[13px] text-(--muted)">{k.note}</div> : null}
+        <div key={k.label} className={`flex flex-col gap-1 rounded-xl bg-white p-6 ${SHADOW_SM}`}>
+          <div className="t-label-sm tracking-wider text-(--outline) uppercase">{k.label}</div>
+          <div className="t-hl-sm text-(--ink)">{k.value}</div>
+          {k.delta ? (
+            <div>
+              <DeltaText view={k.delta} badge />
+            </div>
+          ) : null}
+          {k.note ? <div className="t-body-sm text-(--outline)">{k.note}</div> : null}
         </div>
       ))}
     </div>
@@ -37,10 +82,12 @@ export function AnalyticsKpiGrid({ items }: { items: AnalyticsKpi[] }) {
 }
 
 export function ExportButton({ disabled, onClick }: { disabled: boolean; onClick: () => void }) {
+  const t = useT("analytics");
   return (
-    <SecondaryButton disabled={disabled} onClick={onClick}>
-      Експорт CSV
-    </SecondaryButton>
+    <PrimaryButton disabled={disabled} onClick={onClick}>
+      <Icon name="download" size={18} />
+      {t("exportCsv")}
+    </PrimaryButton>
   );
 }
 
@@ -58,6 +105,7 @@ interface RangeSwitcherProps {
  * «Власний від–до»: два поля дати з валідацією (`from <= to`, до 366 днів) і зрозумілою помилкою.
  */
 export function RangeSwitcher({ state, resolved, onChange }: RangeSwitcherProps) {
+  const t = useT("analytics");
   const refs = useRef<(HTMLButtonElement | null)[]>([]);
   const select = (preset: RangePreset) => {
     if (preset === "custom") {
@@ -67,23 +115,23 @@ export function RangeSwitcher({ state, resolved, onChange }: RangeSwitcherProps)
   };
 
   function onKey(e: KeyboardEvent<HTMLDivElement>) {
-    const i = PRESETS.findIndex((p) => p.id === state.preset);
+    const i = PRESETS.indexOf(state.preset);
     const last = PRESETS.length - 1;
     const next = e.key === "ArrowRight" || e.key === "ArrowDown" ? (i + 1) % PRESETS.length : e.key === "ArrowLeft" || e.key === "ArrowUp" ? (i + last) % PRESETS.length : e.key === "Home" ? 0 : e.key === "End" ? last : -1;
     if (next < 0) return;
     e.preventDefault();
-    select(PRESETS[next].id);
+    select(PRESETS[next]);
     refs.current[next]?.focus();
   }
 
   return (
     <div className="flex flex-col gap-3">
-      <div role="radiogroup" aria-label="Період" onKeyDown={onKey} className="flex flex-wrap gap-2">
+      <div role="radiogroup" aria-label={t("range.label")} onKeyDown={onKey} className={`flex flex-wrap gap-1 rounded-xl bg-white p-1 ${SHADOW_SM}`}>
         {PRESETS.map((p, i) => {
-          const checked = state.preset === p.id;
+          const checked = state.preset === p;
           return (
             <button
-              key={p.id}
+              key={p}
               ref={(el) => {
                 refs.current[i] = el;
               }}
@@ -91,10 +139,10 @@ export function RangeSwitcher({ state, resolved, onChange }: RangeSwitcherProps)
               role="radio"
               aria-checked={checked}
               tabIndex={checked ? 0 : -1}
-              onClick={() => select(p.id)}
-              className={`min-h-11 cursor-pointer rounded-[22px] border-2 px-4 text-sm font-semibold ${checked ? "border-(--accent) bg-(--accent) text-white" : "border-(--line-strong) bg-white text-(--ink)"}`}
+              onClick={() => select(p)}
+              className={`t-label-lg min-h-11 cursor-pointer rounded-lg border-0 px-3 transition-colors ${checked ? "bg-(--accent) text-white" : "bg-transparent text-(--on-surface-variant) hover:bg-(--surface-container)"}`}
             >
-              {p.label}
+              {t(`preset.${p}`)}
             </button>
           );
         })}
@@ -105,9 +153,11 @@ export function RangeSwitcher({ state, resolved, onChange }: RangeSwitcherProps)
 }
 
 function CustomRange({ initial, onApply }: { initial: DateRange | null; onApply: (r: DateRange) => void }) {
+  const tx = useAnalyticsText();
+  const { t } = tx;
   const [from, setFrom] = useState(initial?.from ?? "");
   const [to, setTo] = useState(initial?.to ?? "");
-  const error = validateRange(from, to);
+  const error = validateRange(from, to, tx);
   const same = initial?.from === from && initial?.to === to;
   return (
     <form
@@ -118,15 +168,15 @@ function CustomRange({ initial, onApply }: { initial: DateRange | null; onApply:
       }}
     >
       <label className="flex min-w-[140px] flex-1 flex-col gap-1 sm:flex-none">
-        <span className={FIELD_LABEL}>Від</span>
+        <span className={FIELD_LABEL}>{t("range.from")}</span>
         <input type="date" className={FIELD_INPUT} value={from} onChange={(e) => setFrom(e.target.value)} aria-invalid={error ? true : undefined} aria-describedby={error ? "range-error" : undefined} />
       </label>
       <label className="flex min-w-[140px] flex-1 flex-col gap-1 sm:flex-none">
-        <span className={FIELD_LABEL}>До</span>
+        <span className={FIELD_LABEL}>{t("range.to")}</span>
         <input type="date" className={FIELD_INPUT} value={to} onChange={(e) => setTo(e.target.value)} aria-invalid={error ? true : undefined} aria-describedby={error ? "range-error" : undefined} />
       </label>
       <PrimaryButton type="submit" disabled={!!error || same}>
-        Застосувати
+        {t("range.apply")}
       </PrimaryButton>
       {error ? (
         <p id="range-error" role="alert" className="m-0 w-full text-sm font-semibold text-[#9B1C1C]">
@@ -134,88 +184,5 @@ function CustomRange({ initial, onApply }: { initial: DateRange | null; onApply:
         </p>
       ) : null}
     </form>
-  );
-}
-
-// ---------- графік динаміки ----------
-
-const POINT_MIN_WIDTH: Record<NetworkSeries["granularity"], number> = { day: 36, week: 70, month: 76 };
-
-export type ChartMetric = "revenue" | "net";
-
-/** Чи віддав backend чистий дохід по точках (§24.6.2): інакше перемикача «Чистий дохід» немає. */
-export const hasNetIncome = (series: NetworkSeries): boolean => series.points.some((p) => p.netIncome !== undefined);
-
-const valueOf = (p: SeriesPoint, metric: ChartMetric): number => (metric === "net" ? (p.netIncome ?? 0) : p.revenue);
-
-/** «Виручка / Чистий дохід» (§24.8.1): `radiogroup` без впливу на режим порівняння. */
-export function MetricSwitch({ value, onChange }: { value: ChartMetric; onChange: (m: ChartMetric) => void }) {
-  const options: { id: ChartMetric; label: string }[] = [
-    { id: "revenue", label: "Виручка" },
-    { id: "net", label: "Чистий дохід" },
-  ];
-  return (
-    <div role="radiogroup" aria-label="Показник графіка" className="flex flex-wrap gap-2">
-      {options.map((o) => (
-        <button
-          key={o.id}
-          type="button"
-          role="radio"
-          aria-checked={value === o.id}
-          onClick={() => onChange(o.id)}
-          className={`min-h-11 cursor-pointer rounded-[22px] border-2 px-4 text-sm font-semibold ${value === o.id ? "border-(--accent) bg-(--accent) text-white" : "border-(--line-strong) bg-white text-(--ink)"}`}
-        >
-          {o.label}
-        </button>
-      ))}
-    </div>
-  );
-}
-
-/**
- * Графік динаміки (§19.2, §24.8.1). Кожен стовпець - `<button type="button">` на всю висоту колонки (Enter/Space нативно, видимий
- * фокус), `aria-label` «{період}: виручка {x}, чистий дохід {y}. Відкрити деталі». Від'ємний чистий дохід - червоний підпис і
- * мінімальний червоний стовпчик (висота не може бути від'ємною).
- */
-export function RevenueChart({ series, metric = "revenue", onOpen }: { series: NetworkSeries; metric?: ChartMetric; onOpen?: (p: SeriesPoint, button: HTMLButtonElement) => void }) {
-  const { points, granularity } = series;
-  const max = Math.max(1, ...points.map((p) => Math.abs(valueOf(p, metric))));
-  const w = POINT_MIN_WIDTH[granularity];
-  return (
-    <div role="region" aria-label="Виручка мережі, графік" className="overflow-x-auto">
-      <ul className="m-0 flex h-[200px] list-none items-end gap-1.5 p-0" style={{ minWidth: points.length * (w + 6) }} aria-label={metric === "net" ? "Чистий дохід за періодами" : "Виручка за періодами"}>
-        {points.map((p, i) => {
-          const v = valueOf(p, metric);
-          const negative = v < 0;
-          const full = pointFullLabel(p, granularity);
-          const label = `${full}: виручка ${moneyExact(p.revenue)}${p.netIncome !== undefined ? `, чистий дохід ${moneyExact(p.netIncome)}` : ""}. Відкрити деталі`;
-          return (
-            <li key={p.from} className="flex h-full min-w-0 flex-1" style={{ minWidth: w }}>
-              <button
-                type="button"
-                aria-label={label}
-                title={label}
-                data-point={p.from}
-                onClick={(e) => onOpen?.(p, e.currentTarget)}
-                className="flex h-full min-h-6 w-full min-w-0 cursor-pointer flex-col items-center justify-end gap-1.5 rounded-md border-0 bg-transparent p-0 hover:bg-(--tint) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--accent)"
-              >
-                <span className={`text-[11px] font-semibold ${negative ? "text-[#9B1C1C]" : ""}`} aria-hidden="true">
-                  {negative ? "−" : ""}
-                  {thousands(Math.abs(v))}
-                </span>
-                <span
-                  aria-hidden="true"
-                  className={`w-full rounded-t-md ${negative ? "bg-[#C0392B]" : i === points.length - 1 ? "bg-(--accent)" : "bg-[#B9A1C8]"}`}
-                  style={{ height: negative ? 4 : Math.max(v > 0 ? 2 : 0, Math.round((v / max) * 150)) }}
-                />
-                <span className="text-[11px] whitespace-nowrap text-(--muted)" aria-hidden="true">
-                  {pointLabel(p, granularity)}
-                </span>
-              </button>
-            </li>
-          );
-        })}
-      </ul>
-    </div>
   );
 }

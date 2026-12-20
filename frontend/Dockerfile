@@ -11,6 +11,8 @@ COPY frontend/package.json frontend/
 COPY packages/booking-core/package.json packages/booking-core/
 RUN npm ci --workspace=frontend --workspace=@beauty/booking-core --include-workspace-root
 COPY packages/ packages/
+# frontend/lib/i18n/messages.test.ts імпортує scripts/i18n/lib.mjs; `next build` перевіряє типи і тестових файлів.
+COPY scripts/i18n/ scripts/i18n/
 COPY frontend/ frontend/
 ARG NEXT_PUBLIC_API_URL=""
 ARG NEXT_PUBLIC_TENANT_SLUG=""

@@ -1,5 +1,6 @@
 // Pure time/text helpers of the reminder worker (§22.5): venue-local time via Intl, quiet hours, message text.
 // UTC / ISO strings must never reach a client-facing text.
+import { formatVisitLong, formatVisitShort, tr } from "../i18n";
 
 const partsCache = new Map<string, Intl.DateTimeFormat>();
 const textCache = new Map<string, Intl.DateTimeFormat>();
@@ -72,18 +73,9 @@ export function nextQuietEnd(now: Date, tz: string, endMinutes: number): Date {
   return zonedTimeToUtc(next.getUTCFullYear(), next.getUTCMonth() + 1, next.getUTCDate(), h, mi, tz);
 }
 
-/** "пт, 31.10 о 14:30" in the venue zone. */
-export function formatVisitTime(date: Date, tz: string): string {
-  let f = textCache.get(tz);
-  if (!f) {
-    f = new Intl.DateTimeFormat("uk-UA", {
-      timeZone: tz, weekday: "short", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
-    });
-    textCache.set(tz, f);
-  }
-  const o: Record<string, string> = {};
-  for (const p of f.formatToParts(date)) if (p.type !== "literal") o[p.type] = p.value;
-  return `${o.weekday}, ${o.day}.${o.month} о ${o.hour}:${o.minute}`;
+/** «пт, 31.10 о 14:30» (uk) / «Fri, 10/31 at 2:30 PM» (en) у зоні закладу. */
+export function formatVisitTime(date: Date, tz: string, lang?: unknown): string {
+  return formatVisitShort(date, tz, lang);
 }
 
 /** Unicode Cf (bidi controls, zero-width, BOM, soft hyphen): invisible text that can disguise a message (L9). */
@@ -95,34 +87,33 @@ export function sanitizeLine(value: string | null | undefined, max = 80): string
   return [...clean].slice(0, max).join("").trim();
 }
 
-export const STOP_LINE = "Щоб не отримувати нагадування, напишіть «Стоп».";
+/** Рядок про «Стоп» українською (для email-нагадувань і тестів); у месенджері — `tr(lang, "reminder.stop")`. */
+export const STOP_LINE = tr("uk", "reminder.stop");
 
-const LEGACY_LEAD: Record<string, string> = { "1h": "через 1 годину", "2h": "через 2 години", "24h": "завтра" };
+const leadOf = (lang: unknown, option?: string | null): string | undefined =>
+  option === "1h" || option === "2h" || option === "24h" ? tr(lang, `reminder.lead.${option}`) : undefined;
 
 /**
- * Reminder text (§22.5). `legacyOption` (rows without offset_minutes) adds "(через 1 годину)" so a legacy reminder keeps
- * saying how far the visit is; new rows carry the exact local time only.
+ * Reminder text (§22.5), мовою чату `lang` (типово en). `legacyOption` (rows without offset_minutes) adds "(через 1 годину)"
+ * so a legacy reminder keeps saying how far the visit is; new rows carry the exact local time only.
  */
 export function buildReminderText(o: {
   service: string | null; startsAt: Date; timeZone: string; locationName: string | null; locationAddress: string | null;
-  legacyOption?: string | null;
+  legacyOption?: string | null; lang?: unknown;
 }): string {
-  const lead = o.legacyOption ? LEGACY_LEAD[o.legacyOption] : undefined;
-  const service = sanitizeLine(o.service) || "візит";
+  const lead = leadOf(o.lang, o.legacyOption);
+  const service = sanitizeLine(o.service) || tr(o.lang, "reminder.visit");
   const name = sanitizeLine(o.locationName);
   const address = sanitizeLine(o.locationAddress);
-  const lines = [`Нагадуємо про ваш візит: ${service}, ${formatVisitTime(o.startsAt, o.timeZone)}${lead ? ` (${lead})` : ""}.`];
-  if (name) lines.push(`Заклад: ${name}${address ? `, ${address}` : ""}.`);
-  lines.push("Скасувати чи перенести — напишіть сюди.", STOP_LINE);
+  const lines = [tr(o.lang, "reminder.head", service, formatVisitTime(o.startsAt, o.timeZone, o.lang), lead ? ` (${lead})` : "")];
+  if (name) lines.push(tr(o.lang, "reminder.place", `${name}${address ? `, ${address}` : ""}`));
+  lines.push(tr(o.lang, "reminder.cancel_hint"), tr(o.lang, "reminder.stop"));
   return lines.join("\n");
 }
 
 /** «12 січня 2026 р. о 14:30» у зоні закладу (як у підтвердженні запису); невалідна зона -> UTC, лист не падає. */
-export function formatVisitDateTimeLong(startsAt: Date, timeZone: string): string {
-  const fmt = (opts: Intl.DateTimeFormatOptions, tz: string) => new Intl.DateTimeFormat("uk-UA", { timeZone: tz, ...opts }).format(startsAt);
-  let tz = timeZone;
-  try { fmt({}, tz); } catch { tz = "UTC"; }
-  return `${fmt({ day: "numeric", month: "long", year: "numeric" }, tz)} о ${fmt({ hour: "2-digit", minute: "2-digit", hourCycle: "h23" }, tz)}`;
+export function formatVisitDateTimeLong(startsAt: Date, timeZone: string, lang: unknown = "uk"): string {
+  return formatVisitLong(startsAt, timeZone, lang);
 }
 
 /**
@@ -133,7 +124,7 @@ export function buildEmailReminderText(o: {
   service: string | null; startsAt: Date; timeZone: string; locationName: string | null; locationAddress: string | null;
   legacyOption?: string | null;
 }): string {
-  const lead = o.legacyOption ? LEGACY_LEAD[o.legacyOption] : undefined;
+  const lead = leadOf("uk", o.legacyOption);
   const service = sanitizeLine(o.service) || "візит";
   const name = sanitizeLine(o.locationName);
   const address = sanitizeLine(o.locationAddress);

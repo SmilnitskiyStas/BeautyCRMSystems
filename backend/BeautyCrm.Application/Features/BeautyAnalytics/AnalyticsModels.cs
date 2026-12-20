@@ -53,7 +53,34 @@ public sealed record BreakdownReport(
     Guid LocationId, string Name, string Timezone, string FromDate, string ToDate, int BusyMinutes, int AvailableMinutes, decimal? Load,
     IReadOnlyList<BreakdownSpecialist> Specialists, IReadOnlyList<BreakdownService> Services);
 
+// ---- розріз мережі (§19.7) ----
+
+public sealed record BreakdownCategory(string? Category, int Completed, decimal Revenue);
+public sealed record NetworkSpecialist(
+    Guid SpecialistId, string Name, bool IsActive, string? TopCategory, int Appointments, int Completed, int Cancelled, int NoShow,
+    decimal Revenue, decimal? RebookRate, decimal? Load);
+public sealed record BreakdownSource(string Source, int Appointments, decimal Revenue);
+public sealed record BreakdownPayment(string Method, int Completed, decimal Revenue);
+public sealed record NetworkMixPrevious(decimal DiscountTotal, int NewClients, int ReturningClients);
+public sealed record NetworkBreakdownReport(
+    string FromDate, string ToDate, string Timezone, decimal DiscountTotal, int NewClients, int ReturningClients,
+    IReadOnlyList<BreakdownCategory> Categories, IReadOnlyList<NetworkSpecialist> Specialists, IReadOnlyList<BreakdownSource> Sources,
+    IReadOnlyList<BreakdownPayment> Payments, NetworkMixPrevious? Previous);
+
 // ---- рядки порту даних (Infrastructure -> Application) ----
+
+/// <summary>Σ знижок completed і клієнти completed-записів періоду, що мали completed до його початку.</summary>
+public sealed record ClientMixRow(decimal DiscountTotal, int ReturningClients);
+public sealed record CategoryRow(string? Category, int Completed, decimal Revenue);
+/// <summary>Виручка completed: майстер × категорія (Category = null: без категорії).</summary>
+public sealed record SpecialistCategoryRow(Guid SpecialistId, string? Category, decimal Revenue);
+/// <summary>Клієнти майстра з ≥1 completed у періоді й з них ≥2.</summary>
+public sealed record SpecialistRebookRow(Guid SpecialistId, int Clients, int Rebooked);
+public sealed record SourceRow(string Source, int Appointments, decimal Revenue);
+public sealed record PaymentRow(string Method, int Completed, decimal Revenue);
+public sealed record NetworkBreakdownRows(
+    IReadOnlyList<CategoryRow> Categories, IReadOnlyList<SpecialistStatRow> Specialists, IReadOnlyList<SpecialistCategoryRow> SpecialistCategories,
+    IReadOnlyList<SpecialistRebookRow> Rebook, IReadOnlyList<SourceRow> Sources, IReadOnlyList<PaymentRow> Payments);
 
 public sealed record AnalyticsLocation(
     Guid Id, string Name, string Timezone, bool IsActive, IReadOnlyList<string> ClosedWeekdays, string? WorkingHoursJson);

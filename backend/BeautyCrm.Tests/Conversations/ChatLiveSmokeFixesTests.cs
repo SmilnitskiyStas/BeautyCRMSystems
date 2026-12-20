@@ -52,11 +52,11 @@ public sealed class ChatLiveSmokeFixesTests : IClassFixture<PostgresRlsFixture>
             await h.SayAsync(s, $"питання {i}");
         }
         Assert.Equal(20, h.Ai.Calls.Count);
-        Assert.DoesNotContain(await h.OutboundAsync(s), m => m.Body == ChatTemplates.RateLimited);
+        Assert.DoesNotContain(await h.OutboundAsync(s), m => m.Body == ChatTemplates.RateLimited("uk"));
 
         for (var i = 5; i < 8; i++) await h.SayAsync(s, $"питання {i}");
         await h.SayAsync(s, "питання 9");
-        Assert.Equal(ChatTemplates.RateLimited, (await h.OutboundAsync(s)).Last().Body);
+        Assert.Equal(ChatTemplates.RateLimited("uk"), (await h.OutboundAsync(s)).Last().Body);
     }
 
     [SkippableFact]
@@ -82,7 +82,7 @@ public sealed class ChatLiveSmokeFixesTests : IClassFixture<PostgresRlsFixture>
         var body = Assert.Single(await h.OutboundAsync(s)).Body;
         Assert.Contains("вільний час:", body);
         Assert.Contains("10:00", body);
-        Assert.NotEqual(ChatTemplates.Fallback, body);
+        Assert.NotEqual(ChatTemplates.Fallback("uk"), body);
     }
 
     [SkippableFact]
@@ -107,7 +107,7 @@ public sealed class ChatLiveSmokeFixesTests : IClassFixture<PostgresRlsFixture>
         h.Ai.Enqueue(Text(Guid.NewGuid().ToString()), Text("..."));
         await h.SayAsync(s, "хочу записатись");
         var reply = Assert.Single(await h.OutboundAsync(s));
-        Assert.Equal((ChatTemplates.Clarify, MessageSenderType.System), (reply.Body, reply.SenderType));
+        Assert.Equal((ChatTemplates.Clarify("uk"), MessageSenderType.System), (reply.Body, reply.SenderType));
     }
 
     [SkippableFact]

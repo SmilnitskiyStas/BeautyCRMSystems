@@ -71,7 +71,7 @@ async function seed(o: SeedOpts): Promise<Seed> {
   const settings = o.settings === undefined ? { assistant: { enabled: true } } : o.settings;
   await q("INSERT INTO beauty_channels (id, tenant_id, type, name, credentials_encrypted, is_active, settings) VALUES ($1,$2,$3,'ch',$4,true,$5)",
     [channel, tenantId, o.channel ?? "telegram", writeCredentials(KEY, { token: TOKEN, webhookSecret: "s" }), settings === null ? null : JSON.stringify(settings)]);
-  await q("INSERT INTO beauty_conversations (id, tenant_id, channel_id, client_id, external_chat_id, last_message_at) VALUES ($1,$2,$3,$4,$5, now())", [conv, tenantId, channel, client, CHAT]);
+  await q("INSERT INTO beauty_conversations (language, id, tenant_id, channel_id, client_id, external_chat_id, last_message_at) VALUES ('uk', $1,$2,$3,$4,$5, now())", [conv, tenantId, channel, client, CHAT]);
   if (o.reminder !== false) {
     await q(`INSERT INTO beauty_reminders (id, tenant_id, appointment_id, scheduled_at, status, offset_minutes, method, planned_starts_at)
              VALUES ($1,$2,$3,$4,'scheduled',120,'auto',$5)`, [reminderId, tenantId, appt, o.scheduledAt, o.starts]);
@@ -304,7 +304,7 @@ describe("outbox: reply_markup and message_id (§23.4)", () => {
     const t = telegram();
     await pollOutbox(makeCtx([ig.tenantId], { now: DAY, fetch: t.f }).ctx);
     expect(t.calls).toHaveLength(1);
-    expect(t.calls[0]!.url).toContain("graph.facebook.com");
+    expect(t.calls[0]!.url).toContain("graph.instagram.com");
     expect(JSON.stringify(t.calls[0]!.body)).not.toContain("inline_keyboard");
     expect(JSON.stringify(t.calls[0]!.body)).not.toContain("reply_markup");
   });

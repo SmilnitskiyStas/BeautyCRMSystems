@@ -1,5 +1,6 @@
 "use client";
 
+import { useT } from "@/lib/i18n";
 import { QRCodeCanvas, QRCodeSVG } from "qrcode.react";
 import { useId, useRef, useState } from "react";
 import { formatPublicCode, normalizePublicCode } from "@/lib/applinks/location-code";
@@ -30,6 +31,7 @@ function download(href: string, filename: string) {
  * URL нікому не передається). Без валідного publicCode не показується.
  */
 export function LocationInviteLink({ location }: { location: BeautyLocation }) {
+  const t = useT("locations");
   const code = normalizePublicCode(location.publicCode);
   const [origin] = useState(siteOrigin);
   const [copied, setCopied] = useState<"ok" | "fail" | null>(null);
@@ -67,13 +69,13 @@ export function LocationInviteLink({ location }: { location: BeautyLocation }) {
 
   return (
     <Card className="flex min-w-0 flex-col gap-4">
-      <h2 className="text-lg font-semibold">Посилання для клієнтів</h2>
+      <h2 className="text-lg font-semibold">{t("inviteLink.title")}</h2>
       <p className="text-sm text-(--muted)">
-        Поділіться кодом, посиланням або QR: клієнт відкриє запис саме до цього закладу. Код постійний і не змінюється.
+        {t("inviteLink.info")}
       </p>
       <dl className="m-0 flex flex-col gap-1.5 text-sm">
         <div className="flex gap-2">
-          <dt className="w-28 flex-none text-(--muted)">Код закладу</dt>
+          <dt className="w-28 flex-none text-(--muted)">{t("inviteLink.code")}</dt>
           <dd className="m-0 font-mono text-base font-semibold tracking-wider" data-testid="invite-code">
             {label}
           </dd>
@@ -81,7 +83,7 @@ export function LocationInviteLink({ location }: { location: BeautyLocation }) {
       </dl>
       <div className="flex flex-col gap-1.5">
         <label htmlFor={linkId} className="text-sm font-semibold">
-          Посилання
+          {t("inviteLink.link")}
         </label>
         <input
           id={linkId}
@@ -92,19 +94,19 @@ export function LocationInviteLink({ location }: { location: BeautyLocation }) {
         />
       </div>
       <div ref={svgWrap} className="w-fit rounded-xl border border-(--line) bg-white p-2">
-        <QRCodeSVG value={link} size={160} level="M" marginSize={2} role="img" title={`QR-код посилання на заклад ${location.name}`} />
+        <QRCodeSVG value={link} size={160} level="M" marginSize={2} role="img" title={t("inviteLink.qrTitle", { name: location.name })} />
       </div>
       <div ref={canvasWrap} hidden aria-hidden="true">
         <QRCodeCanvas value={link} size={640} level="M" marginSize={4} />
       </div>
       <div className="flex flex-wrap gap-2">
-        <PrimaryButton onClick={() => void copy()}>Копіювати</PrimaryButton>
-        <SecondaryButton onClick={downloadPng}>Завантажити QR (PNG)</SecondaryButton>
-        <SecondaryButton onClick={downloadSvg}>Завантажити QR (SVG)</SecondaryButton>
+        <PrimaryButton onClick={() => void copy()}>{t("inviteLink.copy")}</PrimaryButton>
+        <SecondaryButton onClick={downloadPng}>{t("inviteLink.png")}</SecondaryButton>
+        <SecondaryButton onClick={downloadSvg}>{t("inviteLink.svg")}</SecondaryButton>
       </div>
       <p role="status" aria-live="polite" className={`min-h-5 text-sm font-semibold ${copied === "fail" ? "text-[#8A1F1F]" : "text-[#145A32]"}`}>
-        {copied === "ok" ? "Посилання скопійовано." : null}
-        {copied === "fail" ? "Не вдалося скопіювати автоматично. Виділіть посилання в полі й скопіюйте вручну." : null}
+        {copied === "ok" ? t("inviteLink.copied") : null}
+        {copied === "fail" ? t("inviteLink.copyFailed") : null}
       </p>
     </Card>
   );

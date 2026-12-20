@@ -43,15 +43,15 @@ public sealed class ChatFlowUnitTests
         var names = new FlowNames("Стрижка", "Марина", "Салон", "вул. 1", "Europe/Kyiv");
         var slots = Enumerable.Range(0, 6).Select(i => new FlowItem(FlowVerbs.Time, "", StartsAt: now.AddHours(i + 1))).ToList();
         var time = new FlowView(FlowSteps.Time, slots, [FlowNav.More, FlowNav.OtherDay, FlowNav.OtherSpecialist, FlowNav.Back], [], null, names);
-        var plan = b.FlowStep(time, Guid.NewGuid(), 1, now.AddMinutes(30), now);
+        var plan = b.FlowStep("uk", time, Guid.NewGuid(), 1, now.AddMinutes(30), now);
         Assert.True(plan.IsValid());
         Assert.Equal(10, plan.Options.Count);
         var list = new FlowView(FlowSteps.Service, Enumerable.Range(0, 5).Select(i => new FlowItem(FlowVerbs.Service, "Послуга " + i, ServiceId: Guid.NewGuid())).ToList(),
             [FlowNav.More, FlowNav.Cancel], [], null, names);
-        Assert.True(b.FlowStep(list, Guid.NewGuid(), 0, now.AddMinutes(30), now).IsValid());
+        Assert.True(b.FlowStep("uk", list, Guid.NewGuid(), 0, now.AddMinutes(30), now).IsValid());
         var last = new FlowView(FlowSteps.LastLocation, [new FlowItem(FlowVerbs.Location, "Салон", LocationId: Guid.NewGuid(), Address: "а")],
             [FlowNav.OtherLocation, FlowNav.Back], [], null, names);
-        Assert.True(b.FlowStep(last, Guid.NewGuid(), 0, now.AddMinutes(30), now).IsValid());
+        Assert.True(b.FlowStep("uk", last, Guid.NewGuid(), 0, now.AddMinutes(30), now).IsValid());
     }
 
     private static string ThisFile([System.Runtime.CompilerServices.CallerFilePath] string path = "") => path;
@@ -187,7 +187,7 @@ public sealed class ChatFlowCoreTests : IClassFixture<PostgresRlsFixture>
         var h = H(new Dictionary<string, string?> { ["ChatButtons:Enabled"] = "true", ["ChatFlow:Enabled"] = "false" });
         var s = await h.SeedAsync();
         await h.SayAsync(s, "/book", kind: InboundKinds.Command);
-        Assert.Equal(ChatTemplates.BookStart, h.Bot.Messages.Last().Text);
+        Assert.Equal(ChatTemplates.BookStart("uk"), h.Bot.Messages.Last().Text);
         Assert.Empty(await FlowsAsync(s));
     }
 
@@ -349,7 +349,7 @@ public sealed class ChatFlowCoreTests : IClassFixture<PostgresRlsFixture>
         h.Clock.Advance(TimeSpan.FromMinutes(31));
         await Press(h, s, start, "Стрижка");
         var reply = h.Bot.Messages.Last();
-        Assert.Equal(FlowTemplates.Expired, reply.Text);
+        Assert.Equal(FlowTemplates.Expired("uk"), reply.Text);
         Assert.Contains(Kb(reply), b => b.Data == "i:book");
         Assert.Equal("expired", Assert.Single(await FlowsAsync(s)).Status);
         Assert.Empty(await h.AppointmentsAsync(s));
@@ -403,7 +403,7 @@ public sealed class ChatFlowCoreTests : IClassFixture<PostgresRlsFixture>
     {
         var h = H(); var s = await h.SeedAsync();
         await Press(h, s, await StartAsync(h, s), "Скасувати");
-        Assert.Equal(FlowTemplates.Cancelled, h.Bot.Messages.Last().Text);
+        Assert.Equal(FlowTemplates.Cancelled("uk"), h.Bot.Messages.Last().Text);
         Assert.Equal("client", Assert.Single(await FlowsAsync(s)).CancelReason);
     }
 }

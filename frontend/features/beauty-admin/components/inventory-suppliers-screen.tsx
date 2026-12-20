@@ -2,7 +2,8 @@
 
 import { useState, type FormEvent } from "react";
 import { useSaveSupplier, useSuppliers } from "../hooks/use-inventory";
-import { humanizeInventoryError, toSupplierRequest, validateSupplier, type SupplierErrors } from "../inventory/logic";
+import { toSupplierRequest, validateSupplier, type SupplierErrors } from "../inventory/logic";
+import { useInventoryText } from "../use-i18n-helpers";
 import type { Supplier } from "../inventory/types";
 import { InputField, InventoryPage, LoadMore, SelectField } from "./inventory-parts";
 import { CheckRow, ErrorBanner, SuccessBanner } from "./staff-parts";
@@ -18,6 +19,8 @@ const valuesOf = (s: Supplier | null) => ({
 });
 
 function SupplierForm({ supplier, canEdit, onClose }: { supplier: Supplier | null; canEdit: boolean; onClose: () => void }) {
+  const inv = useInventoryText();
+  const t = inv.t;
   const save = useSaveSupplier(supplier?.id ?? null);
   const isEdit = supplier !== null;
   const [values, setValues] = useState(valuesOf(supplier));
@@ -31,31 +34,31 @@ function SupplierForm({ supplier, canEdit, onClose }: { supplier: Supplier | nul
 
   async function submit(e: FormEvent) {
     e.preventDefault();
-    const next = validateSupplier(values);
+    const next = validateSupplier(values, t);
     setErrors(next);
     if (Object.keys(next).length > 0) return;
     setServerError(null);
     try {
       await save.mutateAsync(toSupplierRequest(values, isEdit));
-      if (isEdit) setSaved("Зміни збережено.");
+      if (isEdit) setSaved(t("shared.changesSaved"));
       else onClose();
     } catch (err) {
-      setServerError(humanizeInventoryError(err, "Не вдалося зберегти постачальника. Спробуйте ще раз."));
+      setServerError(inv.error(err, t("suppliers.saveError")));
     }
   }
 
   return (
     <Card as="div">
-      <form onSubmit={(e) => void submit(e)} noValidate className="flex flex-col gap-4" aria-label={isEdit ? `Постачальник «${supplier.name}»` : "Новий постачальник"}>
-        <h2 className="text-lg font-semibold">{isEdit ? supplier.name : "Новий постачальник"}</h2>
+      <form onSubmit={(e) => void submit(e)} noValidate className="flex flex-col gap-4" aria-label={isEdit ? t("suppliers.formTitle", { name: supplier.name }) : t("suppliers.new")}>
+        <h2 className="text-lg font-semibold">{isEdit ? supplier.name : t("suppliers.new")}</h2>
         <div className="grid gap-4 sm:grid-cols-2">
-          <InputField label="Назва" required maxLength={200} value={values.name} onChange={(v) => set("name", v)} error={errors.name} disabled={!canEdit} />
-          <InputField label="Контактна особа" maxLength={200} value={values.contactName} onChange={(v) => set("contactName", v)} error={errors.contactName} disabled={!canEdit} />
-          <InputField label="Телефон" type="tel" inputMode="tel" maxLength={32} value={values.phone} onChange={(v) => set("phone", v)} error={errors.phone} disabled={!canEdit} />
-          <InputField label="Пошта" type="email" inputMode="email" maxLength={320} value={values.email} onChange={(v) => set("email", v)} error={errors.email} disabled={!canEdit} />
+          <InputField label={t("shared.name")} required maxLength={200} value={values.name} onChange={(v) => set("name", v)} error={errors.name} disabled={!canEdit} />
+          <InputField label={t("suppliers.contact")} maxLength={200} value={values.contactName} onChange={(v) => set("contactName", v)} error={errors.contactName} disabled={!canEdit} />
+          <InputField label={t("suppliers.phone")} type="tel" inputMode="tel" maxLength={32} value={values.phone} onChange={(v) => set("phone", v)} error={errors.phone} disabled={!canEdit} />
+          <InputField label={t("suppliers.email")} type="email" inputMode="email" maxLength={320} value={values.email} onChange={(v) => set("email", v)} error={errors.email} disabled={!canEdit} />
         </div>
-        <InputField label="Примітка" maxLength={500} value={values.note} onChange={(v) => set("note", v)} error={errors.note} disabled={!canEdit} />
-        {isEdit ? <CheckRow label="Постачальник активний" hint="Неактивний не пропонується в надходженнях." checked={values.isActive} onChange={(on) => set("isActive", on)} disabled={!canEdit} /> : null}
+        <InputField label={t("shared.note")} maxLength={500} value={values.note} onChange={(v) => set("note", v)} error={errors.note} disabled={!canEdit} />
+        {isEdit ? <CheckRow label={t("suppliers.isActive")} hint={t("suppliers.isActiveHint")} checked={values.isActive} onChange={(on) => set("isActive", on)} disabled={!canEdit} /> : null}
         <div className="flex flex-col gap-2">
           {serverError ? <ErrorBanner>{serverError}</ErrorBanner> : null}
           {saved ? <SuccessBanner>{saved}</SuccessBanner> : null}
@@ -63,10 +66,10 @@ function SupplierForm({ supplier, canEdit, onClose }: { supplier: Supplier | nul
         <div className="flex flex-wrap gap-2">
           {canEdit ? (
             <PrimaryButton type="submit" disabled={save.isPending}>
-              {save.isPending ? "Зберігаємо…" : isEdit ? "Зберегти" : "Додати постачальника"}
+              {save.isPending ? t("shared.saving") : isEdit ? t("shared.save") : t("suppliers.add")}
             </PrimaryButton>
           ) : null}
-          <SecondaryButton onClick={onClose}>{isEdit ? "Закрити" : "Скасувати"}</SecondaryButton>
+          <SecondaryButton onClick={onClose}>{isEdit ? t("shared.close") : t("shared.cancel")}</SecondaryButton>
         </div>
       </form>
     </Card>
@@ -75,6 +78,7 @@ function SupplierForm({ supplier, canEdit, onClose }: { supplier: Supplier | nul
 
 /** `/beauty/inventory/suppliers`: перегляд для `inventory.manage >= own`, зміна - `canEditCatalog`. Контакти не логуються й не показуються без права. */
 export function InventorySuppliersScreen() {
+  const { t } = useInventoryText();
   const [search, setSearch] = useState("");
   const [active, setActive] = useState<"true" | "false" | "all">("true");
   const [editing, setEditing] = useState<Supplier | "new" | null>(null);
@@ -82,10 +86,10 @@ export function InventorySuppliersScreen() {
 
   return (
     <InventoryPage
-      title="Постачальники"
-      subtitle="Контакти постачальників і прив’язка до товарів"
+      title={t("section.suppliers")}
+      subtitle={t("suppliers.subtitle")}
       requireManage
-      actions={(scope) => (scope.canEditCatalog && editing === null ? <PrimaryButton onClick={() => setEditing("new")}>Додати постачальника</PrimaryButton> : null)}
+      actions={(scope) => (scope.canEditCatalog && editing === null ? <PrimaryButton onClick={() => setEditing("new")}>{t("suppliers.add")}</PrimaryButton> : null)}
     >
       {(scope) => (
         <>
@@ -93,26 +97,26 @@ export function InventorySuppliersScreen() {
             <SupplierForm key={editing === "new" ? "new" : editing.id} supplier={editing === "new" ? null : editing} canEdit={scope.canEditCatalog} onClose={() => setEditing(null)} />
           ) : null}
           <div className="grid gap-3 sm:grid-cols-2">
-            <InputField label="Пошук за назвою" value={search} onChange={setSearch} />
+            <InputField label={t("suppliers.search")} value={search} onChange={setSearch} />
             <SelectField
-              label="Статус"
+              label={t("shared.status")}
               value={active}
               onChange={(v) => setActive(v as typeof active)}
               options={[
-                { value: "true", label: "Активні" },
-                { value: "false", label: "Неактивні" },
-                { value: "all", label: "Усі" },
+                { value: "true", label: t("shared.active") },
+                { value: "false", label: t("shared.inactivePlural") },
+                { value: "all", label: t("shared.all") },
               ]}
             />
           </div>
           <QueryState isPending={q.isPending} isError={q.isError} onRetry={() => q.refetch()}>
             {q.items.length === 0 ? (
               <Card>
-                <EmptyState>Постачальників за цими умовами немає.</EmptyState>
+                <EmptyState>{t("suppliers.empty")}</EmptyState>
               </Card>
             ) : (
               <Card>
-                <Table caption="Постачальники" headers={["Назва", "Контактна особа", "Телефон", "Пошта", "Товарів", "Статус", "Дії"]} minWidth={820}>
+                <Table caption={t("section.suppliers")} headers={[t("shared.name"), t("suppliers.contact"), t("suppliers.phone"), t("suppliers.email"), t("suppliers.products"), t("shared.status"), t("shared.actions")]} minWidth={820}>
                   {q.items.map((s) => (
                     <tr key={s.id} className="border-t border-(--line)">
                       <th scope="row" className={`${TD} text-left font-semibold`}>
@@ -122,10 +126,10 @@ export function InventorySuppliersScreen() {
                       <td className={TD}>{s.phone ?? "—"}</td>
                       <td className={TD}>{s.email ?? "—"}</td>
                       <td className={TD}>{s.productCount}</td>
-                      <td className={TD}>{s.isActive ? <Badge tone="ok">Активний</Badge> : <Badge tone="neutral">Неактивний</Badge>}</td>
+                      <td className={TD}>{s.isActive ? <Badge tone="ok">{t("shared.activeOne")}</Badge> : <Badge tone="neutral">{t("shared.inactiveOne")}</Badge>}</td>
                       <td className={TD}>
-                        <SecondaryButton onClick={() => setEditing(s)} aria-label={`${scope.canEditCatalog ? "Редагувати" : "Відкрити"} постачальника «${s.name}»`}>
-                          {scope.canEditCatalog ? "Редагувати" : "Відкрити"}
+                        <SecondaryButton onClick={() => setEditing(s)} aria-label={scope.canEditCatalog ? t("suppliers.editAria", { name: s.name }) : t("suppliers.openAria", { name: s.name })}>
+                          {scope.canEditCatalog ? t("shared.edit") : t("shared.open")}
                         </SecondaryButton>
                       </td>
                     </tr>

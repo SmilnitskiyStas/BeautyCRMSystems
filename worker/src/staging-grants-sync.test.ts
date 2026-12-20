@@ -20,4 +20,11 @@ describe("staging grants", () => {
     expect(statements(staging)).toEqual(statements(dev));
     expect(statements(staging).length).toBeGreaterThan(10);
   });
+
+  it("worker may update only last_error and last_error_at of beauty_channels (ADR-029 §36.2)", () => {
+    const staging = readFileSync(new URL("../../deploy/staging/db/grants.sql", import.meta.url), "utf8");
+    const writes = statements(staging).filter((s) =>
+      /^GRANT\b/.test(s) && /\b(INSERT|UPDATE|DELETE|ALL)\b/.test(s) && /\bbeauty_channels\b/.test(s) && s.includes("beautycrm_worker"));
+    expect(writes).toEqual(["GRANT UPDATE (last_error, last_error_at) ON beauty_channels TO beautycrm_worker"]);
+  });
 });

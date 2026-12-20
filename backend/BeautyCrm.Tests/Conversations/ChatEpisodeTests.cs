@@ -32,24 +32,24 @@ public sealed class ChatEpisodeTests : IClassFixture<PostgresRlsFixture>
         Assert.True(ChatEpisode.IsBoundary(In(1, InboundKinds.Command, "/book")));
         Assert.True(ChatEpisode.IsBoundary(In(1, InboundKinds.Command, "/BOOK@MyBot")));
         Assert.True(ChatEpisode.IsBoundary(In(1, InboundKinds.Callback, "[кнопка]", ButtonVerbs.Book)));
-        Assert.True(ChatEpisode.IsBoundary(Sys(1, ChatTemplates.BookStart)));
-        Assert.True(ChatEpisode.IsBoundary(Sys(1, ChatTemplates.ConfirmedHeader + "\nМанікюр")));
-        Assert.True(ChatEpisode.IsBoundary(Sys(1, ChatTemplates.Cancelled(T0, "Europe/Kyiv"))));
+        Assert.True(ChatEpisode.IsBoundary(Sys(1, ChatTemplates.BookStart("uk"))));
+        Assert.True(ChatEpisode.IsBoundary(Sys(1, ChatTemplates.ConfirmedHeader("uk") + "\nМанікюр")));
+        Assert.True(ChatEpisode.IsBoundary(Sys(1, ChatTemplates.Cancelled("uk", T0, "Europe/Kyiv"))));
 
         Assert.False(ChatEpisode.IsBoundary(In(1, InboundKinds.Command, "/help")));
         Assert.False(ChatEpisode.IsBoundary(In(1, InboundKinds.Command, "/start")));
         Assert.False(ChatEpisode.IsBoundary(In(1, InboundKinds.Callback, "[кнопка]", ButtonVerbs.My)));
         Assert.False(ChatEpisode.IsBoundary(In(1, InboundKinds.Text, "/book")));      // текст, а не команда
-        Assert.False(ChatEpisode.IsBoundary(Sys(1, ChatTemplates.Greeting)));
-        Assert.False(ChatEpisode.IsBoundary(new EpisodeCandidate(T0, false, false, "text", ChatTemplates.BookStart, null))); // відповідь ШІ, не шаблон
+        Assert.False(ChatEpisode.IsBoundary(Sys(1, ChatTemplates.Greeting("uk"))));
+        Assert.False(ChatEpisode.IsBoundary(new EpisodeCandidate(T0, false, false, "text", ChatTemplates.BookStart("uk"), null))); // відповідь ШІ, не шаблон
     }
 
     [Fact]
     public void cutoff_is_the_latest_boundary_and_continuation_has_none()
     {
-        Assert.Null(Cut([Sys(1, ChatTemplates.Greeting)], visible: [1, 2, 3]));
-        Assert.Equal(T0.AddMinutes(5), Cut([In(2, InboundKinds.Command, "/book"), Sys(5, ChatTemplates.ConfirmedHeader)]));
-        Assert.Equal(T0.AddMinutes(9), Cut([Sys(5, ChatTemplates.ConfirmedHeader)], manager: T0.AddMinutes(9)));
+        Assert.Null(Cut([Sys(1, ChatTemplates.Greeting("uk"))], visible: [1, 2, 3]));
+        Assert.Equal(T0.AddMinutes(5), Cut([In(2, InboundKinds.Command, "/book"), Sys(5, ChatTemplates.ConfirmedHeader("uk"))]));
+        Assert.Equal(T0.AddMinutes(9), Cut([Sys(5, ChatTemplates.ConfirmedHeader("uk"))], manager: T0.AddMinutes(9)));
     }
 
     [Fact]
@@ -137,7 +137,7 @@ public sealed class ChatEpisodeTests : IClassFixture<PostgresRlsFixture>
         await h.ShowSummaryAsync(s);
         await Task.Delay(30);
         await h.SayAsync(s, "Так");
-        Assert.Contains(await h.OutboundAsync(s), m => m.Body.StartsWith(ChatTemplates.ConfirmedHeader));
+        Assert.Contains(await h.OutboundAsync(s), m => m.Body.StartsWith(ChatTemplates.ConfirmedHeader("uk")));
         await Task.Delay(30);
         h.Ai.Enqueue(Text("Чим допомогти?"));
         await h.SayAsync(s, "А ще педикюр є?");

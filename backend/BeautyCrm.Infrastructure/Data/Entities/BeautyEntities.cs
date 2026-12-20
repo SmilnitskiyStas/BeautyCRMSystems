@@ -23,6 +23,8 @@ public class Location : TenantEntity
     public string? Phone { get; set; }
     /// <summary>IANA timezone id, e.g. "Europe/Kyiv".</summary>
     public string Timezone { get; set; } = null!;
+    /// <summary>ADR-030 §2.4, §37: валюта закладу (ISO 4217, whitelist UAH/PLN); суми закладу означають цю валюту. Дефолт БД і моделі - UAH.</summary>
+    public string Currency { get; set; } = "UAH";
     public bool IsActive { get; set; } = true;
     /// <summary>Щотижневі вихідні закладу (TASK-701, §17): підмножина mon..sun; порожньо = працює 7 днів.</summary>
     public string[] ClosedWeekdays { get; set; } = [];
@@ -40,6 +42,8 @@ public class Location : TenantEntity
     public string? City { get; set; }
     /// <summary>ADR-022: заклад показується у публічному каталозі (nearby / за містом) лише якщо true (opt-in).</summary>
     public bool IsDiscoverable { get; set; }
+    /// <summary>Логотип закладу (ADR-027 медіасховище): 32 hex-символи ключа файлів; null = немає. Глобально унікальний (partial index).</summary>
+    public string? LogoStorageKey { get; set; }
 }
 
 /// <summary>Конкретні дати закриття закладу (повні дні в зоні закладу, включно; без автоповтору). TASK-701, §17.</summary>
@@ -150,6 +154,13 @@ public class Service : TenantEntity
     public string? Category { get; set; }
     public int DurationMinutes { get; set; }
     public bool IsActive { get; set; } = true;
+}
+
+/// <summary>Колір категорії послуг: назва (без FK; послуги лишають текстову category) -> ключ палітри.</summary>
+public class ServiceCategory : TenantEntity
+{
+    public string Name { get; set; } = null!;
+    public string Color { get; set; } = null!;
 }
 
 /// <summary>LocationId == null: network-wide price; otherwise a per-location override.</summary>
@@ -318,6 +329,15 @@ public class Channel : TenantEntity
     /// <summary>jsonb: non-secret channel settings.</summary>
     public string? Settings { get; set; }
     public bool IsActive { get; set; } = true;
+    /// <summary>§36.2: id акаунта у провайдера (виведений із токена); унікальний на всю платформу разом із <see cref="Type"/>.</summary>
+    public string? ExternalAccountId { get; set; }
+    /// <summary>§36.2: лише для показу (@username, назва бота), не для маршрутизації.</summary>
+    public string? ExternalAccountLabel { get; set; }
+    public DateTimeOffset? ExternalAccountVerifiedAt { get; set; }
+    public DateTimeOffset? LastInboundAt { get; set; }
+    /// <summary>§36.2: лише код (a-z, 0-9, _), без тексту провайдера; заповнюється разом з <see cref="LastErrorAt"/>.</summary>
+    public string? LastError { get; set; }
+    public DateTimeOffset? LastErrorAt { get; set; }
 
     public Location? Location { get; set; }
 }
@@ -354,6 +374,10 @@ public class Conversation : TenantEntity
     public Guid? OfferCampaignId { get; set; }
     public Guid? OfferCouponId { get; set; }
     public DateTimeOffset? OfferUntil { get; set; }
+    /// <summary>Мова спілкування бота в цьому чаті: <c>en</c> | <c>uk</c>. NULL - клієнт ще не обирав, діє типова (англійська).</summary>
+    public string? Language { get; set; }
+    /// <summary>§36.2: очищене ім'я відправника з каналу (1-60 символів).</summary>
+    public string? ContactDisplayName { get; set; }
 
     public Channel? Channel { get; set; }
     public Client? Client { get; set; }
@@ -437,7 +461,9 @@ public class Reminder : TenantEntity
 
 public class Payment : TenantEntity
 {
-    public Guid AppointmentId { get; set; }
+    /// <summary>Рівно одне з AppointmentId / ProductOrderId (ck_beauty_payments_subject, ADR-026 §2.7).</summary>
+    public Guid? AppointmentId { get; set; }
+    public Guid? ProductOrderId { get; set; }
     public decimal Amount { get; set; }
     public PaymentMethod Method { get; set; }
     public PaymentStatus Status { get; set; } = PaymentStatus.Pending;

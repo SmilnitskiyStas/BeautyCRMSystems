@@ -68,6 +68,8 @@ public sealed class AuthzBaselineMatrixTests(AuthApiFixture fx) : IClassFixture<
     [
         // ---- auth / команда
         Open("GET", "api/auth/me", "200"),
+        Open("GET", "api/auth/memberships", "200"), // ADR-024 (TASK-863): членства ідентичності, Staff без [RequirePermission]
+        Open("POST", "api/auth/switch", "422"), // перемикання бізнесу: порожнє тіло -> 422 (tenantId обов'язковий)
         Open("GET", "api/access/catalog", "200"), // ADR-023 (TASK-850): каталог прав, Staff-політика, однаковий для всіх ролей
         MgmtFilter("GET", "api/users", "200"),
         MgmtFilter("PATCH", "api/users/{id:guid}/status", "404"),
@@ -126,6 +128,8 @@ public sealed class AuthzBaselineMatrixTests(AuthApiFixture fx) : IClassFixture<
         Open("GET", "api/beauty/services", "200"),
         MgmtFilter("POST", "api/beauty/services", "422"),
         MgmtFilter("PUT", "api/beauty/services/{id:guid}", "422"),
+        Open("GET", "api/beauty/service-categories", "200"),
+        MgmtFilter("PUT", "api/beauty/service-categories", "422"),
         Open("GET", "api/beauty/services/{id:guid}/prices", "404"),
         MgmtFilter("PUT", "api/beauty/services/{id:guid}/prices", "404"),
         Open("GET", "api/beauty/promotions", "200"),
@@ -137,6 +141,7 @@ public sealed class AuthzBaselineMatrixTests(AuthApiFixture fx) : IClassFixture<
         MgmtFilter("GET", "api/beauty/channels", "200"),
         MgmtFilter("PUT", "api/beauty/channels/{id:guid}", "422"),
         MgmtFilter("POST", "api/beauty/channels/{id:guid}/telegram/sync-commands", "404"),
+        MgmtFilter("POST", "api/beauty/channels/{id:guid}/disconnect", "404"),
 
         // ---- клієнти (Management-політика) і підресурси клієнта ([ReminderRoles])
         MgmtFilter("GET", "api/beauty/clients", "200"),
@@ -154,6 +159,7 @@ public sealed class AuthzBaselineMatrixTests(AuthApiFixture fx) : IClassFixture<
         MgmtFilter("GET", "api/beauty/analytics/network/details", "422"),
         MgmtFilter("GET", "api/beauty/analytics/network", "200"),
         MgmtFilter("GET", "api/beauty/analytics/network/series", "200"),
+        MgmtFilter("GET", "api/beauty/analytics/network/breakdown", "200"),
         MgmtFilter("GET", "api/beauty/analytics/locations", "200"),
         MgmtFilter("GET", "api/beauty/analytics/locations/{locationId:guid}/breakdown", "404"),
         MgmtFilter("GET", "api/beauty/analytics/promotions", "200"),
@@ -178,6 +184,8 @@ public sealed class AuthzBaselineMatrixTests(AuthApiFixture fx) : IClassFixture<
         MgmtFilter("PUT", "api/beauty/locations/{id:guid}", "422"),
         MgmtFilter("PUT", "api/beauty/locations/{id:guid}/closed-weekdays", "422"),
         MgmtFilter("PUT", "api/beauty/locations/{id:guid}/working-hours", "422"),
+        MgmtFilter("PUT", "api/beauty/locations/{id:guid}/logo", "404"),
+        MgmtFilter("DELETE", "api/beauty/locations/{id:guid}/logo", "404"),
         Open("GET", "api/beauty/locations/{id:guid}/closures", "404"),
         MgmtFilter("POST", "api/beauty/locations/{id:guid}/closures", "404"),
         MgmtFilter("DELETE", "api/beauty/locations/{id:guid}/closures/{closureId:guid}", "404"),
@@ -205,10 +213,21 @@ public sealed class AuthzBaselineMatrixTests(AuthApiFixture fx) : IClassFixture<
         Open("GET", "api/beauty/inventory/products/by-barcode", "404"),
         Open("GET", "api/beauty/inventory/products/{id:guid}", "404"),
         Open("GET", "api/beauty/inventory/categories", "200"),
+        Open("GET", "api/beauty/inventory/products/categories", "200"),
+        MgmtFilter("POST", "api/beauty/inventory/categories", "422"),
+        MgmtFilter("PUT", "api/beauty/inventory/categories/{id:guid}", "404"),
+        MgmtFilter("PUT", "api/beauty/inventory/categories/{id:guid}/move", "404"),
+        MgmtFilter("POST", "api/beauty/inventory/categories/{id:guid}/archive", "404"),
+        MgmtFilter("POST", "api/beauty/inventory/categories/{id:guid}/unarchive", "404"),
+        MgmtFilter("DELETE", "api/beauty/inventory/categories/{id:guid}", "404"),
         MgmtFilter("POST", "api/beauty/inventory/products", "422"),
         MgmtFilter("PUT", "api/beauty/inventory/products/{id:guid}", "404"),
         MgmtFilter("PUT", "api/beauty/inventory/products/{id:guid}/locations/{locationId:guid}", "404"),
         MgmtFilter("DELETE", "api/beauty/inventory/products/{id:guid}/locations/{locationId:guid}", "404"),
+        // ---- фото товарів (ADR-027 §33.22): inventory.manage = all; тестовий хост без Media:RootPath -> 404 product_images_disabled
+        MgmtFilter("POST", "api/beauty/inventory/products/{id:guid}/images", "404"),
+        MgmtFilter("DELETE", "api/beauty/inventory/products/{id:guid}/images/{imageId:guid}", "404"),
+        MgmtFilter("PATCH", "api/beauty/inventory/products/{id:guid}/images/order", "404"),
         MgmtFilter("GET", "api/beauty/inventory/suppliers", "200"),
         MgmtFilter("POST", "api/beauty/inventory/suppliers", "422"),
         MgmtFilter("PUT", "api/beauty/inventory/suppliers/{id:guid}", "404"),
@@ -218,6 +237,13 @@ public sealed class AuthzBaselineMatrixTests(AuthApiFixture fx) : IClassFixture<
         Open("GET", "api/beauty/inventory/movements", "200"),
         Open("GET", "api/beauty/inventory/operations", "200"),
         Open("GET", "api/beauty/inventory/operations/{id:guid}", "404"),
+        // ---- замовлення товарів клієнтами (ADR-026 §33.13, TASK-903): перегляд view=own, дії manage=own (specialist: manage=none)
+        Open("GET", "api/beauty/inventory/product-orders", "200"),
+        Open("GET", "api/beauty/inventory/product-orders/counts", "200"),
+        Open("GET", "api/beauty/inventory/product-orders/{id:guid}", "404"),
+        MgmtFilter("POST", "api/beauty/inventory/product-orders/{id:guid}/fulfill", "404"),
+        MgmtFilter("POST", "api/beauty/inventory/product-orders/{id:guid}/cancel", "404"),
+        MgmtFilter("POST", "api/beauty/inventory/product-orders/{id:guid}/reconcile-payment", "404"),
         MgmtFilter("POST", "api/beauty/inventory/receipts", "422"),
         MgmtFilter("POST", "api/beauty/inventory/write-offs", "422"),
         MgmtFilter("POST", "api/beauty/inventory/transfers", "422"),
@@ -227,6 +253,19 @@ public sealed class AuthzBaselineMatrixTests(AuthApiFixture fx) : IClassFixture<
         MgmtFilter("PUT", "api/beauty/inventory/stocktakes/{id:guid}/lines", "422"),
         MgmtFilter("POST", "api/beauty/inventory/stocktakes/{id:guid}/post", "422"),
         MgmtFilter("POST", "api/beauty/inventory/stocktakes/{id:guid}/cancel", "422"),
+        // ---- склад, етап 2a (TASK-884/886): норми матеріалів (читання - view>=own, зміна - owner/admin + manage=all) і сповіщення персоналу
+        Open("GET", "api/beauty/inventory/service-materials", "200"),
+        Open("GET", "api/beauty/inventory/services/{serviceId:guid}/materials", "404"),
+        MgmtFilter("PUT", "api/beauty/inventory/services/{serviceId:guid}/materials", "422"),
+        MgmtFilter("DELETE", "api/beauty/inventory/services/{serviceId:guid}/materials", "404"),
+        Open("GET", "api/beauty/inventory/alerts", "200"),
+        Open("GET", "api/beauty/inventory/alerts/unread-count", "200"),
+        Open("POST", "api/beauty/inventory/alerts/{id:guid}/read", "404"),
+        Open("POST", "api/beauty/inventory/alerts/read-all", "200"),
+        // ---- склад, етап 2b (TASK-890, §32.24.8): прив'язка Telegram власника - лише owner (фільтр до прив'язки тіла); прапор у тестовому хості вимкнено
+        new("GET", "api/beauty/inventory/telegram/link", "200", RoleDeny, RoleDeny),
+        new("POST", "api/beauty/inventory/telegram/link", "403:telegram_alerts_disabled", RoleDeny, RoleDeny),
+        new("DELETE", "api/beauty/inventory/telegram/link", "204", RoleDeny, RoleDeny),
 
         // ---- спеціалісти (читання - всі, зміни - Management)
         Open("GET", "api/beauty/specialists", "200"),

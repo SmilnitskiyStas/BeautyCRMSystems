@@ -1,0 +1,219 @@
+{
+  "weekday": {
+    "mon": "Poniedziałek",
+    "tue": "Wtorek",
+    "wed": "Środa",
+    "thu": "Czwartek",
+    "fri": "Piątek",
+    "sat": "Sobota",
+    "sun": "Niedziela"
+  },
+  "weekdayShort": {
+    "mon": "Pn",
+    "tue": "Wt",
+    "wed": "Śr",
+    "thu": "Czw",
+    "fri": "Pt",
+    "sat": "Sob",
+    "sun": "Nd"
+  },
+  "hours": {
+    "tooMany": "Maksymalna liczba przedziałów w ciągu dnia: {max}.",
+    "format": "Podaj początek i koniec w formacie GG:MM.",
+    "order": "Początek musi być wcześniejszy niż koniec.",
+    "overlap": "Przedziały nie mogą się nakładać.",
+    "noDays": "Brak dni roboczych",
+    "notSet": "Nie ustawiono godzin",
+    "closedWeekdays": "Dni wolne: {days}",
+    "noClosedWeekdays": "Bez dni wolnych"
+  },
+  "absenceType": {
+    "sick": "Zwolnienie lekarskie",
+    "vacation": "Urlop",
+    "day_off": "Dzień wolny",
+    "other": "Inne"
+  },
+  "absenceStatus": {
+    "requested": "Oczekuje na potwierdzenie",
+    "approved": "Potwierdzona",
+    "rejected": "Odrzucona",
+    "cancelled": "Anulowana"
+  },
+  "checklist": {
+    "noCategory": "Bez kategorii",
+    "empty": "W katalogu nie ma jeszcze usług."
+  },
+  "editor": {
+    "start": "Początek",
+    "end": "Koniec",
+    "removeInterval": "Usuń przedział",
+    "addInterval": "Dodaj przedział",
+    "works": "Pracuje",
+    "dayOff": "Dzień wolny",
+    "hint": "Dni wolne salonu mają pierwszeństwo przed tym grafikiem: w dniu zamkniętym nie ma wolnych terminów, nawet jeśli tutaj jest to dzień roboczy."
+  },
+  "invite": {
+    "linkTitle": "Link z zaproszeniem",
+    "linkInfo": "Wyślij ten link pracownikowi samodzielnie: system nie wysyła e-maili. Link jest wyświetlany <b>tylko raz</b> — po zamknięciu nie będzie można go ponownie zobaczyć.",
+    "link": "Link",
+    "copy": "Kopiuj link",
+    "copied": "Link skopiowany.",
+    "copyFailed": "Nie udało się skopiować automatycznie. Zaznacz link w polu powyżej i skopiuj ręcznie.",
+    "accessTitle": "Dostęp do systemu",
+    "accessHint": "Zaproszenie jest opcjonalne. Pracownik otrzyma link, pod którym ustawi hasło.",
+    "pendingList": "Otwarte zaproszenia",
+    "validUntil": "{email} · ważne do {date}",
+    "revoke": "Cofnij",
+    "revokeFailed": "Nie udało się cofnąć zaproszenia.",
+    "email": "E-mail pracownika",
+    "createFailed": "Nie udało się utworzyć zaproszenia. Spróbuj ponownie.",
+    "submit": "Zaproś do logowania"
+  },
+  "email": {
+    "required": "Podaj adres e-mail",
+    "invalid": "Nieprawidłowy adres e-mail"
+  },
+  "creating": "Tworzenie…",
+  "conflicts": {
+    "none": "Brak kolidujących wizyt.",
+    "summary": "W tych dniach są wizyty ({count}). Nie są odwoływane automatycznie — przełóż je lub odwołaj w kalendarzu.",
+    "openCalendar": "Otwórz kalendarz specjalisty"
+  },
+  "form": {
+    "firstRequired": "Podaj pierwszą datę",
+    "lastRequired": "Podaj ostatnią datę",
+    "lastBeforeFirst": "Ostatnia data nie może być wcześniejsza niż pierwsza",
+    "label": "Nowa nieobecność",
+    "type": "Rodzaj",
+    "firstDay": "Pierwszy dzień",
+    "lastDay": "Ostatni dzień (włącznie)",
+    "note": "Notatka (opcjonalnie)",
+    "noteHint": "Notatkę widzą tylko kierownicy i autor. Bez potrzeby nie podawaj szczegółów medycznych. {used}/{max}",
+    "saveFailed": "Nie udało się zapisać nieobecności. Spróbuj ponownie.",
+    "save": "Zapisz nieobecność",
+    "send": "Wyślij prośbę",
+    "close": "Zamknij formularz"
+  },
+  "maxChars": "Maksymalna liczba znaków: {max}",
+  "absence": {
+    "add": "Dodaj nieobecność",
+    "report": "Zgłoś nieobecność",
+    "title": "Nieobecność",
+    "requested": "Prośba wysłana. Kierownik ją potwierdzi lub odrzuci.",
+    "saved": "Nieobecność zapisana. Nowe terminy tego pracownika w tych dniach są niedostępne.",
+    "empty": "Nie ma jeszcze nieobecności.",
+    "list": "Lista nieobecności"
+  },
+  "saving": "Zapisywanie…",
+  "row": {
+    "note": "Notatka: {note}",
+    "approveAria": "Potwierdź: {type}, {range}",
+    "rejectAria": "Odrzuć: {type}, {range}",
+    "cancelAria": "Anuluj nieobecność: {type}, {range}",
+    "cancelRequestAria": "Anuluj prośbę: {type}, {range}",
+    "approve": "Potwierdź",
+    "reject": "Odrzuć",
+    "cancelRequest": "Anuluj prośbę"
+  },
+  "actionFailed": "Nie udało się wykonać działania. Spróbuj ponownie.",
+  "colleagues": {
+    "title": "Nieobecności współpracowników",
+    "empty": "W ciągu najbliższych 90 dni nie ma nieobecności współpracowników.",
+    "fallback": "Współpracownik"
+  },
+  "profile": {
+    "nameLength": "Imię i nazwisko: od 2 do 100 znaków",
+    "badPhone": "Nieprawidłowy numer telefonu",
+    "fullName": "Imię i nazwisko",
+    "phone": "Telefon",
+    "optional": "Opcjonalnie",
+    "position": "Stanowisko",
+    "positionHint": "Na przykład: stylistka paznokci",
+    "locations": "Salony",
+    "noPosition": "Nie podano stanowiska",
+    "services": "Usługi",
+    "saved": "Zmiany zapisane.",
+    "restored": "Pracownik przywrócony.",
+    "deactivated": "Pracownik dezaktywowany. Istniejące wizyty zostały zachowane.",
+    "title": "Profil",
+    "name": "Imię",
+    "readOnly": "Profil może edytować tylko kierownik.",
+    "editLabel": "Edycja profilu",
+    "saveFailed": "Nie udało się zapisać. Spróbuj ponownie.",
+    "status": "Status"
+  },
+  "create": {
+    "pickLocation": "Wybierz co najmniej jeden salon",
+    "failed": "Nie udało się utworzyć pracownika. Spróbuj ponownie.",
+    "created": "Utworzono profil „{name}”.",
+    "inviteFailed": "Profil utworzony, ale nie udało się utworzyć zaproszenia. Spróbuj ponownie w profilu pracownika.",
+    "openProfile": "Otwórz profil",
+    "done": "Gotowe",
+    "title": "Nowy pracownik",
+    "servicesLegend": "Usługi wykonywane przez pracownika",
+    "servicesHint": "Bez przypisanych usług pracownik nie pojawi się w rezerwacji online.",
+    "scheduleLegend": "Grafik pracy (taki sam dla wszystkich wybranych salonów)",
+    "inviteHint": "Utworzymy jednorazowy link do przekazania pracownikowi. System nie wysyła e-maili.",
+    "submit": "Utwórz pracownika"
+  },
+  "schedule": {
+    "fix": "Popraw błędy w grafiku.",
+    "formLabel": "Grafik: {name}",
+    "noWorkDays": "Brak dni roboczych — w tym salonie nie będzie można zarezerwować wizyty u tego specjalisty.",
+    "saveFailed": "Nie udało się zapisać grafiku. Spróbuj ponownie.",
+    "saved": "Grafik zapisany.",
+    "save": "Zapisz grafik",
+    "title": "Grafik pracy",
+    "noLocations": "Pracownik nie jest przypisany do żadnego salonu."
+  },
+  "status": {
+    "inactive": "Nieaktywny",
+    "absentToday": "Dziś nieobecność ({type})",
+    "active": "Aktywny",
+    "pendingAbsences": "Prośby o nieobecność: {count}"
+  },
+  "card": {
+    "more": "{names} i jeszcze {count}",
+    "notAssigned": "Nie przypisano"
+  },
+  "list": {
+    "openingOwn": "Otwieramy Twój profil…",
+    "title": "Specjaliści",
+    "subtitle": "Zespół sieci",
+    "add": "Dodaj pracownika",
+    "empty": "Nie ma jeszcze pracowników. Dodaj pierwszego.",
+    "label": "Pracownicy"
+  },
+  "deactivate": {
+    "info": "Pracownik zniknie z rezerwacji online i z kalendarza dla nowych wizyt. Istniejące wizyty nie są usuwane — w razie potrzeby przełóż je.",
+    "login": "Dezaktywacja odbierze powiązanemu użytkownikowi dostęp do systemu.",
+    "counting": "Liczymy przyszłe wizyty…",
+    "countFailed": "Nie udało się policzyć przyszłych wizyt. Sprawdź kalendarz.",
+    "upcoming": "<b>Przyszłe wizyty (najbliższe 60 dni): {count}.</b> Trzeba je przełożyć lub odwołać.",
+    "none": "Brak przyszłych wizyt (najbliższe 60 dni).",
+    "confirm": "Tak, dezaktywuj",
+    "keep": "Pozostaw aktywnym",
+    "button": "Dezaktywuj pracownika",
+    "inactive": "Pracownik jest nieaktywny i nie przyjmuje nowych wizyt.",
+    "restore": "Przywróć pracownika"
+  },
+  "openCalendar": "Otwórz kalendarz",
+  "services": {
+    "none": "Nie przypisano usług.",
+    "readOnly": "Listę usług zmienia kierownik.",
+    "formLabel": "Usługi pracownika",
+    "title": "Usługi, które może wykonywać",
+    "hint": "Pracownik jest proponowany przy rezerwacji tylko dla zaznaczonych usług.",
+    "saveFailed": "Nie udało się zapisać usług. Spróbuj ponownie.",
+    "saved": "Usługi zapisane.",
+    "save": "Zapisz usługi"
+  },
+  "back": {
+    "location": "← Salon",
+    "all": "← Wszyscy specjaliści"
+  },
+  "notFound": "Nie znaleziono specjalisty.",
+  "tabs": {
+    "schedule": "Grafik"
+  }
+}

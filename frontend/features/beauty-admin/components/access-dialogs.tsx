@@ -1,5 +1,6 @@
 "use client";
 
+import { useT } from "@/lib/i18n";
 import type { AccessChange, AccessClamp } from "../team/types";
 import { levelLabel, permTitle, roleTitle } from "../team/logic";
 import { ModalDialog } from "./modal-dialog";
@@ -7,12 +8,13 @@ import { PrimaryButton, SecondaryButton } from "./ui";
 
 /** Список змін «було -> стало» для діалогу підтвердження й журналу. */
 export function ChangeList({ changes, testId }: { changes: AccessChange[]; testId?: string }) {
+  const t = useT("team");
   return (
     <ul className="m-0 flex list-none flex-col gap-1.5 p-0" data-testid={testId}>
       {changes.map((c) => (
         <li key={c.permission} className="rounded-xl bg-(--page) px-3 py-2 text-sm">
-          <span className="font-semibold">{permTitle(c.permission)}:</span> {levelLabel(c.permission, c.from)} <span aria-hidden="true">→</span>
-          <span className="sr-only"> змінюється на </span> <strong>{levelLabel(c.permission, c.to)}</strong>
+          <span className="font-semibold">{permTitle(c.permission, t)}:</span> {levelLabel(c.permission, c.from, t)} <span aria-hidden="true">→</span>
+          <span className="sr-only"> {t("changesTo")} </span> <strong>{levelLabel(c.permission, c.to, t)}</strong>
         </li>
       ))}
     </ul>
@@ -20,15 +22,15 @@ export function ChangeList({ changes, testId }: { changes: AccessChange[]; testI
 }
 
 export function ClampNote({ clamped }: { clamped: AccessClamp[] }) {
+  const t = useT("team");
   if (clamped.length === 0) return null;
   return (
     <div role="note" data-testid="clamped" className="rounded-xl bg-[#FFF1CC] px-3 py-2 text-[13px] text-[#5C3900]">
-      <p className="m-0 font-semibold">Частину прав сервер обмежив:</p>
+      <p className="m-0 font-semibold">{t("clamp.title")}</p>
       <ul className="m-0 mt-1 list-disc pl-5">
         {clamped.map((c) => (
           <li key={c.permission}>
-            {permTitle(c.permission)}: замість «{levelLabel(c.permission, c.requested)}» діятиме «{levelLabel(c.permission, c.applied)}» (
-            {c.reason === "locked" ? "значення видав директор" : "вище за ваш власний рівень"}).
+            {t(c.reason === "locked" ? "clamp.locked" : "clamp.ceiling", { name: permTitle(c.permission, t), requested: levelLabel(c.permission, c.requested, t), applied: levelLabel(c.permission, c.applied, t) })}
           </li>
         ))}
       </ul>
@@ -60,6 +62,7 @@ export function ConfirmChangesDialog({
   onConfirm: () => void;
   onClose: () => void;
 }) {
+  const t = useT("team");
   const nothing = changes.length === 0 && !roleChange;
   return (
     <ModalDialog
@@ -69,25 +72,25 @@ export function ConfirmChangesDialog({
       actions={
         <>
           <PrimaryButton onClick={onConfirm} disabled={busy || nothing}>
-            {busy ? "Зберігаємо…" : confirmLabel}
+            {busy ? t("saving") : confirmLabel}
           </PrimaryButton>
           <SecondaryButton onClick={onClose} disabled={busy}>
-            Назад
+            {t("back")}
           </SecondaryButton>
         </>
       }
     >
       <p className="m-0">
-        Користувач: <strong>{userName}</strong>. Зміни застосуються одразу, а користувач побачить їх під час наступного запиту.
+        {t.rich("confirm.user", { name: userName, b: (chunks) => <strong>{chunks}</strong> })}
       </p>
       {roleChange ? (
         <p className="m-0 rounded-xl bg-(--page) px-3 py-2" data-testid="role-change">
-          Роль: {roleTitle(roleChange.from)} <span aria-hidden="true">→</span>
-          <span className="sr-only"> змінюється на </span> <strong>{roleTitle(roleChange.to)}</strong>. Права буде скинуто до пресету нової ролі, потім накладено ваші зміни.
+          {t("confirm.role", { role: roleTitle(roleChange.from, t) })} <span aria-hidden="true">→</span>
+          <span className="sr-only"> {t("changesTo")} </span> <strong>{roleTitle(roleChange.to, t)}</strong>. {t("confirm.roleReset")}
         </p>
       ) : null}
       {changes.length > 0 ? <ChangeList changes={changes} testId="confirm-changes" /> : null}
-      {nothing ? <p className="m-0 text-(--muted)">Нічого змінювати: права вже збігаються.</p> : null}
+      {nothing ? <p className="m-0 text-(--muted)">{t("confirm.nothing")}</p> : null}
       <ClampNote clamped={clamped} />
       <div aria-live="assertive">{error ? <p role="alert" className="m-0 font-semibold text-[#8A1F1F]">{error}</p> : null}</div>
     </ModalDialog>
@@ -112,6 +115,7 @@ export function ConfirmActionDialog({
   onConfirm: () => void;
   onClose: () => void;
 }) {
+  const t = useT("team");
   return (
     <ModalDialog
       title={title}
@@ -120,10 +124,10 @@ export function ConfirmActionDialog({
       actions={
         <>
           <PrimaryButton onClick={onConfirm} disabled={busy}>
-            {busy ? "Виконуємо…" : confirmLabel}
+            {busy ? t("running") : confirmLabel}
           </PrimaryButton>
           <SecondaryButton onClick={onClose} disabled={busy}>
-            Назад
+            {t("back")}
           </SecondaryButton>
         </>
       }

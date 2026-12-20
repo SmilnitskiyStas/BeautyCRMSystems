@@ -1,3 +1,6 @@
+import type { Translator } from "@/lib/i18n";
+import { ukT } from "@/lib/i18n/uk";
+import { CODE_TEMPLATE, NEWS_TEMPLATE, PROMO_TEMPLATE } from "./client-texts";
 import {
   normalizeSegment,
   scheduleError,
@@ -26,9 +29,7 @@ export interface WizardForm {
   couponTo: string;
 }
 
-export const PROMO_TEMPLATE = "{name}, для вас знижка {discount} на {service} до {valid_to}.";
-export const CODE_TEMPLATE = "{name}, ваш код {code}: знижка {discount} на {service} до {valid_to}.";
-export const NEWS_TEMPLATE = "{name}, у нас новини! Дивіться, що з'явилося в закладі.";
+export { CODE_TEMPLATE, NEWS_TEMPLATE, PROMO_TEMPLATE };
 const DEFAULTS = new Set([PROMO_TEMPLATE, CODE_TEMPLATE, NEWS_TEMPLATE]);
 
 export const defaultTemplate = (type: CampaignType, couponMode: CouponMode) =>
@@ -122,27 +123,27 @@ export function retemplate(prev: WizardForm, next: WizardForm): WizardForm {
 }
 
 /** Перевірка кроку (1..4); `null` - можна йти далі. Дзеркало серверних 422 для швидкого зворотного зв'язку. */
-export function validateStep(step: number, f: WizardForm, promo: PromotionItem | undefined, coupons: SharedCoupon[] | undefined): string | null {
+export function validateStep(step: number, f: WizardForm, promo: PromotionItem | undefined, coupons: SharedCoupon[] | undefined, t: Translator<"campaigns"> = ukT("campaigns")): string | null {
   if (step === 1) {
-    const n = validateName(f.name);
+    const n = validateName(f.name, t);
     if (n) return n;
-    if (f.type === "promo" && !f.promotionId) return "Оберіть акцію або вкажіть, що це новина.";
-    if (f.type === "promo" && promo && !promo.isActive) return "Акція вимкнена: оберіть активну.";
+    if (f.type === "promo" && !f.promotionId) return t("validation.promoRequired");
+    if (f.type === "promo" && promo && !promo.isActive) return t("validation.promoDisabled");
     return null;
   }
-  if (step === 2) return validateSegment(segmentOf(f));
-  if (step === 3) return validateTemplate(f.template, { type: f.type, couponMode: f.couponMode });
+  if (step === 2) return validateSegment(segmentOf(f), t);
+  if (step === 3) return validateTemplate(f.template, { type: f.type, couponMode: f.couponMode }, t);
   if (step === 4) {
     if (f.couponMode === "personal") {
-      if (!f.couponTo) return "Вкажіть, до якої дати діють персональні коди.";
-      if (f.couponFrom && f.couponTo < f.couponFrom) return "Кінець дії кодів має бути не раніше початку.";
-      if (promo?.endsAt && f.couponTo > isoToDate(promo.endsAt)) return "Коди не можуть діяти довше за акцію.";
-      if (promo?.startsAt && f.couponFrom && f.couponFrom < isoToDate(promo.startsAt)) return "Коди не можуть діяти раніше за початок акції.";
+      if (!f.couponTo) return t("validation.couponToRequired");
+      if (f.couponFrom && f.couponTo < f.couponFrom) return t("validation.couponOrder");
+      if (promo?.endsAt && f.couponTo > isoToDate(promo.endsAt)) return t("validation.couponAfterPromo");
+      if (promo?.startsAt && f.couponFrom && f.couponFrom < isoToDate(promo.startsAt)) return t("validation.couponBeforePromo");
     }
     if (f.couponMode === "shared") {
       const c = coupons?.find((x) => x.id === f.sharedCouponId);
-      if (!c) return "Оберіть загальний код.";
-      if (c.status !== "active") return "Цей код відкликано: оберіть інший.";
+      if (!c) return t("validation.sharedRequired");
+      if (c.status !== "active") return t("validation.sharedRevoked");
     }
     return null;
   }
@@ -150,11 +151,11 @@ export function validateStep(step: number, f: WizardForm, promo: PromotionItem |
 }
 
 /** Розклад: `""` - зараз; `datetime-local` -> ISO або помилка. */
-export function scheduleFromInput(mode: "now" | "later", local: string, nowMs: number): { iso?: string; error: string | null } {
+export function scheduleFromInput(mode: "now" | "later", local: string, nowMs: number, t: Translator<"campaigns"> = ukT("campaigns")): { iso?: string; error: string | null } {
   if (mode === "now") return { error: null };
-  if (!local) return { error: "Вкажіть дату й час відправки." };
-  const t = new Date(local).getTime();
-  if (Number.isNaN(t)) return { error: "Вкажіть дату й час відправки." };
-  const iso = new Date(t).toISOString();
-  return { iso, error: scheduleError(iso, nowMs) };
+  if (!local) return { error: t("validation.scheduleRequired") };
+  const at = new Date(local).getTime();
+  if (Number.isNaN(at)) return { error: t("validation.scheduleRequired") };
+  const iso = new Date(at).toISOString();
+  return { iso, error: scheduleError(iso, nowMs, t) };
 }

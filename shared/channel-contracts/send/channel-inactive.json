@@ -1,0 +1,18 @@
+{
+  "channel": {
+    "type": "telegram",
+    "isActive": false,
+    "token": "123456:TEST-TOKEN"
+  },
+  "message": {
+    "to": "555",
+    "text": "Привіт",
+    "lastInboundMinutesAgo": null
+  },
+  "request": null,
+  "response": null,
+  "expect": {
+    "outcome": "permanent",
+    "code": "channel_inactive"
+  }
+}

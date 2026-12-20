@@ -87,8 +87,8 @@ export function mondayOfYmd(ymd: string): string {
 }
 
 /** Поточний тиждень (пн..нд) у зоні закладу й межі як моменти часу для `from`/`to`. */
-export function weekInZone(timeZone?: string, now: Date = new Date()) {
-  const monday = mondayOfYmd(todayInZone(timeZone, now));
+export function weekInZone(timeZone?: string, now: Date = new Date(), weekOffset = 0) {
+  const monday = addDaysYmd(mondayOfYmd(todayInZone(timeZone, now)), 7 * weekOffset);
   return {
     monday,
     sunday: addDaysYmd(monday, 6),

@@ -1,3 +1,4 @@
+using BeautyCrm.Infrastructure.AI.Beauty.Conversations;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text;
@@ -12,9 +13,42 @@ internal static class HttpSend
     public static Task PostAsync(HttpClient http, HttpRequestMessage req, string what, CancellationToken ct, bool telegramCodes = false) =>
         PostForBodyAsync(http, req, what, ct, telegramCodes, readBody: false);
 
+    private static async Task<int?> TelegramRetryAfterAsync(HttpResponseMessage res, CancellationToken ct)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(await res.Content.ReadAsStringAsync(ct));
+            return doc.RootElement.ValueKind == JsonValueKind.Object && doc.RootElement.TryGetProperty("parameters", out var p)
+                && p.ValueKind == JsonValueKind.Object && p.TryGetProperty("retry_after", out var ra)
+                && ra.ValueKind == JsonValueKind.Number && ra.TryGetInt32(out var s) && s > 0 ? s : null;
+        }
+        catch (Exception ex) when (ex is JsonException or HttpRequestException or IOException) { return null; }
+    }
+
+    private static async Task<bool> IsMetaTransientAsync(HttpResponseMessage res, CancellationToken ct)
+    {
+        try { return HttpChannelAccountVerifier.IsMetaThrottle(await res.Content.ReadAsStringAsync(ct)); }
+        catch (Exception ex) when (ex is HttpRequestException or IOException) { return false; }
+    }
+
+    /// <summary>Meta Graph: 401 або error.code 190 (OAuthException) = токен недійсний. Тіло далі не передається.</summary>
+    private static async Task<bool> IsMetaTokenErrorAsync(HttpResponseMessage res, CancellationToken ct)
+    {
+        if (res.StatusCode == HttpStatusCode.Unauthorized) return true;
+        try
+        {
+            using var doc = JsonDocument.Parse(await res.Content.ReadAsStringAsync(ct));
+            return doc.RootElement.ValueKind == JsonValueKind.Object && doc.RootElement.TryGetProperty("error", out var e)
+                && e.ValueKind == JsonValueKind.Object && e.TryGetProperty("code", out var c)
+                && c.ValueKind == JsonValueKind.Number && c.TryGetInt32(out var n) && n == 190;
+        }
+        catch (Exception ex) when (ex is JsonException or HttpRequestException or IOException) { return false; }
+    }
+
     /// <summary>Як <see cref="PostAsync"/>, але повертає тіло успішної відповіді (TASK-750: Telegram result.message_id); null, якщо тіло не прочитано.</summary>
     public static async Task<string?> PostForBodyAsync(
-        HttpClient http, HttpRequestMessage req, string what, CancellationToken ct, bool telegramCodes = false, bool readBody = true)
+        HttpClient http, HttpRequestMessage req, string what, CancellationToken ct, bool telegramCodes = false, bool readBody = true,
+        bool metaCodes = false)
     {
         HttpResponseMessage res;
         try { res = await http.SendAsync(req, ct); }
@@ -31,8 +65,17 @@ internal static class HttpSend
             var code = (int)res.StatusCode;
             var msg = $"{what} failed with HTTP {code}"; // never include URL/token
             if (res.StatusCode == HttpStatusCode.TooManyRequests || code >= 500)
+                throw new TransientChannelException(msg)
+                {
+                    RetryAfterSec = telegramCodes && res.StatusCode == HttpStatusCode.TooManyRequests ? await TelegramRetryAfterAsync(res, ct) : null,
+                };
+            // Meta віддає ліміти й тимчасові збої і з HTTP 400: повтор, а не постійна помилка.
+            if (metaCodes && res.StatusCode == HttpStatusCode.BadRequest && !await IsMetaTokenErrorAsync(res, ct)
+                && await IsMetaTransientAsync(res, ct))
                 throw new TransientChannelException(msg);
-            throw new PermanentChannelException(msg, telegramCodes ? await ClassifyTelegramAsync(res, ct) : null);
+            var classified = telegramCodes ? await ClassifyTelegramAsync(res, ct)
+                : metaCodes && await IsMetaTokenErrorAsync(res, ct) ? ChannelSendCodes.TokenInvalid : null;
+            throw new PermanentChannelException(msg, classified);
         }
     }
 
@@ -40,6 +83,7 @@ internal static class HttpSend
     private static async Task<string?> ClassifyTelegramAsync(HttpResponseMessage res, CancellationToken ct)
     {
         if (res.StatusCode == HttpStatusCode.Forbidden) return ChannelSendCodes.BotBlocked;
+        if (res.StatusCode == HttpStatusCode.Unauthorized) return ChannelSendCodes.TokenInvalid;
         if (res.StatusCode != HttpStatusCode.BadRequest) return null;
         try
         {
@@ -58,18 +102,21 @@ internal static class HttpSend
 
 /// <summary>Telegram Bot API. Webhook authenticity: X-Telegram-Bot-Api-Secret-Token set via setWebhook.</summary>
 public sealed class TelegramAdapter(HttpClient http, IChannelCredentialsProvider creds)
-    : IChannelAdapter, IChannelCallbackAcknowledger, IChannelMessageEditor, IChannelCommandsSync
+    : IChannelAdapter, IChannelCallbackAcknowledger, IChannelMessageEditor, IChannelCommandsSync, IChannelBotInfo
 {
     private const string ApiBase = "https://api.telegram.org";
     /// <summary>Тайм-аут setMyCommands (§23.4).</summary>
     public static readonly TimeSpan CommandsTimeout = TimeSpan.FromSeconds(5);
 
-    /// <summary>Меню команд бота (§23.4): command -> опис (українською).</summary>
-    public static readonly IReadOnlyList<(string Command, string Description)> BotCommands =
-    [
-        ("start", "Почати"), ("book", "Записатися"), ("my", "Мої записи"),
-        ("cancel", "Скасувати запис"), ("stop", "Вимкнути нагадування"), ("marketing", "Новини й акції"), ("help", "Допомога"),
-    ];
+    /// <summary>Команди меню бота (§23.4) у порядку показу.</summary>
+    private static readonly string[] CommandNames = ["start", "book", "my", "cancel", "stop", "reminders", "settings", "language", "marketing", "help"];
+
+    /// <summary>Меню команд бота (§23.4): command -> опис мовою <paramref name="lang"/> (<c>en</c>/<c>uk</c>, словники <c>cmd.*</c>).</summary>
+    public static IReadOnlyList<(string Command, string Description)> BotCommandsFor(string lang) =>
+        CommandNames.Select(c => (c, ChatStrings.Get(lang, "cmd." + c))).ToList();
+
+    /// <summary>Меню за замовчуванням (без language_code) - англійська; для користувачів з мовою Telegram uk - окремий виклик (див. <see cref="SyncCommandsAsync"/>).</summary>
+    public static IReadOnlyList<(string Command, string Description)> BotCommands => BotCommandsFor(ChatLanguages.Default);
 
     public const string SecretHeader = "X-Telegram-Bot-Api-Secret-Token";
     public string Channel => ChannelIds.Telegram;
@@ -110,7 +157,8 @@ public sealed class TelegramAdapter(HttpClient http, IChannelCredentialsProvider
             var ts = m.TryGetProperty("date", out var d)
                 ? DateTimeOffset.FromUnixTimeSeconds(d.GetInt64()) : DateTimeOffset.UtcNow;
             var inbound = new InboundMessage(Channel, $"{chatId}:{m.GetProperty("message_id").GetRawText()}", chatId,
-                from.GetProperty("id").GetRawText(), SenderName(from), text, ts, kind);
+                from.GetProperty("id").GetRawText(), SenderName(from), text, ts, kind)
+            { Forwarded = ForwardKeys.Any(k => m.TryGetProperty(k, out _)) };
             if (kind == InboundKinds.Contact) inbound = inbound with { ContactVerdict = ContactVerdict(m, chat, from, out var phone), ContactPhone = phone };
             if (kind == InboundKinds.Location && TryTransientPoint(m, out var lat, out var lon))
                 inbound = inbound with { TransientLatitude = lat, TransientLongitude = lon };
@@ -128,7 +176,7 @@ public sealed class TelegramAdapter(HttpClient http, IChannelCredentialsProvider
     }
 
     private static readonly Regex StateCallbackData = new(
-        @"^(by|bn|bo|sp|rc|ac|aa|ar|cy|cn|mc|co):[A-Za-z0-9_-]{22}(:[0-9])?\z", RegexOptions.CultureInvariant);
+        @"^(by|bn|bo|sp|rc|ac|aa|ar|cy|cn|mc|co|iy|in):[A-Za-z0-9_-]{22}(:[0-9])?\z", RegexOptions.CultureInvariant);
     /// <summary>§28.5: станові дії потоку запису, index обов'язковий (27 байт).</summary>
     private static readonly Regex FlowCallbackData = new(@"^(fl|fs|fp|fd|ft|fn):[A-Za-z0-9_-]{22}:[0-9]\z", RegexOptions.CultureInvariant);
     private static readonly Regex StatelessCallbackData = new(@"^i:(book|my|help|human|stop|phone|mkt|mkoff)\z", RegexOptions.CultureInvariant);
@@ -342,18 +390,38 @@ public sealed class TelegramAdapter(HttpClient http, IChannelCredentialsProvider
         catch (PermanentChannelException ex) when (ex.Code is ChannelSendCodes.MessageNotModified or ChannelSendCodes.MessageNotFound) { }
     }
 
-    /// <summary>setMyCommands двічі: без language_code і з language_code=uk (§23.4). Тайм-аут <see cref="CommandsTimeout"/> на обидва виклики.</summary>
+    /// <summary>getMe -> result.username (етап 2b, §32.24.3). Тайм-аут задає викликач; null, якщо відповідь без username.</summary>
+    public async Task<string?> GetBotUsernameAsync(CancellationToken ct)
+    {
+        var token = Token();
+        using var req = Call(token, "getMe", new { });
+        var body = await HttpSend.PostForBodyAsync(http, req, "Telegram getMe", ct, telegramCodes: true);
+        if (string.IsNullOrEmpty(body)) return null;
+        try
+        {
+            using var doc = JsonDocument.Parse(body);
+            return doc.RootElement.ValueKind == JsonValueKind.Object && doc.RootElement.TryGetProperty("result", out var r) && r.ValueKind == JsonValueKind.Object
+                && r.TryGetProperty("username", out var u) && u.ValueKind == JsonValueKind.String ? u.GetString() : null;
+        }
+        catch (JsonException) { return null; }
+    }
+
+    /// <summary>setMyCommands тричі: без language_code (англійська), language_code=uk (українська) і pl (польська) (§23.4). Тайм-аут <see cref="CommandsTimeout"/> на обидва виклики.</summary>
     public async Task SyncCommandsAsync(CancellationToken ct)
     {
         var token = Token();
-        var commands = BotCommands.Select(c => new { command = c.Command, description = c.Description }).ToArray();
+        var commands = BotCommandsFor(ChatLanguages.Default).Select(c => new { command = c.Command, description = c.Description }).ToArray();
+        var commandsUk = BotCommandsFor(ChatLanguages.Uk).Select(c => new { command = c.Command, description = c.Description }).ToArray();
+        var commandsPl = BotCommandsFor(ChatLanguages.Pl).Select(c => new { command = c.Command, description = c.Description }).ToArray();
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         cts.CancelAfter(CommandsTimeout);
         try
         {
             using (var req = Call(token, "setMyCommands", new { commands }))
                 await HttpSend.PostAsync(http, req, "Telegram setMyCommands", cts.Token, telegramCodes: true);
-            using (var req = Call(token, "setMyCommands", new { commands, language_code = "uk" }))
+            using (var req = Call(token, "setMyCommands", new { commands = commandsUk, language_code = "uk" }))
+                await HttpSend.PostAsync(http, req, "Telegram setMyCommands", cts.Token, telegramCodes: true);
+            using (var req = Call(token, "setMyCommands", new { commands = commandsPl, language_code = "pl" }))
                 await HttpSend.PostAsync(http, req, "Telegram setMyCommands", cts.Token, telegramCodes: true);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested) { throw new TransientChannelException("Telegram setMyCommands timeout"); }

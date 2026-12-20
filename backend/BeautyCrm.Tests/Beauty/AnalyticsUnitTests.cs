@@ -310,5 +310,8 @@ public sealed class AnalyticsUnitTests
             Task.FromResult<IReadOnlyList<SpecialistStatRow>>([]);
         public Task<IReadOnlyList<ServiceStatRow>> TopServicesAsync(DateOnly from, DateOnly to, Guid locationId, int take, CancellationToken ct) =>
             Task.FromResult<IReadOnlyList<ServiceStatRow>>([]);
+        public Task<ClientMixRow> ClientMixAsync(DateOnly from, DateOnly to, CancellationToken ct) => Task.FromResult(new ClientMixRow(0m, 0));
+        public Task<NetworkBreakdownRows> NetworkBreakdownAsync(DateOnly from, DateOnly to, CancellationToken ct) =>
+            Task.FromResult(new NetworkBreakdownRows([], [], [], [], [], []));
     }
 }

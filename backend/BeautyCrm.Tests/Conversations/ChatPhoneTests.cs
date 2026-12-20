@@ -78,19 +78,19 @@ public sealed class ChatPhoneParserTests
     [Fact]
     public void phone_templates_are_plain_text_and_match_the_contract()
     {
-        var withButtons = ChatTemplates.PhoneRequest(true, true);
+        var withButtons = ChatTemplates.PhoneRequest("uk", true, true);
         Assert.Contains("Натисніть «📱 Поділитися контактом» нижче або напишіть номер у форматі +380XXXXXXXXX.", withButtons);
         Assert.Contains("щодо цього запису", withButtons);
-        Assert.Contains("щодо ваших записів", ChatTemplates.PhoneRequest(false, true));
-        var text = ChatTemplates.PhoneRequest(true, false);
+        Assert.Contains("щодо ваших записів", ChatTemplates.PhoneRequest("uk", false, true));
+        var text = ChatTemplates.PhoneRequest("uk", true, false);
         Assert.DoesNotContain("Поділитися", text);
         Assert.Contains("напишіть «не треба»", text);
-        foreach (var t in new[] { withButtons, text, ChatTemplates.PhoneSaved, ChatTemplates.PhonePending, ChatTemplates.PhoneForeign, ChatTemplates.PhoneInvalid,
-                     ChatTemplates.PhoneDeclined, ChatTemplates.ReminderCallUnavailablePhone, ChatTemplates.ContactUnexpected, ChatTemplates.CallDisabled,
-                     ChatTemplates.PhoneNoClient })
+        foreach (var t in new[] { withButtons, text, ChatTemplates.PhoneSaved("uk"), ChatTemplates.PhonePending("uk"), ChatTemplates.PhoneForeign("uk"), ChatTemplates.PhoneInvalid("uk"),
+                     ChatTemplates.PhoneDeclined("uk"), ChatTemplates.ReminderCallUnavailablePhone("uk"), ChatTemplates.ContactUnexpected("uk"), ChatTemplates.CallDisabled("uk"),
+                     ChatTemplates.PhoneNoClient("uk") })
             Assert.DoesNotMatch("[*_`#~<>]", t);
         Assert.Equal("Дякуємо, номер збережено. Адміністратор зателефонує вам напередодні візиту сб, 31.10 о 13:30. Змінити — напишіть «нагадування».",
-            ChatTemplates.PhoneSavedCall(new DateTimeOffset(2026, 10, 31, 11, 30, 0, TimeSpan.Zero), "Europe/Kyiv"));
+            ChatTemplates.PhoneSavedCall("uk", new DateTimeOffset(2026, 10, 31, 11, 30, 0, TimeSpan.Zero), "Europe/Kyiv"));
     }
 
     [Fact]
@@ -100,9 +100,9 @@ public sealed class ChatPhoneParserTests
         Assert.Contains(ReminderChoiceMenu.Options(CallOffer.Available), o => o.Choice.Method == "call");
         Assert.DoesNotContain(ReminderChoiceMenu.Options(CallOffer.Cooldown), o => o.Choice.Method == "call");
         Assert.DoesNotContain(ReminderChoiceMenu.Options(CallOffer.Disabled), o => o.Choice.Method == "call");
-        var cooldown = ChatTemplates.ReminderOffer(ReminderChoiceMenu.Options(CallOffer.Cooldown), false, CallOffer.Cooldown);
+        var cooldown = ChatTemplates.ReminderOffer("uk", ReminderChoiceMenu.Options(CallOffer.Cooldown), false, CallOffer.Cooldown);
         Assert.Contains("напишіть «змінити номер»", cooldown);
-        Assert.DoesNotContain("«змінити номер»", ChatTemplates.ReminderOffer(ReminderChoiceMenu.Options(CallOffer.NeedsPhone), false, CallOffer.NeedsPhone));
+        Assert.DoesNotContain("«змінити номер»", ChatTemplates.ReminderOffer("uk", ReminderChoiceMenu.Options(CallOffer.NeedsPhone), false, CallOffer.NeedsPhone));
     }
 }
 
@@ -225,7 +225,7 @@ public sealed class ChatPhoneTests : IClassFixture<PostgresRlsFixture>
         await h.SayAsync(s, "зателефонувати");
 
         Assert.Equal(calls, h.Ai.Calls.Count); // без LLM
-        Assert.Equal(ChatTemplates.PhoneRequest(true, true), await LastBodyAsync(h, s));
+        Assert.Equal(ChatTemplates.PhoneRequest("uk", true, true), await LastBodyAsync(h, s));
         var request = h.Bot.Messages.Last();
         var kb = Markup(request);
         var rows = kb.GetProperty("keyboard").EnumerateArray().Select(r => r.EnumerateArray().ToList()).ToList();
@@ -275,7 +275,7 @@ public sealed class ChatPhoneTests : IClassFixture<PostgresRlsFixture>
         await BookAsync(h, s);
         await h.SayAsync(s, "зателефонувати");
 
-        Assert.Equal(ChatTemplates.PhoneRequest(true, false), await LastBodyAsync(h, s));
+        Assert.Equal(ChatTemplates.PhoneRequest("uk", true, false), await LastBodyAsync(h, s));
         Assert.Null((await h.OutboundAsync(s)).Last().Actions);
         Assert.Equal("phone_request", (await h.ConversationAsync(s)).PendingPrompt);
     }
@@ -296,7 +296,7 @@ public sealed class ChatPhoneTests : IClassFixture<PostgresRlsFixture>
 
         await h.PressAsync(s, call.Data, confirmed.MessageId.ToString());
 
-        Assert.Equal(ChatTemplates.PhoneRequest(true, true), await LastBodyAsync(h, s));
+        Assert.Equal(ChatTemplates.PhoneRequest("uk", true, true), await LastBodyAsync(h, s));
         Assert.Equal("phone_request", (await h.ConversationAsync(s)).PendingPrompt);
         await using var read = _db.CreateContext(s.TenantId);
         Assert.All(await read.ChatKeyboards.AsNoTracking().Where(k => k.Kind == "reminder_choice").ToListAsync(), k => Assert.NotEqual("active", k.Status));
@@ -325,7 +325,7 @@ public sealed class ChatPhoneTests : IClassFixture<PostgresRlsFixture>
 
         await ContactAsync(h, s, verdict, phone: null);
 
-        Assert.Equal(verdict == ContactVerdicts.Foreign ? ChatTemplates.PhoneForeign : ChatTemplates.PhoneInvalid, await LastBodyAsync(h, s));
+        Assert.Equal(verdict == ContactVerdicts.Foreign ? ChatTemplates.PhoneForeign("uk") : ChatTemplates.PhoneInvalid("uk"), await LastBodyAsync(h, s));
         Assert.Null((await ClientAsync(s)).Phone);
         var conv = await h.ConversationAsync(s);
         Assert.Equal("phone_request", conv.PendingPrompt);
@@ -403,7 +403,7 @@ public sealed class ChatPhoneTests : IClassFixture<PostgresRlsFixture>
 
         await h.SayAsync(s, typed);
 
-        Assert.Equal(ChatTemplates.PhoneInvalid, await LastBodyAsync(h, s));
+        Assert.Equal(ChatTemplates.PhoneInvalid("uk"), await LastBodyAsync(h, s));
         Assert.Equal(calls, h.Ai.Calls.Count);
         Assert.Null((await ClientAsync(s)).Phone);
         Assert.Equal("phone_request", (await h.ConversationAsync(s)).PendingPrompt);
@@ -444,7 +444,7 @@ public sealed class ChatPhoneTests : IClassFixture<PostgresRlsFixture>
         await h.SayAsync(s, "Не треба");
 
         var outbound = await h.OutboundAsync(s);
-        Assert.Equal(ChatTemplates.PhoneDeclined, outbound[^2].Body);
+        Assert.Equal(ChatTemplates.PhoneDeclined("uk"), outbound[^2].Body);
         Assert.Contains("remove_keyboard", h.Bot.Messages[^2].Markup);
         Assert.Contains("Нагадати вам про візит?", outbound[^1].Body);
         Assert.DoesNotContain("зателефонувати", outbound[^1].Body);
@@ -481,12 +481,12 @@ public sealed class ChatPhoneTests : IClassFixture<PostgresRlsFixture>
         Assert.Contains("Щоб адміністратор телефонував, напишіть «змінити номер».", menu);
 
         await h.SayAsync(s, "зателефонувати");
-        Assert.Equal(ChatTemplates.ReminderCallUnavailablePhone, await LastBodyAsync(h, s));
+        Assert.Equal(ChatTemplates.ReminderCallUnavailablePhone("uk"), await LastBodyAsync(h, s));
         Assert.Equal("reminder_choice", (await h.ConversationAsync(s)).PendingPrompt);
 
         var requestedAt = (await ClientAsync(s)).PhoneRequestedAt;
         await h.SayAsync(s, "змінити номер"); // явний обхід паузи
-        Assert.Equal(ChatTemplates.PhoneRequest(true, true), await LastBodyAsync(h, s));
+        Assert.Equal(ChatTemplates.PhoneRequest("uk", true, true), await LastBodyAsync(h, s));
         var conv = await h.ConversationAsync(s);
         var appt = Assert.Single(await h.AppointmentsAsync(s));
         Assert.Equal(("phone_request", appt.Id), (conv.PendingPrompt, conv.PendingPromptAppointmentId));
@@ -507,7 +507,7 @@ public sealed class ChatPhoneTests : IClassFixture<PostgresRlsFixture>
         await h.SayAsync(s, "нагадування");
         Assert.Contains("«зателефонувати»", await LastBodyAsync(h, s));
         await h.SayAsync(s, "зателефонувати");
-        Assert.Equal(ChatTemplates.PhoneRequest(true, true), await LastBodyAsync(h, s));
+        Assert.Equal(ChatTemplates.PhoneRequest("uk", true, true), await LastBodyAsync(h, s));
     }
 
     // ---------------------------------------------------------------- сценарій 8: TTL
@@ -525,7 +525,7 @@ public sealed class ChatPhoneTests : IClassFixture<PostgresRlsFixture>
 
         Assert.Null((await ClientAsync(s)).Phone);
         Assert.Null((await h.ConversationAsync(s)).PendingPrompt);
-        Assert.Equal(ChatTemplates.ContactUnexpected, await LastBodyAsync(h, s));
+        Assert.Equal(ChatTemplates.ContactUnexpected("uk"), await LastBodyAsync(h, s));
         Assert.Equal(calls, h.Ai.Calls.Count);
         Assert.Empty(await TasksAsync(s));
         await AssertNoPhoneAsync(h, s);
@@ -551,7 +551,7 @@ public sealed class ChatPhoneTests : IClassFixture<PostgresRlsFixture>
         Assert.Equal("+380671112233", client.Phone);
         Assert.Equal((Own, "telegram_contact"), (client.PhonePending, client.PhonePendingSource));
         Assert.NotNull(client.PhonePendingAt);
-        Assert.Equal(ChatTemplates.PhonePending, await LastBodyAsync(h, s));
+        Assert.Equal(ChatTemplates.PhonePending("uk"), await LastBodyAsync(h, s));
         conv = await h.ConversationAsync(s);
         Assert.NotNull(conv.AwaitingStaffSince);
         Assert.Null(conv.PendingPrompt);
@@ -573,7 +573,7 @@ public sealed class ChatPhoneTests : IClassFixture<PostgresRlsFixture>
         var client = await ClientAsync(s);
         Assert.Equal(("093 123 45 67", null), (client.Phone, client.PhonePending));
         Assert.NotNull(client.CallConsentAt);
-        Assert.Equal(ChatTemplates.PhoneSaved, await LastBodyAsync(h, s));
+        Assert.Equal(ChatTemplates.PhoneSaved("uk"), await LastBodyAsync(h, s));
         Assert.Contains("unchanged", (await h.ActionsAsync(s)).Single(a => a.ToolName == "phone_saved").Payload);
     }
 
@@ -587,7 +587,7 @@ public sealed class ChatPhoneTests : IClassFixture<PostgresRlsFixture>
         await h.SayAsync(s, "4");
 
         await ContactAsync(h, s);
-        Assert.Equal(ChatTemplates.ContactUnexpected, await LastBodyAsync(h, s));
+        Assert.Equal(ChatTemplates.ContactUnexpected("uk"), await LastBodyAsync(h, s));
         var count = (await h.OutboundAsync(s)).Count;
         await ContactAsync(h, s);
 
@@ -689,7 +689,7 @@ public sealed class ChatPhoneTests : IClassFixture<PostgresRlsFixture>
         await ContactAsync(h, s);
 
         Assert.Equal(Own, (await ClientAsync(s)).Phone);
-        Assert.Equal(ChatTemplates.PhoneSaved, await LastBodyAsync(h, s));
+        Assert.Equal(ChatTemplates.PhoneSaved("uk"), await LastBodyAsync(h, s));
         Assert.Empty(await TasksAsync(s));
     }
 
@@ -710,7 +710,7 @@ public sealed class ChatPhoneTests : IClassFixture<PostgresRlsFixture>
         await ContactAsync(h, s);
 
         Assert.Null((await ClientAsync(s)).Phone);
-        Assert.Equal(ChatTemplates.TextOnly, await LastBodyAsync(h, s));
+        Assert.Equal(ChatTemplates.TextOnly("uk"), await LastBodyAsync(h, s));
         await using var read = _db.CreateContext(s.TenantId);
         Assert.All(await read.Messages.AsNoTracking().ToListAsync(), m => Assert.Null(m.ContactPhone));
     }
@@ -721,7 +721,7 @@ public sealed class ChatPhoneTests : IClassFixture<PostgresRlsFixture>
         var h = ChatHarness.Create(_db); var s = await h.SeedAsync();
         await BookAsync(h, s);
         await h.SayAsync(s, "зателефонувати");
-        Assert.Equal(ChatTemplates.ReminderCallUnavailable, await LastBodyAsync(h, s));
+        Assert.Equal(ChatTemplates.ReminderCallUnavailable("uk"), await LastBodyAsync(h, s));
     }
 
     [SkippableFact]
@@ -737,7 +737,7 @@ public sealed class ChatPhoneTests : IClassFixture<PostgresRlsFixture>
 
         await h.SayAsync(s, "зателефонувати");
 
-        Assert.Equal(ChatTemplates.CallDisabled, await LastBodyAsync(h, s));
+        Assert.Equal(ChatTemplates.CallDisabled("uk"), await LastBodyAsync(h, s));
         Assert.Equal("reminder_choice", (await h.ConversationAsync(s)).PendingPrompt);
         Assert.Null((await ClientAsync(s)).PhoneRequestedAt);
     }
@@ -747,7 +747,7 @@ public sealed class ChatPhoneTests : IClassFixture<PostgresRlsFixture>
     {
         var h = H(); var s = await h.SeedAsync();
         await h.SayAsync(s, "змінити номер");
-        Assert.Equal(ChatTemplates.PhoneNoClient, await LastBodyAsync(h, s));
+        Assert.Equal(ChatTemplates.PhoneNoClient("uk"), await LastBodyAsync(h, s));
         Assert.Empty(h.Ai.Calls);
     }
 
@@ -775,7 +775,7 @@ public sealed class ChatPhoneTests : IClassFixture<PostgresRlsFixture>
 
         await h.PressAsync(s, change.Data, menu.MessageId.ToString());
 
-        Assert.Equal(ChatTemplates.PhoneRequest(true, true), await LastBodyAsync(h, s));
+        Assert.Equal(ChatTemplates.PhoneRequest("uk", true, true), await LastBodyAsync(h, s));
         Assert.Equal("phone_request", (await h.ConversationAsync(s)).PendingPrompt);
         // inline-відповідь без reply-клавіатури: removeReply не потрібен, питання активне
         Assert.NotNull((await h.ConversationAsync(s)).ReplyKeyboardOpenAt);

@@ -223,7 +223,7 @@ public sealed class IngestUnsubscribeTests : IClassFixture<PostgresRlsFixture>
         Assert.Equal("received", await LastInboundStatusAsync(e)); // відповідь дає конвеєр
         await e.H.TurnAsync(e.Tenant, e.Conv);
         Assert.Equal("processed", await LastInboundStatusAsync(e));
-        Assert.Equal(ChatTemplates.StopMarketing, e.H.Bot.Messages.Last().Text);
+        Assert.Equal(ChatTemplates.StopMarketing("uk"), e.H.Bot.Messages.Last().Text);
         Assert.Equal(("none", "stop"), await ConsentAsync(e));
         await using var ctx = _db.CreateContext(e.Tenant);
         Assert.Equal(1, await ctx.MarketingConsentEvents.CountAsync(x => x.ClientId == e.ClientId && x.LevelTo == "none")); // подія одна: повтор ідемпотентний
@@ -356,7 +356,7 @@ public sealed class ChatMarketingSecurityTests : IClassFixture<PostgresRlsFixtur
         var e = await NewAsync();
         await using (var ctx = _db.CreateContext(e.Tenant))
         {
-            var owner = new User { Id = Guid.NewGuid(), Email = $"{Guid.NewGuid():N}@t.test", FullName = "Власник", PasswordHash = "x", Role = Roles.Owner };
+            var owner = await IdentitySeed.NewUserAsync(ctx, Roles.Owner, "Власник");
             ctx.Add(owner);
             // повідомлення кампанії з кодом (пише воркер) - як є в БД
             ctx.Messages.Add(new Message

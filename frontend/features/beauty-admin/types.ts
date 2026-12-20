@@ -4,6 +4,7 @@
  * Деталі полів уточнює backend; зміни вносити тут і в `api/`.
  */
 
+import type { Currency } from "@/lib/i18n/config";
 import type { ApiConflict } from "@/features/beauty-auth/errors";
 import type { AppointmentCoupon, PromoAccess } from "./marketing/types";
 
@@ -17,7 +18,9 @@ export interface BeautyLocation {
   address?: string | null;
   phone?: string | null;
   /** IANA-зона закладу (`Europe/Kyiv`). */
-  timezone?: string;
+  timezone: string;
+  /** §37: валюта закладу; усі заклади tenant мають одну. */
+  currency: Currency;
   /** Відсутнє = активний. Неактивні віддає лише `GET /locations?includeInactive=true` (керівники). */
   isActive?: boolean;
   /** Щотижневі вихідні закладу (§17); відсутнє/порожнє = працює 7 днів. */
@@ -31,6 +34,8 @@ export interface BeautyLocation {
   publicCode?: string | null;
   city?: string | null;
   isDiscoverable?: boolean;
+  /** Логотип закладу: абсолютний URL варіанта 400; `null`/відсутнє = немає (або медіа вимкнено). */
+  logoUrl?: string | null;
 }
 
 /** Закриття закладу на дати (§17): повні дні в зоні закладу, включно. `reason` приходить лише керівникам. */
@@ -71,7 +76,11 @@ export interface LocationInput {
   address: string;
   phone: string;
   timezone: string;
+  /** §37.3: `undefined` = POST `UAH`, PUT без змін; форма шле завжди. */
+  currency?: Currency;
   isActive: boolean;
+  /** ADR-022: opt-in до публічного пошуку застосунку; `undefined` = не передавати (PUT без змін, POST = false). */
+  isDiscoverable?: boolean;
   /** §28.11: `undefined` = не передавати; `null` пара = очистити (PUT); числа = задати. */
   latitude?: number | null;
   longitude?: number | null;
@@ -154,11 +163,13 @@ export interface CancellationSettings {
   customTermsText?: string | null;
 }
 
-export interface OverviewKpi {
-  label: string;
-  value: string;
-  note: string;
-}
+/** Показник «Огляду» чи профілю клієнта: лише дані, підписи й формат - у компонентах (i18n). */
+export type OverviewKpi =
+  | { id: "appointments"; value: number; completed: number }
+  | { id: "revenue" | "newClients" | "freeSlots" | "spent" | "averageCheck"; value: number }
+  | { id: "visits"; value: number; cancelled?: number }
+  /** `date` - `YYYY-MM-DD` або `null`; `place` - заклад і майстер (дані). */
+  | { id: "lastVisit"; date: string | null; place?: string };
 
 export interface OverviewRow {
   id: string;
@@ -166,11 +177,17 @@ export interface OverviewRow {
   clientId: string | null;
   clientName: string;
   serviceName: string;
+  serviceId?: string;
+  /** Категорія послуги з каталогу; відсутня, якщо джерело її не дає (тоді екран бере з каталогу за serviceId). */
+  serviceCategory?: string;
   specialistId: string;
   specialistName: string;
   locationId: LocationId;
   locationName: string;
   status: AppointmentStatus;
+  durationMinutes?: number;
+  /** Відсутня без `revenue.view = all` - тоді ціну не показуємо. */
+  priceFinal?: number;
 }
 
 export type ClientTag = "vip" | "new" | "sleep";
@@ -178,12 +195,15 @@ export type ClientTag = "vip" | "new" | "sleep";
 export interface ClientSummary {
   id: string;
   name: string;
-  meta: string;
+  visits: number;
+  /** `YYYY-MM-DD` останнього візиту. */
+  lastVisit?: string;
   tag: ClientTag;
 }
 
 export interface Overview {
-  dateLabel: string;
+  /** `YYYY-MM-DD` у зоні закладу. */
+  date: string;
   kpis: OverviewKpi[];
   rows: OverviewRow[];
   clients: ClientSummary[];
@@ -191,20 +211,23 @@ export interface Overview {
 
 export interface ClientVisit {
   id: string;
-  dateLabel: string;
+  /** Локальний час закладу `YYYY-MM-DDTHH:mm`. */
+  startsAt: string;
   serviceName: string;
   specialistId: string;
   specialistName: string;
   locationName: string;
-  sum: string;
+  /** Відсутня без права на суми (§30.5): це не 0. */
+  price?: number;
   status: "completed" | "planned" | "cancelled" | "no_show";
   viaPromo: boolean;
-  /** §26: запис створено за купоном; `couponDiscount` - підпис знижки («−135 ₴»), `couponName` - назва акції купона. */
+  /** §26: запис створено за купоном; `couponDiscount` - сума знижки (`null` - невідома), `couponName` - назва акції купона. */
   viaCoupon?: boolean;
-  couponDiscount?: string;
+  couponDiscount?: number | null;
   couponName?: string;
-  /** Підпис «5 жовт., 12:40»; лише для скасованих. */
-  cancelledAtLabel?: string;
+  /** Лише для скасованих: момент (ISO) і зона закладу. */
+  cancelledAt?: string;
+  timezone?: string;
   cancelledBy?: CancelledBy;
   cancelReason?: string;
 }
@@ -212,14 +235,18 @@ export interface ClientVisit {
 export interface ClientPromoUse {
   id: string;
   name: string;
-  when: string;
-  saved: string;
+  /** `YYYY-MM-DD` візиту. */
+  date: string;
+  state?: "used" | "planned";
+  saved: number | null;
 }
 
 export interface ClientNote {
   id: string;
   text: string;
-  meta: string;
+  /** Відсутнє = щойно додана (mock). */
+  createdAt?: string;
+  author?: string;
 }
 
 export interface ClientProfile {
@@ -233,7 +260,8 @@ export interface ClientProfile {
   notes: ClientNote[];
   preferences: { label: string; value: string }[];
   warning: string | null;
-  loyalty: { balance: string; nextLevel: string; progressPct: number };
+  /** `null` = програма лояльності не підключена. */
+  loyalty: { balance: number; toNextLevel: number; progressPct: number } | null;
   /** Зведення скасувань (§16). */
   cancelledCount: number;
   cancelledByClientCount: number;
@@ -283,6 +311,15 @@ export interface ServiceItem {
   name: string;
   category: string | null;
   durationMinutes: number;
+}
+
+/** Ключі палітри кольорів категорій (відповідають CSS-змінним `--cat-<ключ>`). */
+export type ServiceCategoryColor = "hair" | "nails" | "face" | "brows" | "spa" | "blue" | "rose" | "olive" | "slate";
+
+/** Збережений колір категорії (GET/PUT /service-categories). */
+export interface ServiceCategoryStyle {
+  name: string;
+  color: ServiceCategoryColor;
 }
 
 /** POST /services (owner, admin): нова послуга; створюється активною. */
@@ -433,11 +470,8 @@ export interface CalendarLocation {
 }
 
 export interface CalendarWeek {
-  weekLabel: string;
   /** Понеділок тижня, `YYYY-MM-DD`. */
   weekStart: string;
-  /** Підписи 7 днів, починаючи з понеділка. */
-  days: string[];
   masters: CalendarMaster[];
   specialistId: string;
   appointments: Appointment[];
@@ -477,8 +511,9 @@ export interface PromoDraft {
 }
 
 export interface PromoPreview {
-  rows: { serviceId: string; name: string; durationMinutes: number; price: number; promoPrice: number | null; where: string }[];
-  locationSummary: string;
+  /** `where`/`locationNames`: назви закладів; `null` = усі, `[]` = не вибрано. */
+  rows: { serviceId: string; name: string; durationMinutes: number; price: number; promoPrice: number | null; where: string[] | null }[];
+  locationNames: string[] | null;
   samplePrice: number;
   sampleOriginal: number;
 }
@@ -552,6 +587,58 @@ export interface NetworkSeries {
   points: SeriesPoint[];
 }
 
+/** `GET /analytics/network/breakdown`: розрізи періоду для екрана «Аналітика» (категорії, спеціалісти, джерела, оплата). */
+export interface BreakdownCategory {
+  /** `null` = послуги без категорії. */
+  category: string | null;
+  completed: number;
+  revenue: number;
+}
+
+export interface BreakdownSpecialist {
+  specialistId: string;
+  name: string;
+  isActive: boolean;
+  topCategory: string | null;
+  appointments: number;
+  completed: number;
+  cancelled: number;
+  noShow: number;
+  revenue: number;
+  /** Частка клієнтів, що повернулись (0..1); `null` - немає даних. */
+  rebookRate: number | null;
+  /** 0..1 або `null` (немає доступних годин). */
+  load: number | null;
+}
+
+export interface BreakdownSource {
+  source: AppointmentSource;
+  appointments: number;
+  revenue: number;
+}
+
+export type PaymentMethod = "card" | "cash";
+
+export interface BreakdownPayment {
+  method: PaymentMethod;
+  completed: number;
+  revenue: number;
+}
+
+export interface NetworkBreakdown {
+  fromDate: string;
+  toDate: string;
+  timezone: string;
+  discountTotal: number;
+  newClients: number;
+  returningClients: number;
+  categories: BreakdownCategory[];
+  specialists: BreakdownSpecialist[];
+  sources: BreakdownSource[];
+  payments: BreakdownPayment[];
+  previous: { discountTotal: number; newClients: number; returningClients: number } | null;
+}
+
 export interface LocationMetrics extends Omit<FinanceFields, "revenueWithoutCost"> {
   appointments: number;
   completed: number;
@@ -609,8 +696,11 @@ export interface LocationBreakdown {
 export interface PromotionStat {
   id: string;
   name: string;
-  period: string;
-  where: string;
+  /** Моменти (ISO); без `startsAt` акція постійна. */
+  startsAt: string | null;
+  endsAt: string | null;
+  /** Назви закладів; `null` = усі. */
+  where: string[] | null;
   uses: number;
   discountTotal: number;
   revenue: number;
@@ -728,11 +818,33 @@ export interface ServiceCostInput {
 export type ChannelId = "tg" | "ig" | "fb" | "wa" | "vb" | "web";
 export type AiMode = "suggest" | "confirm" | "auto";
 
+export interface ChannelTextLimit {
+  max: number;
+  unit: "utf16" | "utf8_bytes";
+}
+
+/** §36.1: можливості каналу, як їх віддає сервер. */
+export interface ChannelCapabilities {
+  routing: "per_channel" | "meta_shared" | "none";
+  externalAccountKind: string | null;
+  connectable: boolean;
+  inboxReply: boolean;
+  aiAssistant: boolean;
+  inlineButtons: boolean;
+  replyKeyboard: boolean;
+  contactRequest: boolean;
+  locationRequest: boolean;
+  commands: boolean;
+  callbackAck: boolean;
+  replyWindowHours: number | null;
+  textLimit: ChannelTextLimit | null;
+  sendReceiptId: boolean;
+}
+
 export interface ChannelConfig {
   id: ChannelId;
   name: string;
   icon: string;
-  description: string;
   connected: boolean;
   inbox: boolean;
   booking: boolean;
@@ -748,7 +860,15 @@ export interface ChannelConfig {
   bookingFlow?: boolean;
   /** Секрет завжди замаскований (контракт: секрети маскуються). */
   maskedSecret: string | null;
-  connectHelp: { field: string; placeholder: string; how: string };
+  /** §36.3 (`ChannelDto`): усі поля необовʼязкові, старий backend їх не віддає. */
+  externalAccountId?: string;
+  externalAccountLabel?: string;
+  externalAccountVerifiedAt?: string;
+  lastInboundAt?: string;
+  /** Лише код помилки, без тексту провайдера. */
+  lastError?: string;
+  lastErrorAt?: string;
+  capabilities?: ChannelCapabilities;
 }
 
 export type ChannelPatch = Partial<
@@ -774,6 +894,8 @@ export interface AiRequest {
   text: string;
   intent: string;
   reply: string;
+  /** Статус дії з backend: тоді замість `reply` показуємо «Статус: …». */
+  status?: string;
   replied: boolean;
 }
 
@@ -1077,7 +1199,7 @@ export interface ConversationSummary {
   channel: { id: string; type: string; name: string };
   location?: { id: string; name: string };
   client?: { id: string; name: string; /** §25.7: `+` і останні 2 цифри, решта `•`. Повного номера в inbox немає. */ phoneMasked?: string; /** Клієнт надав інший номер - чекає рішення в картці. */ phonePending?: boolean };
-  /** Ім'я клієнта або «Клієнт Telegram». */
+  /** Ім'я клієнта, ім'я з месенджера або «Клієнт {канал}». */
   title: string;
   /** `active` | `handoff`. */
   aiState: string;
@@ -1089,6 +1211,10 @@ export interface ConversationSummary {
   lastMessagePreview: string;
   lastMessageSenderType: MessageSenderType;
   unreadCount: number;
+  /** §36.7. */
+  lastInboundAt?: string;
+  /** Лише для каналу з вікном відповіді й хоча б одним вхідним (§36.7). */
+  replyWindowEndsAt?: string;
 }
 
 export interface ConversationListQuery {
@@ -1128,7 +1254,11 @@ export interface ConversationMessage {
 export type ContactVerdict = "own" | "foreign" | "invalid";
 
 export interface ConversationDetail {
-  conversation: ConversationSummary & { canReply: boolean; replyBlockedReason?: "channel_inactive" | "channel_unsupported" };
+  conversation: ConversationSummary & {
+    canReply: boolean;
+    replyBlockedReason?: "channel_inactive" | "channel_unsupported" | "reply_window_closed";
+    textLimit?: ChannelTextLimit;
+  };
   messages: ConversationMessage[];
   activeProposal?: { status: string; expiresAt: string; summaryText: string };
   upcomingAppointments: {

@@ -1,4 +1,8 @@
 import { experienceLabel, initials, ratingLabel, reviewsWord } from "../specialist";
+import i18n from "@/i18n";
+
+// ці тести перевіряють українські тексти; англійські - у src/i18n/__tests__
+beforeAll(() => i18n.changeLanguage("uk"));
 
 describe("specialist helpers", () => {
   it("experienceLabel: правильна форма", () => {

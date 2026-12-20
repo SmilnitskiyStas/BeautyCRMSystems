@@ -1,3 +1,4 @@
+import { requireTimeZone } from "@/lib/i18n/config";
 import { BeautyApiError } from "@/features/beauty-auth/errors";
 import { CATALOG, blocksOn, type CostSnapshot } from "../../beauty-shared/demo-seed";
 import { dayAvailability } from "../../beauty-shared/availability";
@@ -17,7 +18,11 @@ import type {
   LocationBreakdown,
   LocationMetrics,
   LocationStat,
+  BreakdownCategory,
+  BreakdownSource,
+  BreakdownSpecialist,
   NetworkAnalytics,
+  NetworkBreakdown,
   NetworkSeries,
   NetworkTotals,
   PromotionStat,
@@ -254,6 +259,82 @@ export function createMockAnalytics(ctx: AnalyticsCtx) {
       return { fromDate: r.from, toDate: r.to, timezone: zone, granularity, points };
     },
 
+    /** `GET /analytics/network/breakdown`: розрізи з тих самих записів, що totals/series (суми збігаються). */
+    networkBreakdown(q: AnalyticsQuery): NetworkBreakdown {
+      const r = assertRange(q);
+      const p = previousRange(r);
+      const done = (rr: DateRange) => within(rr, (a) => a.status === "completed");
+      const categoryOf = (a: Appointment) => CATALOG.find((s) => s.id === a.serviceId)?.category ?? null;
+      const split = (rr: DateRange) => {
+        const ids = new Set(within(rr, (a) => a.status !== "cancelled" && a.clientId !== null).map((a) => a.clientId!));
+        const fresh = Object.keys(CLIENT_JOINED_DAYS_AGO).filter((id) => inRange(joinedOn(id, ctx.today), rr)).length;
+        return { newClients: fresh, returningClients: [...ids].filter((id) => joinedOn(id, ctx.today) < rr.from).length };
+      };
+
+      const cats = new Map<string | null, BreakdownCategory>();
+      for (const a of done(r)) {
+        const c = categoryOf(a);
+        const e = cats.get(c) ?? { category: c, completed: 0, revenue: 0 };
+        e.completed += 1;
+        e.revenue += a.priceFinal ?? 0;
+        cats.set(c, e);
+      }
+
+      const specialists: BreakdownSpecialist[] = [];
+      for (const m of ctx.staff) {
+        const mine = within(r, (a) => a.specialistId === m.id);
+        let avail = 0;
+        let busy = 0;
+        for (const link of m.locations) {
+          const loc = ctx.locations.find((l) => l.id === link.locationId);
+          if (!loc) continue;
+          avail += availableMinutes(m, loc, r);
+          busy += busyOf(mine.filter((a) => a.locationId === loc.id));
+        }
+        if (mine.length === 0 && avail === 0) continue;
+        const completed = mine.filter((a) => a.status === "completed");
+        const byCat = new Map<string, number>();
+        for (const a of completed) byCat.set(categoryOf(a) ?? "", (byCat.get(categoryOf(a) ?? "") ?? 0) + 1);
+        const top = [...byCat.entries()].sort((x, y) => y[1] - x[1] || x[0].localeCompare(y[0], "uk"))[0]?.[0] || null;
+        // Повторні: клієнти періоду, які мають у цього майстра ще хоча б один завершений запис (будь-коли).
+        const clients = new Set(completed.map((a) => a.clientId).filter((id): id is string => id !== null));
+        const back = [...clients].filter((id) => all.filter((a) => a.specialistId === m.id && a.clientId === id && a.status === "completed").length > 1).length;
+        specialists.push({
+          specialistId: m.id,
+          name: m.name,
+          isActive: m.isActive,
+          topCategory: top,
+          ...counts(mine),
+          rebookRate: clients.size ? Math.round((back / clients.size) * 1000) / 1000 : null,
+          load: loadOf(busy, avail),
+        });
+      }
+
+      const sources = (["admin", "online", "telegram", "instagram"] as const).map<BreakdownSource>((source) => {
+        const list = within(r, (a) => a.source === source);
+        return { source, appointments: list.length, revenue: counts(list).revenue };
+      });
+      // Спосіб оплати в demo-даних не зберігається: детермінована частка картка/готівка за id запису.
+      const isCard = (a: Appointment) => [...a.id].reduce((s, ch) => s + ch.charCodeAt(0), 0) % 10 < 6;
+      const pay = (card: boolean) => {
+        const list = done(r).filter((a) => isCard(a) === card);
+        return { method: card ? ("card" as const) : ("cash" as const), completed: list.length, revenue: list.reduce((s, a) => s + (a.priceFinal ?? 0), 0) };
+      };
+
+      return {
+        fromDate: r.from,
+        toDate: r.to,
+        timezone: zone,
+        discountTotal: finance(within(r)).discountTotal,
+        ...split(r),
+        categories: [...cats.values()].sort((a, b) => b.revenue - a.revenue),
+        specialists: specialists.sort((a, b) => b.revenue - a.revenue || a.name.localeCompare(b.name, "uk")),
+        sources: sources.sort((a, b) => b.appointments - a.appointments),
+        payments: [pay(true), pay(false)],
+        previous: q.compare ? { discountTotal: finance(within(p)).discountTotal, ...split(p) } : null,
+      };
+    },
+
     /**
      * `GET /analytics/network/details` (§24.6.3): `date` АБО `from`+`to` (≤ 31 день), `locationId`, keyset-курсор `(starts_at, id)`,
      * `take` 1..200 (за замовч. 100). Записи - лише `completed`; клієнтських даних (ім'я, телефон, clientId) немає.
@@ -300,7 +381,7 @@ export function createMockAnalytics(ctx: AnalyticsCtx) {
           return {
             locationId: l.id,
             name: l.name,
-            timezone: l.timezone ?? "UTC",
+            timezone: requireTimeZone(l.timezone),
             completed: mine.filter((a) => a.status === "completed").length,
             revenue: counts(mine).revenue,
             cost: lf.cost,
@@ -351,7 +432,7 @@ export function createMockAnalytics(ctx: AnalyticsCtx) {
         fromDate: r.from,
         toDate: r.to,
         timezone: zone,
-        ...(loc ? { location: { id: loc.id, name: loc.name, timezone: loc.timezone ?? "UTC" } } : {}),
+        ...(loc ? { location: { id: loc.id, name: loc.name, timezone: requireTimeZone(loc.timezone) } } : {}),
         summary,
         locations,
         items,
@@ -368,7 +449,7 @@ export function createMockAnalytics(ctx: AnalyticsCtx) {
         .map<LocationStat>((l) => ({
           locationId: l.id,
           name: l.name,
-          timezone: l.timezone ?? "UTC",
+          timezone: requireTimeZone(l.timezone),
           isActive: l.isActive !== false,
           ...locationMetrics(l, r),
           previous: q.compare ? locationMetrics(l, p) : null,
@@ -393,7 +474,7 @@ export function createMockAnalytics(ctx: AnalyticsCtx) {
       return {
         locationId: loc.id,
         name: loc.name,
-        timezone: loc.timezone ?? "UTC",
+        timezone: requireTimeZone(loc.timezone),
         fromDate: r.from,
         toDate: r.to,
         busyMinutes: busy,
@@ -435,8 +516,9 @@ export function createMockAnalytics(ctx: AnalyticsCtx) {
           return {
             id: `promo-${name}`,
             name,
-            period: "постійна",
-            where: locNames.length ? locNames.join(", ") : "Усі заклади",
+            startsAt: null,
+            endsAt: null,
+            where: locNames.length ? locNames : null,
             uses: c.uses,
             revenue: c.revenue,
             discountTotal: c.discountTotal,

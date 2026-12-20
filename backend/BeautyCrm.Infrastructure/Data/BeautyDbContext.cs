@@ -28,6 +28,7 @@ public class BeautyDbContext : DbContext
     public DbSet<SpecialistAbsence> SpecialistAbsences => Set<SpecialistAbsence>();
     public DbSet<Service> Services => Set<Service>();
     public DbSet<ServicePrice> ServicePrices => Set<ServicePrice>();
+    public DbSet<ServiceCategory> ServiceCategories => Set<ServiceCategory>();
     public DbSet<Client> Clients => Set<Client>();
     public DbSet<ClientNote> ClientNotes => Set<ClientNote>();
     public DbSet<Promotion> Promotions => Set<Promotion>();
@@ -71,14 +72,27 @@ public class BeautyDbContext : DbContext
 
     // Склад (TASK-876, §32.3, ADR-025)
     public DbSet<Supplier> Suppliers => Set<Supplier>();
+    public DbSet<ProductCategory> ProductCategories => Set<ProductCategory>();
     public DbSet<Product> Products => Set<Product>();
     public DbSet<ProductLocationSetting> ProductLocationSettings => Set<ProductLocationSetting>();
     public DbSet<StockLevel> StockLevels => Set<StockLevel>();
+    public DbSet<ProductOrder> ProductOrders => Set<ProductOrder>();
+    public DbSet<ProductOrderLine> ProductOrderLines => Set<ProductOrderLine>();
+    public DbSet<ProductImage> ProductImages => Set<ProductImage>();
     public DbSet<StockOperation> StockOperations => Set<StockOperation>();
     public DbSet<StockBatch> StockBatches => Set<StockBatch>();
     public DbSet<StockMovement> StockMovements => Set<StockMovement>();
     public DbSet<Stocktake> Stocktakes => Set<Stocktake>();
     public DbSet<StocktakeLine> StocktakeLines => Set<StocktakeLine>();
+    // Склад, етап 2a (TASK-883, §32.16-§32.19)
+    public DbSet<ServiceMaterialSet> ServiceMaterialSets => Set<ServiceMaterialSet>();
+    public DbSet<ServiceMaterial> ServiceMaterials => Set<ServiceMaterial>();
+    public DbSet<StaffAlert> StaffAlerts => Set<StaffAlert>();
+    // Склад, етап 2b (TASK-895, §32.24.2): Telegram-сповіщення власнику
+    public DbSet<StaffTelegramLink> StaffTelegramLinks => Set<StaffTelegramLink>();
+    public DbSet<StaffTelegramLinkEvent> StaffTelegramLinkEvents => Set<StaffTelegramLinkEvent>();
+    public DbSet<StaffNotification> StaffNotifications => Set<StaffNotification>();
+    public DbSet<StaffNotificationAlert> StaffNotificationAlerts => Set<StaffNotificationAlert>();
 
     // auth (TASK-684)
     public DbSet<Tenant> Tenants => Set<Tenant>();
@@ -146,7 +160,11 @@ public class BeautyDbContext : DbContext
                     "(latitude IS NULL) = (longitude IS NULL) AND latitude BETWEEN -90 AND 90 AND longitude BETWEEN -180 AND 180");
                 // ADR-022
                 t.HasCheckConstraint("ck_beauty_locations_public_code", "public_code ~ '^[0-9A-HJKMNP-TV-Z]{8}$'");
+                t.HasCheckConstraint("ck_beauty_locations_logo_storage_key", "logo_storage_key IS NULL OR logo_storage_key ~ '^[0-9a-f]{32}$'");
+                // ADR-030 §2.4, §37.1: whitelist валют (нова валюта = нова міграція CHECK)
+                t.HasCheckConstraint("ck_beauty_locations_currency", "currency IN ('UAH','PLN')");
             });
+            b.Property(x => x.Currency).HasMaxLength(3).IsFixedLength().IsRequired().HasDefaultValue("UAH");
             b.Property(x => x.Latitude).HasPrecision(9, 6);
             b.Property(x => x.Longitude).HasPrecision(9, 6);
             b.Property(x => x.PublicCode).HasMaxLength(8).IsRequired()
@@ -154,6 +172,8 @@ public class BeautyDbContext : DbContext
             b.Property(x => x.PublicCode).Metadata.SetAfterSaveBehavior(PropertySaveBehavior.Ignore); // незмінний (ADR-022 §1)
             b.HasIndex(x => x.PublicCode).IsUnique().HasDatabaseName("ux_beauty_locations_public_code");
             b.Property(x => x.City).HasMaxLength(100);
+            b.Property(x => x.LogoStorageKey).HasMaxLength(32).IsFixedLength();
+            b.HasIndex(x => x.LogoStorageKey).IsUnique().HasDatabaseName("ux_beauty_locations_logo_storage_key").HasFilter("logo_storage_key IS NOT NULL");
             b.Property(x => x.IsDiscoverable).HasDefaultValue(false);
             b.HasIndex(x => new { x.Latitude, x.Longitude }).HasDatabaseName("ix_beauty_locations_discoverable_coords")
                 .HasFilter("is_discoverable AND is_active AND latitude IS NOT NULL");
@@ -243,6 +263,19 @@ public class BeautyDbContext : DbContext
                 t.HasCheckConstraint("ck_beauty_services_duration_positive", "duration_minutes > 0"));
             b.Property(x => x.Name).HasMaxLength(200);
             b.Property(x => x.Category).HasMaxLength(100);
+        });
+
+        mb.Entity<ServiceCategory>(b =>
+        {
+            Base(b, "beauty_service_categories", t =>
+            {
+                t.HasCheckConstraint("ck_beauty_service_categories_name", "char_length(btrim(name)) BETWEEN 1 AND 100");
+                t.HasCheckConstraint("ck_beauty_service_categories_color",
+                    "color IN ('hair', 'nails', 'face', 'brows', 'spa', 'blue', 'rose', 'olive', 'slate')");
+            });
+            b.Property(x => x.Name).HasMaxLength(100);
+            b.Property(x => x.Color).HasMaxLength(16);
+            // + ux_beauty_service_categories_name ON (tenant_id, lower(name)) - вираз-індекс, лише в SQL міграції
         });
 
         mb.Entity<SpecialistServiceLink>(b =>
@@ -448,8 +481,22 @@ public class BeautyDbContext : DbContext
 
         mb.Entity<Channel>(b =>
         {
-            Base(b, "beauty_channels", t => Check<ChannelType>(t, "beauty_channels", "type"));
+            Base(b, "beauty_channels", t =>
+            {
+                Check<ChannelType>(t, "beauty_channels", "type");
+                // §36.2 (ADR-029)
+                t.HasCheckConstraint("ck_beauty_channels_external_account_id",
+                    "external_account_id IS NULL OR external_account_id ~ '^[0-9A-Za-z_.:-]{1,128}$'");
+                t.HasCheckConstraint("ck_beauty_channels_last_error", "last_error IS NULL OR last_error ~ '^[a-z0-9_]{1,64}$'");
+                t.HasCheckConstraint("ck_beauty_channels_last_error_at", "(last_error IS NULL) = (last_error_at IS NULL)");
+            });
             Enum(b.Property(x => x.Type));
+            b.Property(x => x.ExternalAccountId).HasMaxLength(128);
+            b.Property(x => x.ExternalAccountLabel).HasMaxLength(100);
+            b.Property(x => x.LastError).HasMaxLength(64);
+            // Навмисно без tenant_id: один зовнішній акаунт - один канал на всій платформі. RLS-політика channel_external_lookup - у міграції.
+            b.HasIndex(x => new { x.Type, x.ExternalAccountId }).IsUnique().HasFilter("external_account_id IS NOT NULL")
+                .HasDatabaseName("ux_beauty_channels_type_external_account");
             b.Property(x => x.Name).HasMaxLength(200);
             b.Property(x => x.CredentialsLast4).HasMaxLength(4);
             b.Property(x => x.Settings).HasColumnType("jsonb");
@@ -474,7 +521,12 @@ public class BeautyDbContext : DbContext
                     "offer_until IS NOT NULL OR (offer_campaign_id IS NULL AND offer_coupon_id IS NULL)");
                 t.HasCheckConstraint("ck_beauty_conversations_offer_until_set",
                     "offer_until IS NULL OR offer_campaign_id IS NOT NULL OR offer_coupon_id IS NOT NULL");
+                t.HasCheckConstraint("ck_beauty_conversations_language", "language IS NULL OR language IN ('en', 'uk', 'pl')");
+                t.HasCheckConstraint("ck_beauty_conversations_contact_display_name",
+                    "contact_display_name IS NULL OR char_length(contact_display_name) BETWEEN 1 AND 60");
             });
+            b.Property(x => x.Language).HasMaxLength(5);
+            b.Property(x => x.ContactDisplayName).HasMaxLength(100);
             TenantFk(b, x => x.OfferCampaign, x => new { x.TenantId, x.OfferCampaignId }, DeleteBehavior.Restrict);
             TenantFk(b, x => x.OfferCoupon, x => new { x.TenantId, x.OfferCouponId }, DeleteBehavior.Restrict);
             b.HasIndex(x => new { x.TenantId, x.OfferCampaignId }).HasFilter("offer_campaign_id IS NOT NULL");
@@ -535,6 +587,11 @@ public class BeautyDbContext : DbContext
             b.HasIndex(new[] { nameof(Message.TenantId), nameof(Message.ConversationId), nameof(Message.SentAt) }, "ix_beauty_messages_inbound_received")
                 .HasDatabaseName("ix_beauty_messages_inbound_received")
                 .HasFilter("direction = 'inbound' AND status = 'received'");
+            // §36.2: останнє вхідне розмови (вікно відповіді в списку inbox)
+            b.HasIndex(new[] { nameof(Message.TenantId), nameof(Message.ConversationId), nameof(Message.SentAt) }, "ix_beauty_messages_last_inbound")
+                .HasDatabaseName("ix_beauty_messages_last_inbound")
+                .IsDescending(false, false, true)
+                .HasFilter("direction = 'inbound'");
             Enum(b.Property(x => x.Direction));
             Enum(b.Property(x => x.SenderType));
             b.Property(x => x.ExternalMessageId).HasMaxLength(256);
@@ -589,6 +646,7 @@ public class BeautyDbContext : DbContext
                 Check<PaymentMethod>(t, "beauty_payments", "method");
                 Check<PaymentStatus>(t, "beauty_payments", "status");
                 t.HasCheckConstraint("ck_beauty_payments_amount_positive", "amount > 0");
+                t.HasCheckConstraint("ck_beauty_payments_subject", "num_nonnulls(appointment_id, product_order_id) = 1");
             });
             Enum(b.Property(x => x.Method));
             Enum(b.Property(x => x.Status)).HasDefaultValue(PaymentStatus.Pending);
@@ -597,6 +655,10 @@ public class BeautyDbContext : DbContext
             b.Property(x => x.ProviderPaymentId).HasMaxLength(256);
             TenantFk(b, x => x.Appointment, x => new { x.TenantId, x.AppointmentId }, DeleteBehavior.Restrict);
             b.HasIndex(x => new { x.TenantId, x.Provider, x.ProviderPaymentId }).HasFilter("provider_payment_id IS NOT NULL");
+            // ADR-026: платіж замовлення товарів (кілька рядків на замовлення - спроби); композитний FK без навігації
+            FkTo<Payment, ProductOrder>(b, "ProductOrderId", DeleteBehavior.Restrict);
+            b.HasIndex(x => new { x.TenantId, x.ProductOrderId }).HasDatabaseName("ix_beauty_payments_product_order")
+                .HasFilter("product_order_id IS NOT NULL");
         });
 
         mb.Entity<CancellationSettingsRow>(b =>
@@ -625,6 +687,7 @@ public class BeautyDbContext : DbContext
         ConfigureServiceCosts(mb);
         ConfigureMarketing(mb);
         ConfigureInventory(mb);
+        ConfigureStaffTelegram(mb);
         ConfigureAuth(mb);
         ConfigurePlatform(mb);
     }
@@ -711,6 +774,21 @@ public class BeautyDbContext : DbContext
             // + ux_beauty_suppliers_name ON (tenant_id, lower(name)) - вираз-індекс, лише в SQL міграції
         });
 
+        mb.Entity<ProductCategory>(b =>
+        {
+            Base(b, "beauty_product_categories", t =>
+            {
+                t.HasCheckConstraint("ck_beauty_product_categories_name", "char_length(btrim(name)) BETWEEN 1 AND 100");
+                t.HasCheckConstraint("ck_beauty_product_categories_no_self_parent", "parent_id IS NULL OR parent_id <> id");
+            });
+            b.Property(x => x.Name).HasMaxLength(100);
+            b.Property(x => x.SortOrder).HasDefaultValue(0);
+            b.Property(x => x.IsArchived).HasDefaultValue(false);
+            FkTo<ProductCategory, ProductCategory>(b, "ParentId", DeleteBehavior.Restrict);
+            b.HasIndex(x => new { x.TenantId, x.ParentId }).HasDatabaseName("ix_beauty_product_categories_parent");
+            // + ux_beauty_product_categories_name ON (tenant_id, COALESCE(parent_id, nil-uuid), lower(name)) - вираз-індекс, лише в SQL міграції
+        });
+
         mb.Entity<Product>(b =>
         {
             Base(b, "beauty_products", t =>
@@ -720,6 +798,7 @@ public class BeautyDbContext : DbContext
                 t.HasCheckConstraint("ck_beauty_products_name", "char_length(btrim(name)) BETWEEN 1 AND 200");
                 t.HasCheckConstraint("ck_beauty_products_barcode", "barcode IS NULL OR barcode ~ '^[0-9A-Za-z._-]{1,64}$'");
                 t.HasCheckConstraint("ck_beauty_products_purchase_price", string.Format(Money, "purchase_price"));
+                t.HasCheckConstraint("ck_beauty_products_sale_price", "sale_price IS NULL OR sale_price BETWEEN 0 AND 1000000");
                 t.HasCheckConstraint("ck_beauty_products_min_stock", "min_stock IS NULL OR min_stock >= 0");
             });
             b.Property(x => x.Name).HasMaxLength(200);
@@ -728,11 +807,14 @@ public class BeautyDbContext : DbContext
             b.Property(x => x.Barcode).HasMaxLength(64);
             Enum(b.Property(x => x.Purpose)).HasMaxLength(16);
             b.Property(x => x.PurchasePrice).HasPrecision(12, 2);
+            b.Property(x => x.SalePrice).HasPrecision(12, 2);
             b.Property(x => x.MinStock).HasPrecision(14, 3);
             b.Property(x => x.TrackExpiry).HasDefaultValue(false);
             b.Property(x => x.IsActive).HasDefaultValue(true);
             b.Property(x => x.Note).HasMaxLength(500);
             FkTo<Product, Supplier>(b, "SupplierId", DeleteBehavior.Restrict);
+            FkTo<Product, ProductCategory>(b, "CategoryId", DeleteBehavior.Restrict);
+            b.HasIndex(x => new { x.TenantId, x.CategoryId }).HasDatabaseName("ix_beauty_products_category").HasFilter("category_id IS NOT NULL");
             FkTo<Product, User>(b, "UpdatedByUserId", DeleteBehavior.Restrict);
             b.HasIndex(x => new { x.TenantId, x.Barcode }).IsUnique().HasDatabaseName("ux_beauty_products_barcode")
                 .HasFilter("barcode IS NOT NULL");
@@ -758,8 +840,12 @@ public class BeautyDbContext : DbContext
         mb.Entity<StockLevel>(b =>
         {
             Base(b, "beauty_stock_levels", t =>
-                t.HasCheckConstraint("ck_beauty_stock_levels_quantity", "quantity >= 0"));
+            {
+                t.HasCheckConstraint("ck_beauty_stock_levels_quantity", "quantity >= 0");
+                t.HasCheckConstraint("ck_beauty_stock_levels_shortage", "shortage_quantity >= 0");
+            });
             b.Property(x => x.Quantity).HasPrecision(14, 3).HasDefaultValue(0m);
+            b.Property(x => x.ShortageQuantity).HasPrecision(14, 3).HasDefaultValue(0m);
             FkTo<StockLevel, Location>(b, "LocationId", DeleteBehavior.Restrict);
             FkTo<StockLevel, Product>(b, "ProductId", DeleteBehavior.Restrict);
             b.HasIndex(x => new { x.TenantId, x.LocationId, x.ProductId }).IsUnique().HasDatabaseName("ux_beauty_stock_levels_pair");
@@ -781,6 +867,10 @@ public class BeautyDbContext : DbContext
                 t.HasCheckConstraint("ck_beauty_stock_operations_stocktake", "(kind = 'stocktake') = (stocktake_id IS NOT NULL)");
                 t.HasCheckConstraint("ck_beauty_stock_operations_idempotency",
                     "(idempotency_key_hash IS NULL) = (idempotency_request_hash IS NULL)");
+                t.HasCheckConstraint("ck_beauty_stock_operations_appointment",
+                    "(kind = 'service_consumption') = (appointment_id IS NOT NULL)");
+                t.HasCheckConstraint("ck_beauty_stock_operations_product_order",
+                    "(kind IN ('sale', 'sale_return')) = (product_order_id IS NOT NULL)");
             });
             Enum(b.Property(x => x.Kind)).HasMaxLength(24);
             b.Property(x => x.Reason).HasConversion(new EnumMemberConverter<WriteOffReason>()).HasMaxLength(16);
@@ -795,6 +885,12 @@ public class BeautyDbContext : DbContext
             FkTo<StockOperation, Supplier>(b, "SupplierId", DeleteBehavior.Restrict);
             FkTo<StockOperation, Stocktake>(b, "StocktakeId", DeleteBehavior.Restrict);
             FkTo<StockOperation, User>(b, "CreatedByUserId", DeleteBehavior.Restrict);
+            FkTo<StockOperation, Appointment>(b, "AppointmentId", DeleteBehavior.Restrict);
+            FkTo<StockOperation, ProductOrder>(b, "ProductOrderId", DeleteBehavior.Restrict);
+            b.HasIndex(x => new { x.TenantId, x.ProductOrderId, x.Kind }).IsUnique().HasDatabaseName("ux_beauty_stock_operations_product_order")
+                .HasFilter("product_order_id IS NOT NULL");
+            b.HasIndex(x => new { x.TenantId, x.AppointmentId }).IsUnique().HasDatabaseName("ux_beauty_stock_operations_appointment")
+                .HasFilter("appointment_id IS NOT NULL");
             b.HasIndex(x => new { x.TenantId, x.StocktakeId }).IsUnique().HasDatabaseName("ux_beauty_stock_operations_stocktake")
                 .HasFilter("stocktake_id IS NOT NULL");
             b.HasIndex(x => new { x.TenantId, x.IdempotencyKeyHash }).IsUnique().HasDatabaseName("ux_beauty_stock_operations_idempotency")
@@ -843,13 +939,17 @@ public class BeautyDbContext : DbContext
             KeyOnly(b, "beauty_stock_movements", t =>
             {
                 Check<StockMovementType>(t, "beauty_stock_movements", "type");
-                t.HasCheckConstraint("ck_beauty_stock_movements_batch", "batch_id IS NOT NULL OR type = 'service_consumption'");
+                t.HasCheckConstraint("ck_beauty_stock_movements_batch", "(batch_id IS NULL) = is_shortage");
+                t.HasCheckConstraint("ck_beauty_stock_movements_shortage",
+                    "NOT is_shortage OR type = 'service_consumption' OR (type IN ('receipt', 'transfer_in', 'stocktake_adjust') AND quantity > 0)");
                 t.HasCheckConstraint("ck_beauty_stock_movements_quantity_sign",
                     "(type IN ('receipt', 'transfer_in') AND quantity > 0) " +
                     "OR (type IN ('write_off', 'transfer_out', 'service_consumption', 'sale') AND quantity < 0) " +
+                    "OR (type = 'sale_return' AND quantity > 0) " +
                     "OR (type = 'stocktake_adjust' AND quantity <> 0)");
             });
             Enum(b.Property(x => x.Type)).HasMaxLength(24);
+            b.Property(x => x.IsShortage).HasDefaultValue(false);
             b.Property(x => x.Quantity).HasPrecision(14, 3);
             b.Property(x => x.UnitCost).HasPrecision(12, 2);
             b.Property(x => x.OccurredAt).HasDefaultValueSql("now()");
@@ -902,11 +1002,13 @@ public class BeautyDbContext : DbContext
             {
                 t.HasCheckConstraint("ck_beauty_stocktake_lines_counted", "counted_quantity IS NULL OR counted_quantity >= 0");
                 t.HasCheckConstraint("ck_beauty_stocktake_lines_expected", "expected_quantity >= 0");
+                t.HasCheckConstraint("ck_beauty_stocktake_lines_expected_shortage", "expected_shortage IS NULL OR expected_shortage >= 0");
                 t.HasCheckConstraint("ck_beauty_stocktake_lines_surplus_expires_on",
                     "surplus_expires_on IS NULL OR surplus_expires_on BETWEEN DATE '2000-01-01' AND DATE '2100-12-31'");
             });
             b.Property(x => x.CountedQuantity).HasPrecision(14, 3);
             b.Property(x => x.ExpectedQuantity).HasPrecision(14, 3);
+            b.Property(x => x.ExpectedShortage).HasPrecision(14, 3);
             b.Property(x => x.SurplusExpiresOn).HasColumnType("date");
             FkTo<StocktakeLine, Stocktake>(b, "StocktakeId", DeleteBehavior.Cascade);
             FkTo<StocktakeLine, Product>(b, "ProductId", DeleteBehavior.Restrict);
@@ -914,6 +1016,299 @@ public class BeautyDbContext : DbContext
             b.HasIndex(x => new { x.TenantId, x.StocktakeId, x.ProductId }).IsUnique().HasDatabaseName("ux_beauty_stocktake_lines_pair");
             b.HasIndex(x => new { x.TenantId, x.ProductId });
             b.HasIndex(x => new { x.TenantId, x.UpdatedByUserId }).HasFilter("updated_by_user_id IS NOT NULL");
+        });
+
+        // ---- Етап 2a (TASK-883, §32.16, §32.19) ----
+
+        mb.Entity<ServiceMaterialSet>(b =>
+        {
+            Base(b, "beauty_service_material_sets");
+            FkTo<ServiceMaterialSet, Service>(b, "ServiceId", DeleteBehavior.Restrict);
+            FkTo<ServiceMaterialSet, Location>(b, "LocationId", DeleteBehavior.Cascade);
+            FkTo<ServiceMaterialSet, User>(b, "UpdatedByUserId", DeleteBehavior.Restrict);
+            // одна мережева (location_id NULL) + не більше одного override на заклад; також індекс FK service_id
+            b.HasIndex(x => new { x.TenantId, x.ServiceId, x.LocationId }).IsUnique().AreNullsDistinct(false)
+                .HasDatabaseName("ux_beauty_service_material_sets_scope");
+            b.HasIndex(x => new { x.TenantId, x.LocationId }).HasFilter("location_id IS NOT NULL");
+            b.HasIndex(x => new { x.TenantId, x.UpdatedByUserId });
+        });
+
+        mb.Entity<ServiceMaterial>(b =>
+        {
+            Base(b, "beauty_service_materials", t =>
+                t.HasCheckConstraint("ck_beauty_service_materials_quantity", "quantity > 0 AND quantity <= 100000"));
+            b.Property(x => x.Quantity).HasPrecision(14, 3);
+            FkTo<ServiceMaterial, ServiceMaterialSet>(b, "SetId", DeleteBehavior.Cascade);
+            FkTo<ServiceMaterial, Product>(b, "ProductId", DeleteBehavior.Restrict);
+            b.HasIndex(x => new { x.TenantId, x.SetId, x.ProductId }).IsUnique().HasDatabaseName("ux_beauty_service_materials_pair");
+            b.HasIndex(x => new { x.TenantId, x.ProductId });
+        });
+
+        // ---- Замовлення товарів (ADR-026, §33.15, TASK-901; RLS FORCE і ручні частини - в міграції beauty_product_orders) ----
+        mb.Entity<ProductOrder>(b =>
+        {
+            Base(b, "beauty_product_orders", t =>
+            {
+                Check<ProductOrderStatus>(t, "beauty_product_orders", "status");
+                Check<ProductOrderSource>(t, "beauty_product_orders", "source");
+                Check<ProductOrderCloseReason>(t, "beauty_product_orders", "close_reason");
+                t.HasCheckConstraint("ck_beauty_product_orders_number", "order_number > 0");
+                t.HasCheckConstraint("ck_beauty_product_orders_guest_name", "char_length(btrim(guest_name)) BETWEEN 2 AND 100");
+                t.HasCheckConstraint("ck_beauty_product_orders_guest_phone", @"guest_phone ~ '^\+[1-9][0-9]{7,14}$'");
+                t.HasCheckConstraint("ck_beauty_product_orders_total", "total_amount > 0 AND total_amount <= 1000000");
+                t.HasCheckConstraint("ck_beauty_product_orders_currency", "currency IN ('UAH','PLN')"); // ADR-030 §37.1: було currency = 'UAH'
+                t.HasCheckConstraint("ck_beauty_product_orders_payment_attempts", "payment_attempts BETWEEN 0 AND 10");
+                t.HasCheckConstraint("ck_beauty_product_orders_closed",
+                    "(status IN ('cancelled', 'expired', 'refunded')) = (closed_at IS NOT NULL AND close_reason IS NOT NULL)");
+                t.HasCheckConstraint("ck_beauty_product_orders_expired", "(status = 'expired') = (close_reason IS NOT DISTINCT FROM 'expired')");
+                t.HasCheckConstraint("ck_beauty_product_orders_cancelled", "status <> 'cancelled' OR close_reason IN ('client', 'staff')");
+                t.HasCheckConstraint("ck_beauty_product_orders_refunded",
+                    "status <> 'refunded' OR (close_reason IN ('staff', 'stock_unavailable') AND payment_id IS NOT NULL AND refund_amount = total_amount)");
+                t.HasCheckConstraint("ck_beauty_product_orders_refund_amount", "refund_amount IS NULL OR status = 'refunded'");
+                t.HasCheckConstraint("ck_beauty_product_orders_paid",
+                    "status NOT IN ('paid', 'fulfilled') OR (paid_at IS NOT NULL AND payment_id IS NOT NULL)");
+                t.HasCheckConstraint("ck_beauty_product_orders_fulfilled",
+                    "(status = 'fulfilled') = (fulfilled_at IS NOT NULL AND fulfilled_by_user_id IS NOT NULL)");
+                t.HasCheckConstraint("ck_beauty_product_orders_payment_started", "payment_started_at IS NULL OR status = 'pending_payment'");
+                t.HasCheckConstraint("ck_beauty_product_orders_refund_started", "refund_started_at IS NULL OR status = 'paid'");
+            });
+            Enum(b.Property(x => x.Status)).HasMaxLength(16).HasDefaultValue(ProductOrderStatus.PendingPayment);
+            Enum(b.Property(x => x.Source)).HasMaxLength(8);
+            b.Property(x => x.CloseReason).HasConversion(new EnumMemberConverter<ProductOrderCloseReason>()).HasMaxLength(24);
+            b.Property(x => x.PublicTokenHash).HasMaxLength(64);
+            b.Property(x => x.IdempotencyKeyHash).HasMaxLength(64);
+            b.Property(x => x.IdempotencyRequestHash).HasMaxLength(64);
+            b.Property(x => x.GuestName).HasMaxLength(100);
+            b.Property(x => x.GuestPhone).HasMaxLength(16);
+            b.Property(x => x.TotalAmount).HasPrecision(12, 2);
+            b.Property(x => x.RefundAmount).HasPrecision(12, 2);
+            b.Property(x => x.Currency).HasMaxLength(3).IsFixedLength().HasDefaultValue("UAH");
+            b.Property(x => x.PaymentAttempts).HasDefaultValue((short)0);
+            b.Property(x => x.CancelNote).HasMaxLength(300);
+            FkTo<ProductOrder, Location>(b, "LocationId", DeleteBehavior.Restrict);
+            FkTo<ProductOrder, Client>(b, "ClientId", DeleteBehavior.Restrict);
+            FkTo<ProductOrder, Payment>(b, "PaymentId", DeleteBehavior.Restrict);
+            FkTo<ProductOrder, User>(b, "FulfilledByUserId", DeleteBehavior.Restrict);
+            FkTo<ProductOrder, User>(b, "CancelledByUserId", DeleteBehavior.Restrict);
+            b.HasIndex(x => new { x.TenantId, x.OrderNumber }).IsUnique().HasDatabaseName("ux_beauty_product_orders_number");
+            b.HasIndex(x => new { x.TenantId, x.PublicTokenHash }).IsUnique().HasDatabaseName("ux_beauty_product_orders_token");
+            b.HasIndex(x => new { x.TenantId, x.IdempotencyKeyHash }).IsUnique().HasDatabaseName("ux_beauty_product_orders_idempotency");
+            b.HasIndex(x => new { x.TenantId, x.CreatedAt, x.Id }).IsDescending(false, true, true)
+                .HasDatabaseName("ix_beauty_product_orders_created");
+            b.HasIndex(x => new { x.TenantId, x.LocationId, x.CreatedAt, x.Id }).IsDescending(false, false, true, true)
+                .HasDatabaseName("ix_beauty_product_orders_location_created");
+            b.HasIndex(x => new { x.TenantId, x.LocationId }).HasDatabaseName("ix_beauty_product_orders_pending")
+                .HasFilter("status = 'pending_payment'");
+            b.HasIndex(x => new { x.TenantId, x.ReservationExpiresAt }).HasDatabaseName("ix_beauty_product_orders_expiry")
+                .HasFilter("status = 'pending_payment'");
+            // (tenant, location, created_at): EF зливає індекси з однаковим набором властивостей, тому суфікс created_at відрізняє його від ix_..._pending
+            b.HasIndex(x => new { x.TenantId, x.LocationId, x.CreatedAt }).HasDatabaseName("ix_beauty_product_orders_paid")
+                .HasFilter("status = 'paid'");
+            b.HasIndex(x => new { x.TenantId, x.GuestPhone, x.CreatedAt }).IsDescending(false, false, true)
+                .HasDatabaseName("ix_beauty_product_orders_phone_created");
+            b.HasIndex(x => new { x.TenantId, x.ClientId }).HasDatabaseName("ix_beauty_product_orders_client")
+                .HasFilter("client_id IS NOT NULL");
+            b.HasIndex(x => new { x.TenantId, x.PaymentId }).HasDatabaseName("ix_beauty_product_orders_payment")
+                .HasFilter("payment_id IS NOT NULL");
+            b.HasIndex(x => new { x.TenantId, x.FulfilledByUserId }).HasDatabaseName("ix_beauty_product_orders_fulfilled_by")
+                .HasFilter("fulfilled_by_user_id IS NOT NULL");
+            b.HasIndex(x => new { x.TenantId, x.CancelledByUserId }).HasDatabaseName("ix_beauty_product_orders_cancelled_by")
+                .HasFilter("cancelled_by_user_id IS NOT NULL");
+        });
+
+        mb.Entity<ProductOrderLine>(b =>
+        {
+            KeyOnly(b, "beauty_product_order_lines", t =>
+            {
+                Check<ProductUnit>(t, "beauty_product_order_lines", "unit");
+                t.HasCheckConstraint("ck_beauty_product_order_lines_line_no", "line_no BETWEEN 1 AND 20");
+                t.HasCheckConstraint("ck_beauty_product_order_lines_quantity", "quantity BETWEEN 1 AND 10");
+                t.HasCheckConstraint("ck_beauty_product_order_lines_unit_price", "unit_price > 0 AND unit_price <= 1000000");
+                t.HasCheckConstraint("ck_beauty_product_order_lines_line_total", "line_total = unit_price * quantity");
+            });
+            Enum(b.Property(x => x.Unit)).HasMaxLength(8);
+            b.Property(x => x.ProductName).HasMaxLength(200);
+            b.Property(x => x.UnitPrice).HasPrecision(12, 2);
+            b.Property(x => x.LineTotal).HasPrecision(12, 2);
+            b.Property(x => x.CreatedAt).HasDefaultValueSql("now()");
+            FkTo<ProductOrderLine, ProductOrder>(b, "OrderId", DeleteBehavior.Restrict);
+            FkTo<ProductOrderLine, Product>(b, "ProductId", DeleteBehavior.Restrict);
+            b.HasIndex(x => new { x.TenantId, x.OrderId, x.ProductId }).IsUnique().HasDatabaseName("ux_beauty_product_order_lines_product");
+            b.HasIndex(x => new { x.TenantId, x.OrderId, x.LineNo }).IsUnique().HasDatabaseName("ux_beauty_product_order_lines_line_no");
+            b.HasIndex(x => new { x.TenantId, x.ProductId }).HasDatabaseName("ix_beauty_product_order_lines_product");
+        });
+
+        mb.Entity<ProductImage>(b =>
+        {
+            KeyOnly(b, "beauty_product_images", t =>
+            {
+                t.HasCheckConstraint("ck_beauty_product_images_storage_key", "storage_key ~ '^[0-9a-f]{32}$'");
+                t.HasCheckConstraint("ck_beauty_product_images_mime", "mime = 'image/webp'");
+                t.HasCheckConstraint("ck_beauty_product_images_size", "size_bytes > 0 AND size_bytes <= 10485760");
+                t.HasCheckConstraint("ck_beauty_product_images_width", "width BETWEEN 1 AND 1600");
+                t.HasCheckConstraint("ck_beauty_product_images_height", "height BETWEEN 1 AND 1600");
+                t.HasCheckConstraint("ck_beauty_product_images_sort_order", "sort_order BETWEEN 0 AND 99");
+            });
+            b.Property(x => x.StorageKey).HasMaxLength(32).IsFixedLength();
+            b.Property(x => x.Mime).HasMaxLength(32);
+            b.Property(x => x.CreatedAt).HasDefaultValueSql("now()");
+            b.HasOne<Tenant>().WithMany().HasForeignKey(x => x.TenantId).OnDelete(DeleteBehavior.Restrict);
+            FkTo<ProductImage, Product>(b, "ProductId", DeleteBehavior.Cascade);
+            FkTo<ProductImage, User>(b, "CreatedByUserId", DeleteBehavior.Restrict);
+            b.HasIndex(x => x.StorageKey).IsUnique().HasDatabaseName("ux_beauty_product_images_storage_key");
+            b.HasIndex(x => new { x.TenantId, x.ProductId, x.SortOrder }).HasDatabaseName("ix_beauty_product_images_product");
+            b.HasIndex(x => new { x.TenantId, x.CreatedByUserId }).HasDatabaseName("ix_beauty_product_images_created_by");
+            // + ux_beauty_product_images_order UNIQUE (tenant_id, product_id, sort_order) DEFERRABLE INITIALLY DEFERRED - лише в SQL міграції
+        });
+
+        mb.Entity<StaffAlert>(b =>
+        {
+            Base(b, "beauty_staff_alerts", t =>
+            {
+                t.HasCheckConstraint("ck_beauty_staff_alerts_kind", "kind IN ('low_stock', 'expiring', 'shortage')");
+                t.HasCheckConstraint("ck_beauty_staff_alerts_status", "status IN ('open', 'read', 'resolved')");
+                t.HasCheckConstraint("ck_beauty_staff_alerts_batch", "(kind = 'expiring') = (batch_id IS NOT NULL)");
+                t.HasCheckConstraint("ck_beauty_staff_alerts_operation", "(kind = 'shortage') = (operation_id IS NOT NULL)");
+                t.HasCheckConstraint("ck_beauty_staff_alerts_days_bucket",
+                    "days_bucket IS NULL OR (kind = 'expiring' AND days_bucket BETWEEN 0 AND 365)");
+                t.HasCheckConstraint("ck_beauty_staff_alerts_threshold", "threshold IS NULL OR (kind = 'low_stock' AND threshold >= 0)");
+                t.HasCheckConstraint("ck_beauty_staff_alerts_resolved", "(status = 'resolved') = (resolved_at IS NOT NULL)");
+                t.HasCheckConstraint("ck_beauty_staff_alerts_read", "status <> 'read' OR read_at IS NOT NULL");
+            });
+            b.Property(x => x.Kind).HasMaxLength(16);
+            b.Property(x => x.Status).HasMaxLength(16).HasDefaultValue("open");
+            b.Property(x => x.Quantity).HasPrecision(14, 3);
+            b.Property(x => x.Threshold).HasPrecision(14, 3);
+            b.Property(x => x.ExpiresOn).HasColumnType("date");
+            b.Property(x => x.DedupeKey).HasMaxLength(200);
+            FkTo<StaffAlert, Location>(b, "LocationId", DeleteBehavior.Restrict);
+            FkTo<StaffAlert, Product>(b, "ProductId", DeleteBehavior.Restrict);
+            FkTo<StaffAlert, StockBatch>(b, "BatchId", DeleteBehavior.Restrict);
+            FkTo<StaffAlert, StockOperation>(b, "OperationId", DeleteBehavior.Restrict);
+            FkTo<StaffAlert, User>(b, "ReadByUserId", DeleteBehavior.Restrict);
+            b.HasIndex(x => new { x.TenantId, x.DedupeKey }).IsUnique().HasDatabaseName("ux_beauty_staff_alerts_dedupe");
+            b.HasIndex(x => new { x.TenantId, x.Status, x.CreatedAt, x.Id }).IsDescending(false, false, true, true)
+                .HasDatabaseName("ix_beauty_staff_alerts_status_created");
+            b.HasIndex(x => new { x.TenantId, x.LocationId, x.Status }).HasDatabaseName("ix_beauty_staff_alerts_location_status");
+            b.HasIndex(x => new { x.TenantId, x.BatchId }).HasFilter("batch_id IS NOT NULL");
+            b.HasIndex(x => new { x.TenantId, x.OperationId }).HasFilter("operation_id IS NOT NULL");
+            b.HasIndex(x => new { x.TenantId, x.ProductId });
+            b.HasIndex(x => new { x.TenantId, x.ReadByUserId }).HasFilter("read_by_user_id IS NOT NULL");
+        });
+    }
+
+    // ---------- Склад, етап 2b: Telegram-сповіщення власнику (TASK-895, ADR-025 §12, §32.24.2; RLS/тригери в міграції beauty_inventory_stage2b) ----------
+
+    private static void ConfigureStaffTelegram(ModelBuilder mb)
+    {
+        const string OpenStates = "status IN ('issued', 'claimed', 'active')";
+        const string RevokeReasons = "'user_unlink', 'bot_stop', 'declined', 'replaced', 'expired', 'bot_blocked', 'chat_not_found', " +
+                                     "'user_deactivated', 'role_changed', 'tenant_inactive'";
+        const string RejectReasons = "'expired', 'used', 'channel_mismatch', 'chat_conflict', 'user_inactive', 'disabled'";
+
+        mb.Entity<StaffTelegramLink>(b =>
+        {
+            Base(b, "beauty_staff_telegram_links", t =>
+            {
+                t.HasCheckConstraint("ck_beauty_staff_telegram_links_status", "status IN ('issued', 'claimed', 'active', 'revoked')");
+                // форма кожного стану (§32.24.2): у revoked дані чату й токен стерто; у issued/claimed ще немає підтвердження й доставок
+                t.HasCheckConstraint("ck_beauty_staff_telegram_links_shape",
+                    "(status = 'issued' AND token_hash IS NOT NULL AND token_expires_at IS NOT NULL AND chat_id_encrypted IS NULL AND chat_id_hash IS NULL " +
+                    "AND claimed_at IS NULL AND bot_confirmed_at IS NULL AND activated_at IS NULL AND revoked_at IS NULL AND last_delivery_at IS NULL) " +
+                    "OR (status = 'claimed' AND token_hash IS NOT NULL AND token_expires_at IS NOT NULL AND chat_id_encrypted IS NOT NULL AND chat_id_hash IS NOT NULL " +
+                    "AND claimed_at IS NOT NULL AND bot_confirmed_at IS NULL AND activated_at IS NULL AND revoked_at IS NULL AND last_delivery_at IS NULL) " +
+                    "OR (status = 'active' AND token_hash IS NULL AND chat_id_encrypted IS NOT NULL AND chat_id_hash IS NOT NULL " +
+                    "AND bot_confirmed_at IS NOT NULL AND activated_at IS NOT NULL AND revoked_at IS NULL) " +
+                    "OR (status = 'revoked' AND token_hash IS NULL AND chat_id_encrypted IS NULL AND chat_id_hash IS NULL AND revoked_at IS NOT NULL)");
+                t.HasCheckConstraint("ck_beauty_staff_telegram_links_revoke_reason",
+                    $"(revoke_reason IS NULL) = (status <> 'revoked') AND (revoke_reason IS NULL OR revoke_reason IN ({RevokeReasons}))");
+                t.HasCheckConstraint("ck_beauty_staff_telegram_links_chat", "(chat_id_encrypted IS NULL) = (chat_id_hash IS NULL)");
+                t.HasCheckConstraint("ck_beauty_staff_telegram_links_token_hash", "token_hash IS NULL OR octet_length(token_hash) = 32");
+                t.HasCheckConstraint("ck_beauty_staff_telegram_links_chat_hash", "chat_id_hash IS NULL OR octet_length(chat_id_hash) = 32");
+                t.HasCheckConstraint("ck_beauty_staff_telegram_links_consent", "consent_version ~ '^inv-tg-v[0-9]+$'");
+            });
+            b.Property(x => x.Status).HasMaxLength(16).HasDefaultValue("issued");
+            b.Property(x => x.TokenHash).HasColumnType("bytea");
+            b.Property(x => x.ChatIdEncrypted).HasColumnType("text");
+            b.Property(x => x.ChatIdHash).HasColumnType("bytea");
+            b.Property(x => x.ConsentVersion).HasMaxLength(32);
+            b.Property(x => x.RevokeReason).HasMaxLength(24);
+            FkTo<StaffTelegramLink, User>(b, "UserId", DeleteBehavior.Restrict);
+            FkTo<StaffTelegramLink, Channel>(b, "ChannelId", DeleteBehavior.Restrict);
+            // один незакритий рядок (отже один активний чат) на користувача
+            b.HasIndex(x => new { x.TenantId, x.UserId }).IsUnique().HasFilter(OpenStates)
+                .HasDatabaseName("ux_beauty_staff_telegram_links_user_open");
+            // один користувач на чат у боті tenant (хеш чату тримають лише claimed|active)
+            b.HasIndex(x => new { x.TenantId, x.ChannelId, x.ChatIdHash }).IsUnique().HasFilter("status IN ('claimed', 'active')")
+                .HasDatabaseName("ux_beauty_staff_telegram_links_chat_open");
+            b.HasIndex(x => new { x.TenantId, x.TokenHash }).IsUnique().HasFilter("token_hash IS NOT NULL")
+                .HasDatabaseName("ux_beauty_staff_telegram_links_token");
+            // прибирання прострочених
+            b.HasIndex(x => new { x.TenantId, x.Status, x.TokenExpiresAt }).HasFilter("status IN ('issued', 'claimed')")
+                .HasDatabaseName("ix_beauty_staff_telegram_links_expiry");
+            // FK-індекси (часткові ux_ не покривають revoked-рядки; (user, created_at) обслуговує й lastRevoke за 30 днів)
+            b.HasIndex(x => new { x.TenantId, x.UserId, x.CreatedAt }).HasDatabaseName("ix_beauty_staff_telegram_links_user_created");
+            b.HasIndex(x => new { x.TenantId, x.ChannelId }).HasDatabaseName("ix_beauty_staff_telegram_links_channel");
+        });
+
+        mb.Entity<StaffTelegramLinkEvent>(b =>
+        {
+            KeyOnly(b, "beauty_staff_telegram_link_events", t =>
+            {
+                t.HasCheckConstraint("ck_beauty_staff_telegram_link_events_event",
+                    "event IN ('issued', 'claimed', 'activated', 'declined', 'revoked', 'rejected')");
+                t.HasCheckConstraint("ck_beauty_staff_telegram_link_events_actor", "actor IN ('user', 'bot', 'system')");
+                t.HasCheckConstraint("ck_beauty_staff_telegram_link_events_reason",
+                    $"(reason IS NULL OR reason IN ({RevokeReasons}, {RejectReasons})) AND (event NOT IN ('revoked', 'rejected') OR reason IS NOT NULL)");
+            });
+            b.Property(x => x.Event).HasMaxLength(16);
+            b.Property(x => x.Reason).HasMaxLength(24);
+            b.Property(x => x.Actor).HasMaxLength(8);
+            b.Property(x => x.CreatedAt).HasDefaultValueSql("now()");
+            FkTo<StaffTelegramLinkEvent, StaffTelegramLink>(b, "LinkId", DeleteBehavior.Restrict);
+            FkTo<StaffTelegramLinkEvent, User>(b, "UserId", DeleteBehavior.Restrict);
+            FkTo<StaffTelegramLinkEvent, User>(b, "ActorUserId", DeleteBehavior.Restrict);
+            b.HasIndex(x => new { x.TenantId, x.LinkId, x.CreatedAt }).HasDatabaseName("ix_beauty_staff_telegram_link_events_link");
+            b.HasIndex(x => new { x.TenantId, x.UserId }).HasDatabaseName("ix_beauty_staff_telegram_link_events_user");
+            b.HasIndex(x => new { x.TenantId, x.ActorUserId }).HasFilter("actor_user_id IS NOT NULL")
+                .HasDatabaseName("ix_beauty_staff_telegram_link_events_actor");
+        });
+
+        mb.Entity<StaffNotification>(b =>
+        {
+            Base(b, "beauty_staff_notifications", t =>
+            {
+                t.HasCheckConstraint("ck_beauty_staff_notifications_kind", "kind IN ('alert', 'digest')");
+                t.HasCheckConstraint("ck_beauty_staff_notifications_body", "char_length(body) BETWEEN 1 AND 4096");
+                t.HasCheckConstraint("ck_beauty_staff_notifications_status", "status IN ('pending', 'sending', 'sent', 'failed', 'cancelled')");
+                t.HasCheckConstraint("ck_beauty_staff_notifications_attempts", "attempts BETWEEN 0 AND 10");
+                t.HasCheckConstraint("ck_beauty_staff_notifications_sent", "(status = 'sent') = (sent_at IS NOT NULL)");
+            });
+            b.Property(x => x.Kind).HasMaxLength(8);
+            b.Property(x => x.Body).HasColumnType("text");
+            b.Property(x => x.Status).HasMaxLength(16).HasDefaultValue("pending");
+            b.Property(x => x.Attempts).HasDefaultValue((short)0);
+            b.Property(x => x.NextAttemptAt).HasDefaultValueSql("now()");
+            b.Property(x => x.LastError).HasMaxLength(32);
+            b.Property(x => x.ExternalMessageId).HasMaxLength(32);
+            b.Property(x => x.DedupeKey).HasMaxLength(200);
+            FkTo<StaffNotification, StaffTelegramLink>(b, "LinkId", DeleteBehavior.Restrict);
+            b.HasIndex(x => new { x.TenantId, x.DedupeKey }).IsUnique().HasDatabaseName("ux_beauty_staff_notifications_dedupe");
+            b.HasIndex(x => new { x.TenantId, x.Status, x.NextAttemptAt }).HasFilter("status IN ('pending', 'sending')")
+                .HasDatabaseName("ix_beauty_staff_notifications_due");
+            b.HasIndex(x => new { x.TenantId, x.LinkId }).HasDatabaseName("ix_beauty_staff_notifications_link");
+        });
+
+        mb.Entity<StaffNotificationAlert>(b =>
+        {
+            b.ToTable("beauty_staff_notification_alerts");
+            b.HasKey(x => new { x.TenantId, x.NotificationId, x.AlertId });
+            FkTo<StaffNotificationAlert, StaffNotification>(b, "NotificationId", DeleteBehavior.Cascade);
+            FkTo<StaffNotificationAlert, StaffAlert>(b, "AlertId", DeleteBehavior.Restrict);
+            FkTo<StaffNotificationAlert, StaffTelegramLink>(b, "LinkId", DeleteBehavior.Restrict);
+            // кожен алерт кожному адресату не більше одного разу; також покриває FK link_id
+            b.HasIndex(x => new { x.TenantId, x.LinkId, x.AlertId }).IsUnique().HasDatabaseName("ux_beauty_staff_notification_alerts_link_alert");
+            b.HasIndex(x => new { x.TenantId, x.AlertId }).HasDatabaseName("ix_beauty_staff_notification_alerts_alert");
         });
     }
 
@@ -1549,6 +1944,10 @@ public class BeautyDbContext : DbContext
             b.Property(x => x.IsActive).HasDefaultValue(true);
             b.Property(x => x.FailedLoginCount).HasDefaultValue(0);
             b.Property(x => x.AccessVersion).HasDefaultValue(1); // ADR-023
+            // ADR-024: членство належить ідентичності; UNIQUE (tenant_id, identity_id), FK RESTRICT (ідентичності не видаляються)
+            b.HasOne<AuthIdentity>().WithMany().HasForeignKey(x => x.IdentityId).OnDelete(DeleteBehavior.Restrict);
+            b.HasIndex(x => x.IdentityId);
+            b.HasIndex(x => new { x.TenantId, x.IdentityId }).IsUnique();
             b.HasOne<Tenant>().WithMany().HasForeignKey(x => x.TenantId).OnDelete(DeleteBehavior.Restrict);
             TenantFk(b, x => x.Specialist, x => new { x.TenantId, x.SpecialistId }, DeleteBehavior.Restrict);
             b.HasIndex(x => new { x.TenantId, x.Email }).IsUnique();
@@ -1584,6 +1983,8 @@ public class BeautyDbContext : DbContext
             b.HasIndex(x => new { x.TenantId, x.TokenHash }).IsUnique();
             b.HasIndex(x => new { x.TenantId, x.UserId });
         });
+
+        ConfigureIdentity(mb);
 
         // ADR-023 §2.4: матеріалізовані права користувача (RLS FORCE + tenant_isolation у міграції auth_user_permissions)
         mb.Entity<UserPermission>(b =>
@@ -1639,6 +2040,91 @@ public class BeautyDbContext : DbContext
         });
     }
 
+    // ---------- global identity (ADR-024, TASK-862; RLS deny-all, ролі, функції auth_* і backfill - у міграції auth_global_identities) ----------
+
+    private static void ConfigureIdentity(ModelBuilder mb)
+    {
+        mb.Entity<AuthIdentity>(b =>
+        {
+            b.ToTable("identities", t =>
+            {
+                t.HasCheckConstraint("ck_identities_email_normalized", "email = lower(btrim(email)) AND email <> ''");
+                t.HasCheckConstraint("ck_identities_state", "state IN ('pending', 'active')");
+                t.HasCheckConstraint("ck_identities_password_or_pending", "(state = 'active') = (password_hash IS NOT NULL)");
+            });
+            b.HasKey(x => x.Id);
+            b.Property(x => x.Id).HasDefaultValueSql("gen_random_uuid()");
+            b.Property(x => x.Email).HasMaxLength(320);
+            b.Property(x => x.PasswordHash).HasMaxLength(255);
+            b.Property(x => x.State).HasMaxLength(16);
+            b.Property(x => x.CreatedAt).HasDefaultValueSql("now()");
+            b.Property(x => x.UpdatedAt).HasDefaultValueSql("now()");
+            b.HasIndex(x => x.Email).IsUnique().HasDatabaseName("ux_identities_email");
+        });
+
+        mb.Entity<AuthLoginTicket>(b =>
+        {
+            b.ToTable("auth_login_tickets", t =>
+                t.HasCheckConstraint("ck_auth_login_tickets_token_hash", "octet_length(token_hash) = 32"));
+            b.HasKey(x => x.Id);
+            b.Property(x => x.Id).HasDefaultValueSql("gen_random_uuid()");
+            b.Property(x => x.TokenHash).HasColumnType("bytea");
+            b.Property(x => x.CreatedAt).HasDefaultValueSql("now()");
+            b.HasOne<AuthIdentity>().WithMany().HasForeignKey(x => x.IdentityId).OnDelete(DeleteBehavior.Cascade);
+            b.HasIndex(x => x.TokenHash).IsUnique();
+            b.HasIndex(x => x.IdentityId);
+            b.HasIndex(x => x.ExpiresAt);
+        });
+
+        mb.Entity<AuthPasswordReset>(b =>
+        {
+            b.ToTable("auth_password_resets", t =>
+            {
+                t.HasCheckConstraint("ck_auth_password_resets_login_key", "octet_length(login_key) = 32");
+                t.HasCheckConstraint("ck_auth_password_resets_token_hash", "token_hash IS NULL OR octet_length(token_hash) = 32");
+                t.HasCheckConstraint("ck_auth_password_resets_delivery_status", "delivery_status IN ('pending', 'sent', 'failed')");
+                t.HasCheckConstraint("ck_auth_password_resets_notice_status", "notice_status IN ('none', 'pending', 'sent', 'failed')");
+                t.HasCheckConstraint("ck_auth_password_resets_attempts", "attempts >= 0 AND notice_attempts >= 0");
+                t.HasCheckConstraint("ck_auth_password_resets_consumed_or_superseded", "consumed_at IS NULL OR superseded_at IS NULL");
+            });
+            b.HasKey(x => x.Id);
+            b.Property(x => x.Id).HasDefaultValueSql("gen_random_uuid()");
+            b.Property(x => x.LoginKey).HasColumnType("bytea");
+            b.Property(x => x.TokenHash).HasColumnType("bytea");
+            b.Property(x => x.DeliveryStatus).HasMaxLength(16).HasDefaultValue("pending");
+            b.Property(x => x.Attempts).HasDefaultValue(0);
+            b.Property(x => x.NextAttemptAt).HasDefaultValueSql("now()");
+            b.Property(x => x.LastError).HasMaxLength(64);
+            b.Property(x => x.NoticeStatus).HasMaxLength(16).HasDefaultValue("none");
+            b.Property(x => x.NoticeAttempts).HasDefaultValue(0);
+            b.Property(x => x.CreatedAt).HasDefaultValueSql("now()");
+            b.HasOne<AuthIdentity>().WithMany().HasForeignKey(x => x.IdentityId).OnDelete(DeleteBehavior.Cascade);
+            b.HasIndex(x => x.TokenHash).IsUnique().HasFilter("token_hash IS NOT NULL").HasDatabaseName("ux_auth_password_resets_token_hash");
+            // не більше одного живого запиту на ідентичність (issue гасить попередній)
+            b.HasIndex(x => x.IdentityId).IsUnique().HasFilter("consumed_at IS NULL AND superseded_at IS NULL")
+                .HasDatabaseName("ux_auth_password_resets_active_identity");
+            b.HasIndex(x => x.IdentityId).HasDatabaseName("ix_auth_password_resets_identity_id"); // FK (cascade)
+            b.HasIndex(x => x.NextAttemptAt).HasFilter("delivery_status = 'pending' AND consumed_at IS NULL AND superseded_at IS NULL")
+                .HasDatabaseName("ix_auth_password_resets_delivery_queue");
+            b.HasIndex(x => x.NoticeNextAttemptAt).HasFilter("notice_status = 'pending'")
+                .HasDatabaseName("ix_auth_password_resets_notice_queue");
+            b.HasIndex(x => x.ExpiresAt);
+        });
+
+        mb.Entity<AuthLoginAttempt>(b =>
+        {
+            b.ToTable("auth_login_attempts", t =>
+            {
+                t.HasCheckConstraint("ck_auth_login_attempts_login_key", "octet_length(login_key) = 32");
+                t.HasCheckConstraint("ck_auth_login_attempts_failed_count", "failed_count >= 0");
+            });
+            b.HasKey(x => x.LoginKey);
+            b.Property(x => x.LoginKey).HasColumnType("bytea");
+            b.Property(x => x.UpdatedAt).HasDefaultValueSql("now()");
+            b.HasIndex(x => x.UpdatedAt);
+        });
+    }
+
     // ---------- control plane ShelfGuard (TASK-816, ADR-018; RLS/grants/trigger in migrations platform_control_plane) ----------
 
     private static void ConfigurePlatform(ModelBuilder mb)
@@ -1672,9 +2158,11 @@ public class BeautyDbContext : DbContext
             {
                 t.HasCheckConstraint("ck_platform_audit_log_action",
                     "action IN ('tenant.created', 'tenant.create_replayed', 'tenant.suspended', 'tenant.resumed', 'tenant.modules_changed', " +
-                    "'owner_invite.issued', 'owner_invite.revoked', 'owner_invite.accepted', 'control_auth.failed')");
+                    "'owner_invite.issued', 'owner_invite.revoked', 'owner_invite.accepted', 'control_auth.failed', " +
+                    // ADR-024 / контракт §31.12 (TASK-862)
+                    "'identity.password_reset_completed', 'identity.locked', 'identity.created', 'identity.released')");
                 t.HasCheckConstraint("ck_platform_audit_log_actor_type",
-                    "actor_type IN ('shelfguard_admin', 'platform_key', 'owner', 'system')");
+                    "actor_type IN ('shelfguard_admin', 'platform_key', 'owner', 'system', 'identity')");
                 t.HasCheckConstraint("ck_platform_audit_log_details", "jsonb_typeof(details) = 'object'");
             });
             b.HasKey(x => x.Id);

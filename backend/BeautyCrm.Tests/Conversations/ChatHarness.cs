@@ -238,7 +238,22 @@ internal sealed class ChatHarness
             new ResolvedChannel(s.TenantId, s.ChannelId, "telegram", new ChannelCredentials(s.Token, "whsecret")));
         var fresh = await p.GetRequiredService<InboundIngestCore>().IngestAsync(
             [new InboundMessage("telegram", $"{chat}:{id}", chat, chat, name, text, at ?? DateTimeOffset.UtcNow, kind)], default);
-        return (fresh.Count > 0 ? fresh[0].ConversationId : await ConversationIdAsync(s, chat), fresh.Count);
+        var convId = fresh.Count > 0 ? fresh[0].ConversationId : await ConversationIdAsync(s, chat);
+        await ApplyDefaultLanguageAsync(s, convId);
+        return (convId, fresh.Count);
+    }
+
+    /// <summary>
+    /// Мова нових розмов у тестах. Продакшн-дефолт - en (NULL), але більшість наявних тестів перевіряє українські тексти,
+    /// тому харнес типово ставить «uk» (лише якщо мова ще не задана). Тести дефолту й вибору мови ставлять <c>null</c> або свою мову.
+    /// </summary>
+    public string? DefaultTestLanguage { get; set; } = "uk";
+
+    private async Task ApplyDefaultLanguageAsync(ChatSeed s, Guid? convId)
+    {
+        if (DefaultTestLanguage is null || convId is null) return;
+        await using var ctx = Db.CreateContext(s.TenantId);
+        await ctx.Conversations.Where(c => c.Id == convId && c.Language == null).ExecuteUpdateAsync(u => u.SetProperty(c => c.Language, DefaultTestLanguage));
     }
 
     /// <summary>Натискання кнопки тим самим шляхом, що webhook/polling (callback_query -> InboundMessage kind=callback). Повертає id розмови.</summary>
@@ -253,7 +268,9 @@ internal sealed class ChatHarness
         var fresh = await p.GetRequiredService<InboundIngestCore>().IngestAsync(
             [new InboundMessage("telegram", $"{chat}:cb:{id}", chat, chat, "Anna", "[кнопка]", DateTimeOffset.UtcNow, InboundKinds.Callback)
                 { CallbackQueryId = id, CallbackData = data, CallbackMessageRef = messageRef }], default);
-        return (await ConversationIdAsync(s, chat), fresh.Count);
+        var convId = await ConversationIdAsync(s, chat);
+        await ApplyDefaultLanguageAsync(s, convId);
+        return (convId, fresh.Count);
     }
 
     /// <summary>Клієнт натискає кнопку -> хід розмови.</summary>

@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# Підключає Telegram-вебхук на staging: UI зберігає лише токен (webhookSecret=null), тож бекенд відхиляє вебхуки.
-# Скрипт: 1) входить власником, 2) задає каналу Telegram секрет вебхука (PUT /api/beauty/channels/{id}, токен лишається),
-# 3) викликає Telegram setWebhook із тим самим секретом, 4) показує стан getWebhookInfo (без токена).
+# Підключає Telegram-вебхук на staging. Секрет вебхука генерує лише сервер (клієнтський webhookSecret = 422), тож скрипт:
+# 1) входить власником, 2) повторно зберігає токен у каналі Telegram (PUT /api/beauty/channels/{id}) - сервер генерує секрет
+# і сам викликає setWebhook, 3) показує стан getWebhookInfo (без токена).
+# Потрібно в api.env: Channels__Telegram__WebhookBaseUrl=https://beauty.<DOMAIN> (без нього сервер setWebhook не викликає).
 # Запуск людиною на сервері: cd /opt/beauty_staging/deploy && ./telegram-webhook.sh
-# Токен бота, пароль власника й згенерований секрет не друкуються і не потрапляють в аргументи процесів.
+# Токен бота й пароль власника не друкуються і не потрапляють в аргументи процесів.
 set -euo pipefail
 umask 077
 
@@ -40,41 +41,32 @@ PY
 )"
 [ -n "$CHANNEL_ID" ] || { echo "Канал Telegram не знайдено: спершу натисніть «Підключити Telegram» у застосунку."; exit 1; }
 
-# 3. Секрет вебхука -> канал (токен null = залишити наявний)
-TG_SECRET="$(openssl rand -hex 32)"
-export TG_SECRET CHANNEL_ID
+# 3. Токен -> канал: секрет і setWebhook на боці сервера
+export TG_TOKEN CHANNEL_ID
 python3 - <<'PY' > "$TMP/put.json"
 import json, os
 rows = json.load(open(os.environ["TMP"] + "/channels.json"))
-r = next(x for x in rows if x.get("type") == "telegram")
+r = next(x for x in rows if x.get("id") == os.environ["CHANNEL_ID"])
 print(json.dumps({
     "type": "telegram", "name": r.get("name"), "locationId": r.get("locationId"),
-    "isActive": True, "token": None, "webhookSecret": os.environ["TG_SECRET"],
-    "settingsJson": r.get("settingsJson"),
+    "isActive": True, "token": os.environ["TG_TOKEN"], "settingsJson": r.get("settingsJson"),
 }))
 PY
-CODE="$(curl -sS -o /dev/null -w '%{http_code}' -X PUT "$API/api/beauty/channels/${CHANNEL_ID}" -K <(AUTH) -H 'Content-Type: application/json' --data-binary @"$TMP/put.json")"
+CODE="$(curl -sS -o "$TMP/put.out" -w '%{http_code}' -X PUT "$API/api/beauty/channels/${CHANNEL_ID}" -K <(AUTH) -H 'Content-Type: application/json' --data-binary @"$TMP/put.json")"
 rm -f "$TMP/put.json" "$TMP/channels.json"
-case "$CODE" in 200|201|204) echo "Секрет вебхука збережено в каналі (HTTP $CODE).";; *) echo "Не вдалося зберегти секрет (HTTP $CODE)"; exit 1;; esac
+[ "$CODE" = 200 ] || { echo "Не вдалося зберегти токен (HTTP $CODE)"; exit 1; }
+LAST_ERROR="$(python3 -c "import json;print(json.load(open('$TMP/put.out')).get('lastError') or '')")"
+[ -z "$LAST_ERROR" ] || { echo "Токен збережено, але канал має помилку: $LAST_ERROR"; exit 1; }
+echo "Токен збережено (HTTP $CODE)."
 unset ACCESS
 
-# 4. setWebhook у Telegram (токен і секрет через stdin curl-конфіга)
-URL="${PUBLIC}/api/beauty/webhooks/telegram/${CHANNEL_ID}"
-RES="$(curl -sS -K - <<EOF
-url = "https://api.telegram.org/bot${TG_TOKEN}/setWebhook"
-data-urlencode = "url=${URL}"
-data-urlencode = "secret_token=${TG_SECRET}"
-data-urlencode = "allowed_updates=[\"message\",\"callback_query\"]"
-EOF
-)"
-echo "setWebhook: $(python3 -c 'import json,sys;d=json.loads(sys.argv[1]);print(d.get("ok"),d.get("description",""))' "$RES")"
-unset TG_SECRET
-
-# 5. Стан вебхука (без токена у виводі)
+# 4. Стан вебхука (токен через stdin curl-конфіга; у виводі його немає)
 INFO="$(curl -sS -K - <<EOF
 url = "https://api.telegram.org/bot${TG_TOKEN}/getWebhookInfo"
 EOF
 )"
-python3 -c 'import json,sys;r=json.loads(sys.argv[1]).get("result",{});print({k:r.get(k) for k in ("url","pending_update_count","last_error_date","last_error_message")})' "$INFO"
 unset TG_TOKEN
+URL="$(python3 -c 'import json,sys;r=json.loads(sys.argv[1]).get("result",{});print({k:r.get(k) for k in ("url","pending_update_count","last_error_date","last_error_message")},file=sys.stderr);print(r.get("url",""))' "$INFO")"
+[ "$URL" = "${PUBLIC}/api/beauty/webhooks/telegram/${CHANNEL_ID}" ] || {
+  echo "Вебхук не встановлено: задайте Channels__Telegram__WebhookBaseUrl в api.env, перезапустіть api і повторіть."; exit 1; }
 echo "Тепер напишіть боту повідомлення і перевірте Inbox."

@@ -76,10 +76,10 @@ async function seed(o: SeedOpts): Promise<Seed> {
     channelId = channel; convId = conv;
     await q("INSERT INTO beauty_channels (id, tenant_id, type, name, credentials_encrypted, is_active) VALUES ($1,$2,$3,'ch',$4,$5)",
       [channel, tenantId, o.channel ?? "telegram", writeCredentials(KEY, { token: TOKEN, webhookSecret: "s" }), o.channelActive ?? true]);
-    await q("INSERT INTO beauty_conversations (id, tenant_id, channel_id, client_id, external_chat_id, last_message_at) VALUES ($1,$2,$3,$4,$5, now())", [conv, tenantId, channel, client, CHAT]);
+    await q("INSERT INTO beauty_conversations (language, id, tenant_id, channel_id, client_id, external_chat_id, last_message_at) VALUES ('uk', $1,$2,$3,$4,$5, now())", [conv, tenantId, channel, client, CHAT]);
   }
   if (o.extraTelegramConv && channelId) { // a newer conversation with another chat id: the preference must win over "latest"
-    await q("INSERT INTO beauty_conversations (id, tenant_id, channel_id, client_id, external_chat_id, last_message_at) VALUES ($1,$2,$3,$4,'999000999', now() + interval '1 hour')", [randomUUID(), tenantId, channelId, client]);
+    await q("INSERT INTO beauty_conversations (language, id, tenant_id, channel_id, client_id, external_chat_id, last_message_at) VALUES ('uk', $1,$2,$3,$4,'999000999', now() + interval '1 hour')", [randomUUID(), tenantId, channelId, client]);
   }
   if (o.pref) {
     await q(`INSERT INTO beauty_client_contact_preferences (tenant_id, client_id, method, offsets_minutes, telegram_conversation_id, source)

@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
 import { Onest, Unbounded } from "next/font/google";
-import type { ReactNode } from "react";
+import { Suspense, type ReactNode } from "react";
+import { LanguageSwitcher } from "@/lib/i18n";
+import { LocaleBoundary } from "@/lib/i18n/locale-boundary";
 import "../(dashboard)/beauty/beauty.css";
 
 const onest = Onest({ subsets: ["latin", "cyrillic"], variable: "--font-onest", display: "swap" });
@@ -12,9 +14,15 @@ export const metadata: Metadata = {
 };
 
 export default function AuthLayout({ children }: { children: ReactNode }) {
+  const className = `beauty-admin ${onest.variable} ${unbounded.variable} min-h-screen`;
   return (
-    <div lang="uk" className={`beauty-admin ${onest.variable} ${unbounded.variable} min-h-screen`}>
-      {children}
-    </div>
+    <Suspense fallback={<div className={className} aria-busy="true" />}>
+      <LocaleBoundary className={className}>
+        <div className="absolute top-3 right-4 z-10">
+          <LanguageSwitcher />
+        </div>
+        {children}
+      </LocaleBoundary>
+    </Suspense>
   );
 }
